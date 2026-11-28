@@ -40,6 +40,11 @@ typedef struct _PrefixFlags {
     SimpleFlag pub;
     SimpleFlag st;
     Annotation ann;
+    /*
+    second annotation:
+    only the '@specialized' + '@native' combination is allowed
+    */
+    Annotation ann2;
 } PrefixFlags;
 
 /* identifier */
@@ -756,8 +761,10 @@ typedef struct _CaseClause {
 
 typedef struct _SwitchStmt {
     STMT_HEAD
-    Expr *exp;        /* the subject, evaluated once */
-    Vector *clauses;  /* CaseClause* */
+    /* the subject, evaluated once */
+    Expr *exp;
+    /* CaseClause* */
+    Vector *clauses;
     /* set by the semantic pass */
     int is_exhaustive;
     int is_terminal;

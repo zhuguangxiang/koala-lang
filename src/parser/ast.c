@@ -1123,6 +1123,7 @@ static void func_decl_stmt_free(Stmt *stmt)
     FuncDeclStmt *s = (FuncDeclStmt *)stmt;
 
     annotation_free(&s->flags.ann);
+    annotation_free(&s->flags.ann2);
 
     Vector *tps = s->tps;
     TypeParamDecl *tp;
@@ -1174,6 +1175,7 @@ static void klass_decl_stmt_free(Stmt *stmt)
     KlassDeclStmt *s = (KlassDeclStmt *)stmt;
 
     annotation_free(&s->flags.ann);
+    annotation_free(&s->flags.ann2);
 
     Vector *tps = s->tps;
     TypeParamDecl *tp;

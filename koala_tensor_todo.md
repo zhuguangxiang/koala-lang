@@ -58,33 +58,6 @@
 
 ## P0 — 阻塞或有正确性风险
 
-### 1. storage 压力不会触发 GC，短命张量循环必炸
-
-- [ ] 待定方案并修复
-
-**现象**：storage 字节数在 GC 预算之外，分配 storage 不触发 GC。循环里不断创建短命张量时，
-GC 只看到几十字节的张量头，迟迟不回收，storage 计数涨到上限后 `storage_new` panic。
-
-**最小复现**（`KOALA_STORAGE_MAX=1M`）：
-
-```kl
-for i in range(2000) {
-    let t = Tensor.full[float32](1.0, 10000)
-    if t.at(9999) != 1.0 { print("bad") }
-}
-// panic: storage: out of memory on cpu, used 1040000 + 40000 bytes exceeds max 1048576 bytes
-```
-
-循环内加 `import "std/gc"` + `gc.collect()` 就能跑完 → `_free` 钩子本身是对的，缺的是触发。
-
-**候选方案**：
-
-- A：storage 字节折算进 GC 分配计数/阈值，走常规分配路径触发回收。改动最小，但把 storage 语义掺进 GC。
-- B：`storage_new` 在用量超过软水位（如 max 的 1/2）时主动 `gc_collect` 一次，再判预算。分层干净，storage 单向依赖 GC。**（倾向）**
-- C：维持现状，靠 `free()` / 显式 `gc.collect()`，文档写明。V1-min 可接受，但训练循环必炸。
-
-**建议测试**：`koala-libs/koala/torch/test/test_tensor_gc.kl`，`KOALA_STORAGE_MAX=1M` 下跑上面的循环（不显式 collect），`CHECK: done`。
-
 ### 2. `free()` 与视图共享的所有权规则未定
 
 - [ ] 定规则（阻塞 reshape/view/transpose/narrow/select/expand）
@@ -159,6 +132,43 @@ storage 已在 `koala/torch`，`storage_used()` 放 `torch` 最顺；放 `std/gc
 ---
 
 ## P2 — 文档、环境与遗留
+
+### 1. storage 手动回收（原 P0，已降级：非缺陷）
+
+- [x] 已决议：方案 C（维持手动 GC，文档写明），不做自动 GC
+
+**结论（2026-11-28 实测更正）**：原「短命张量循环必炸」前提被夸大，**默认预算下不炸**，
+非正确性缺陷，从 P0 降级为文档/用法说明。
+
+内存分两层，各有预算与回收路径：
+
+| 层 | 大小 | 预算 | 回收 |
+| --- | --- | --- | --- |
+| Storage 数据区 | 大（numel×4B） | `KOALA_STORAGE_MAX`（默认 4G） | `t.free()` 立即释放；或 GC 扫到头时 `_free` 钩子释放 |
+| TensorObject 头 | 小（~200B） | `KOALA_GC_MAX`（默认 1G） | GC（`gc.collect()`） |
+
+`t.free()`（`tensorobj.c:45`）= `storage_free` + `storage=NULL`，只释放数据区、留下头（`Tensor[freed]`）。
+
+**实测**（2000 圈 × 10000 f32）：
+
+| 情形 | storage 预算 | free/collect | 结果 |
+| --- | --- | --- | --- |
+| A | 默认 4G | 都无 | ✅ 通过（storage 80MB、头 ~400KB） |
+| B | 1M | 每圈 `t.free()` | ✅ 通过（storage 恒定 ~40K） |
+| C | 1M | 都无 | ❌ panic（~26 圈撞 1M，人为极小预算） |
+
+只有 C 炸：人为把 storage 设到 1M 且既不 free 也不 collect。1G 头预算 ≈ 500 万个张量，测试不会爆。
+panic 信息已给正确指引（`call gc.collect() or free ... or raise KOALA_STORAGE_MAX`）。
+
+**处置（方案 C）**：
+
+- 不做自动 GC：native C 不得调 `gc_collect`（回收只能运行时驱动）；koala GC 纯手动
+  （全仓唯一调用点 `src/modules/gc.c:120`，`gc_alloc_block` 无阈值触发），无真实 bug 支撑改核心。
+- 原候选 A（折算进 GC 预算）/ B（软水位自动 collect）作废。
+- 真正的轻微限制（预期行为，非缺陷）：不 free/collect 时头与未释放 storage 单调累积，
+  超长循环需周期性 `free()`/`gc.collect()`；`t.free()` 留头，头最终靠 GC（极小，末了一次 collect 即可）。
+
+**遗留文档动作**：在 `docs/koala_tensor.md` §4（Storage）补「手动回收」用法说明（随 §8 文档同步一起做）。
 
 ### 8. `docs/koala_tensor.md` 与代码不一致（按要求本轮未改文档）
 

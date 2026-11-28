@@ -1785,7 +1785,10 @@ static void check_class_prefix(ParserState *ps, KlassDeclStmt *klass)
 static int is_native_func(FuncDeclStmt *fn)
 {
     Annotation *ann = &fn->flags.ann;
-    return ann->ident && !strcmp(ann->ident, "native");
+    if (ann->ident && !strcmp(ann->ident, "native")) return 1;
+    /* '@specialized' + '@native': the native marker is normalized into ann2 */
+    Annotation *ann2 = &fn->flags.ann2;
+    return ann2->ident && !strcmp(ann2->ident, "native");
 }
 
 static int is_intrinsic_func(FuncDeclStmt *fn)
@@ -1842,6 +1845,24 @@ static Symbol *_add_func(ParserState *ps, HashMap *stbl, FuncDeclStmt *fn, int t
     }
 
     check_func_prefix(ps, fn);
+
+    /* Func backing flags, set here (before the @specialized cloning below) so the
+       clones inherit them as well:
+       - `@native`: backed by a native C impl resolved at load time (kl_get_native);
+         SYM_FLAGS_NATIVE makes write_klc emit KLC_FLAGS_NATIVE so the loader binds
+         the impl. A @native func may carry a koala body that runs when no native
+         impl is found (SYM_FLAGS_NATIVE_BODY).
+       - `@intrinsic` *method* (`!toplevel`): backed by a native impl but never
+         carries a koala body, so it gets SYM_FLAGS_INTRINSIC; without it a method
+         reached via itable/slot dispatch (e.g. an `Arithmetic[int]` trait value's
+         `__add__`) executes `unreachable` and traps. A *top-level* `@intrinsic`
+         func is never slot-dispatched, so it keeps its `unreachable` body. */
+    if (is_native_func(fn)) {
+        sym->flags |= SYM_FLAGS_NATIVE;
+        if (!vector_empty(fn->body)) sym->flags |= SYM_FLAGS_NATIVE_BODY;
+    } else if (!toplevel && is_intrinsic_func(fn)) {
+        sym->flags |= SYM_FLAGS_INTRINSIC;
+    }
 
     if (match_prefix(fn->flags.ann.ident, "test")) {
         // only functions with 'test' prefix get this annotation
@@ -2040,28 +2061,10 @@ static void parse_single_expr_stmt(ParserState *ps, Stmt *stmt, FuncSymbol *fn)
 static void parse_func_decl(ParserState *ps, Stmt *stmt)
 {
     FuncDeclStmt *fn = (FuncDeclStmt *)stmt;
-    ParserScope *sc = ps->scope;
+    ParserScope *sc;
 
     FuncSymbol *sym = (FuncSymbol *)fn->sym;
-    // `@native` funcs may have no koala body and are backed by a native C
-    // implementation resolved at load time (kl_get_native), so mark them
-    // SYM_FLAGS_NATIVE: write_klc then emits KLC_FLAGS_NATIVE and the loader
-    // binds the native impl instead of an empty (unreachable) body. A
-    // `@intrinsic` *method* is likewise backed by a native impl but never
-    // carries a koala body, so it gets its own SYM_FLAGS_INTRINSIC. Without
-    // these, a method reached via itable/slot dispatch (e.g. an
-    // `Arithmetic[int]` trait value's `__add__`) executes `unreachable` and
-    // traps. A *top-level* `@intrinsic` func is never slot-dispatched, so it
-    // keeps its `unreachable` body (distinct from `@native`).
-    int is_method = (sc->kind == SCOPE_CLASS || sc->kind == SCOPE_TRAIT);
-    if (is_native_func(fn)) {
-        sym->flags |= SYM_FLAGS_NATIVE;
-        // a @native func may carry a koala body: the body runs when no native
-        // impl is found at load time (KLC_FLAGS_NATIVE_BODY)
-        if (!vector_empty(fn->body)) sym->flags |= SYM_FLAGS_NATIVE_BODY;
-    } else if (is_intrinsic_func(fn) && is_method) {
-        sym->flags |= SYM_FLAGS_INTRINSIC;
-    }
+    // (@native / @intrinsic backing flags are set in _add_func.)
 
     log_info("parse func '%s' body", sym->name);
 

@@ -3082,9 +3082,14 @@ static void emit_ir_func_decl(ParserState *ps, Stmt *stmt)
         ((KlrFunc *)sym->ir_val)->no_inline = 1;
     }
 
+    /* '@specialized' + '@native' normalizes the native marker into ann2, so
+       check both annotation slots (mirrors is_native_func() in parser.c). */
+    Annotation *ann2 = &fn->flags.ann2;
+    int is_native = (ann->ident && !strcmp(ann->ident, "native")) ||
+                    (ann2->ident && !strcmp(ann2->ident, "native"));
     if (ann && ann->ident &&
         (!strcmp(ann->ident, "intrinsic") ||
-         (!strcmp(ann->ident, "native") && vector_empty(fn->body)))) {
+         (is_native && vector_empty(fn->body)))) {
         // no koala body: it must be called, never inlined
         ((KlrFunc *)sym->ir_val)->no_inline = 1;
         KlrBuilder bldr;

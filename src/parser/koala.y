@@ -25,6 +25,36 @@
 #define loc(l) (Loc){line(l), col(l), last_line(l), last_col(l)}
 #define lloc(l, r) (Loc){line(l), col(l), last_line(r), last_col(r)}
 
+/* combine two annotations on one declaration: only '@specialized' + '@native'
+   (in either order) is allowed. Normalized so '@specialized' stays in 'ann'
+   (the specialized machinery reads it unchanged) and '@native' goes to 'ann2'
+   (is_native_func checks it, so the clones inherit SYM_FLAGS_NATIVE). */
+static PrefixFlags combine_two_annotations(ParserState *ps, PrefixFlags x, PrefixFlags y)
+{
+    Annotation *a = &x.ann;
+    Annotation *b = &y.ann;
+    int a_spec = a->ident && !strcmp(a->ident, "specialized");
+    int a_nat = a->ident && !strcmp(a->ident, "native");
+    int b_spec = b->ident && !strcmp(b->ident, "specialized");
+    int b_nat = b->ident && !strcmp(b->ident, "native");
+    if (!((a_spec && b_nat) || (a_nat && b_spec))) {
+        kl_error(b->id_loc,
+                 "only '@specialized' and '@native' can be combined on a declaration");
+    }
+
+    PrefixFlags r;
+    if (a_spec) {
+        r = x;
+        r.ann2 = y.ann;
+    } else if (b_spec) {
+        r = y;
+        r.ann2 = x.ann;
+    } else {
+        r = x;
+    }
+    return r;
+}
+
 static int need_clear(int token)
 {
     int tokens[] = {
@@ -826,6 +856,15 @@ prefix
     {
         $$ = $1;
         $$.pub = $2.pub;
+    }
+    | annotation annotation
+    {
+        $$ = combine_two_annotations(ps, $1, $2);
+    }
+    | annotation annotation access
+    {
+        $$ = combine_two_annotations(ps, $1, $2);
+        $$.pub = $3.pub;
     }
     ;
 
