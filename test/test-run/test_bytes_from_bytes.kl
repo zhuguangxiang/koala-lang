@@ -1,5 +1,4 @@
-// RUN: koala %s | filecheck %s
-// RUN: koalac %s --irgen --dump=no-opt-ir | filecheck %s --check-prefix=IR
+// RUN: koala %s ++ --dump=no-opt-ir | filecheck %s --check-prefixes=CHECK,IR
 
 // bytes.from_bytes(src) returns a fresh 0-based copy: writing to the copy never
 // touches src, copying a view materializes its bytes into an independent array,
@@ -22,12 +21,12 @@ func main() {
     print(bytes.from_bytes(b"").len(), empty().len())
 }
 
-// CHECK: b"hello" b"Hello"
-// CHECK-NEXT: b"cde" b"Xde" b"abcdef"
-// CHECK-NEXT: 0 0
-// CHECK-NOT: {{.}}
-
 // b"" is the shared empty bytes: loaded straight from the const pool, no copy call
 // IR-LABEL: func @empty() std/builtin.bytes {
 // IR-NOT: from_bytes
 // IR: ret
+
+// CHECK: b"hello" b"Hello"
+// CHECK-NEXT: b"cde" b"Xde" b"abcdef"
+// CHECK-NEXT: 0 0
+// CHECK-NOT: {{.}}

@@ -1,0 +1,49 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ --ssa | filecheck %s
+// A generic function whose TYPE PARAMETER carries a default ([T = int] / [T = str])
+// combined with a value-parameter default. Omitting the type argument fills T from
+// its default; an explicit type argument overrides it. mk() has no value argument to
+// infer T from, so T can ONLY come from its default — the appended int element proves
+// the default int was used. The value default applies independently of T.
+
+func tag[T = int](x T, label int = 7) T {
+    print(label)
+    return x
+}
+
+func pair[T = str](a T, b int = 2) T {
+    print(b)
+    return a
+}
+
+func mk[T = int]() list[T] {
+    return list[T]()
+}
+
+func main() {
+    print(tag(3))               // T default int, label default 7
+    print(tag(3, 20))           // value default overridden positionally
+    print(tag[str]("a"))        // explicit T overrides the int default
+    print(tag(3, label = 30))   // value default overridden by keyword
+    print(pair("p"))            // T default str, b default 2
+    print(pair("p", 9))         // b overridden
+    let l = mk()                // T from default int (nothing to infer from)
+    l.append(7)
+    print(l[0])
+    print(mk().len())
+}
+
+// CHECK: 7
+// CHECK-NEXT: 3
+// CHECK-NEXT: 20
+// CHECK-NEXT: 3
+// CHECK-NEXT: 7
+// CHECK-NEXT: a
+// CHECK-NEXT: 30
+// CHECK-NEXT: 3
+// CHECK-NEXT: 2
+// CHECK-NEXT: p
+// CHECK-NEXT: 9
+// CHECK-NEXT: p
+// CHECK-NEXT: 7
+// CHECK-NEXT: 0

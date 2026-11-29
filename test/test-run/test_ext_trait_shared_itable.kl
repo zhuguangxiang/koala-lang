@@ -1,5 +1,4 @@
-// RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --dump=no-opt-ir | filecheck %s --check-prefix=IR
+// RUN: koala %s ++ --dump=no-opt-ir | filecheck %s --check-prefixes=CHECK,IR
 //
 // Calls through an external generic trait instance (Sequence[int]) when two
 // instance symbols of that type exist. Loading test_pkg/pkg4's klc adds one to

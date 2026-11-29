@@ -1,5 +1,4 @@
-// RUN: koala %s | filecheck %s
-// RUN: koalac %s --irgen --dump=no-opt-ir | filecheck %s --check-prefix=IR
+// RUN: koala %s ++ --dump=no-opt-ir | filecheck %s --check-prefixes=CHECK,IR
 //
 // Regression: a generic class owned by another package, routed to the concrete
 // class declared alongside it (pkg_class_route.Slot[int] -> Slot_int64).
@@ -35,13 +34,6 @@ func main() {
     print(c.get())
 }
 
-// 2005 (not 5) proves the concrete class body ran; x and 9 prove the two
-// instantiations with no concrete target fell back to the generic body.
-// CHECK: 2005
-// CHECK-NEXT: x
-// CHECK-NEXT: 9
-// CHECK-NOT: {{.}}
-
 // IR-LABEL: func @main()
 // Routed: the concrete class is allocated, and its own ctor and method are
 // dispatched, with the owning package on every call.
@@ -59,3 +51,10 @@ func main() {
 // IR: call @G:__init__
 // IR: call @G:get
 // IR: ret void
+
+// 2005 (not 5) proves the concrete class body ran; x and 9 prove the two
+// instantiations with no concrete target fell back to the generic body.
+// CHECK: 2005
+// CHECK-NEXT: x
+// CHECK-NEXT: 9
+// CHECK-NOT: {{.}}

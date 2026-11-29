@@ -1,5 +1,4 @@
-// RUN: koala %s | filecheck %s
-// RUN: koalac %s --opt --dump=ir 2>&1 | filecheck -check-prefix=IR %s
+// RUN: koala %s ++ --dump=ir | filecheck %s --check-prefixes=CHECK,IR
 
 // External generic class Box[T] imported from test_pkg/pkg3.
 //
@@ -37,6 +36,58 @@ func new_list_box_list() list[p3.Box[list[int]]] = list[p3.Box[list[int]]]()
 func new_box_box() p3.Box[p3.Box[int]] = p3.Box[p3.Box[int]](p3.Box[int](9))
 
 func new_box_dict() dict[str, p3.Box[int]] = dict[str, p3.Box[int]]()
+
+// IR verification: all Box instances share the same origin class container
+// and lower without spurious casts.
+// IR-LABEL: func @box_value
+// IR: call @Box:get_value
+// IR-NOT: cast
+// IR: ret
+
+// IR-LABEL: func @new_box_int_list()
+// IR: new @std/builtin.list
+// IR-NOT: cast
+// IR: ret
+
+// IR-LABEL: func @new_box_str_list()
+// IR: new @std/builtin.list
+// IR-NOT: cast
+// IR: ret
+
+// IR-LABEL: func @new_int_box()
+// IR: new @test_pkg/pkg3.Box
+// IR: call @Box:__init__
+// IR-NOT: cast
+// IR: ret
+
+// IR-LABEL: func @new_str_box()
+// IR: new @test_pkg/pkg3.Box
+// IR: call @Box:__init__
+// IR-NOT: cast
+// IR: ret
+
+// IR-LABEL: func @new_box_list()
+// IR: new @test_pkg/pkg3.Box
+// IR: call @Box:__init__
+// IR-NOT: cast
+// IR: ret
+
+// IR-LABEL: func @new_list_box_list()
+// IR: new @std/builtin.list
+// IR-NOT: cast
+// IR: ret
+
+// IR-LABEL: func @new_box_box()
+// IR: new @test_pkg/pkg3.Box
+// IR: call @Box:__init__
+// IR-NOT: cast
+// IR: ret
+
+// IR-LABEL: func @new_box_dict()
+// IR: new @
+// IR: call @dict:__init__
+// IR-NOT: cast
+// IR: ret
 
 func main() {
     // Box[T] method access through a generic function before any concrete
@@ -103,57 +154,4 @@ func main() {
     d["k"] = p3.Box[int](5)
     print(d["k"].get_value())
     // CHECK: 5
-
-// IR verification: all Box instances share the same origin class container
-// and lower without spurious casts.
-// IR-LABEL: func @box_value
-// IR: call @Box:get_value
-// IR-NOT: cast
-// IR: ret
-
-// IR-LABEL: func @new_box_int_list()
-// IR: new @std/builtin.list
-// IR-NOT: cast
-// IR: ret
-
-// IR-LABEL: func @new_box_str_list()
-// IR: new @std/builtin.list
-// IR-NOT: cast
-// IR: ret
-
-// IR-LABEL: func @new_int_box()
-// IR: new @test_pkg/pkg3.Box
-// IR: call @Box:__init__
-// IR-NOT: cast
-// IR: ret
-
-// IR-LABEL: func @new_str_box()
-// IR: new @test_pkg/pkg3.Box
-// IR: call @Box:__init__
-// IR-NOT: cast
-// IR: ret
-
-// IR-LABEL: func @new_box_list()
-// IR: new @test_pkg/pkg3.Box
-// IR: call @Box:__init__
-// IR-NOT: cast
-// IR: ret
-
-// IR-LABEL: func @new_list_box_list()
-// IR: new @std/builtin.list
-// IR-NOT: cast
-// IR: ret
-
-// IR-LABEL: func @new_box_box()
-// IR: new @test_pkg/pkg3.Box
-// IR: call @Box:__init__
-// IR-NOT: cast
-// IR: ret
-
-// IR-LABEL: func @new_box_dict()
-// IR: new @
-// IR: call @dict:__init__
-// IR-NOT: cast
-// IR: ret
-
 }

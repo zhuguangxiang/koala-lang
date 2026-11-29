@@ -132,6 +132,8 @@ static void write_meta_func(FuncSymbol *fn_sym, KlcKlass *klass, KlcFile *klc)
         if (!item) continue;
         uint16_t dfl_val_idx = 0;
         if (item->sym) {
+            /* Parsed function (parse_func_meta): the param owns a real VarSymbol
+               and its ->lit holds the default value. */
             ASSERT(item->sym->kind == SYM_VAR);
             VarSymbol *var_sym = (VarSymbol *)item->sym;
             ASSERT(var_sym->scope == VAR_SCOPE_PARAM);
@@ -139,6 +141,15 @@ static void write_meta_func(FuncSymbol *fn_sym, KlcKlass *klass, KlcFile *klc)
                 // has default value
                 dfl_val_idx = klc_add_const(klc, var_sym->lit);
             }
+        } else if (item->has_dfl_val) {
+            /* No param VarSymbol: this ArgInfo is metadata only, which happens for
+               - a specialized clone (update_specialized_func): its body is IR-cloned
+                 from the origin, so no param VarSymbol is ever created;
+               - a function loaded from a .klc (load_func): only serialized metadata
+                 is reconstructed, again without a VarSymbol.
+               In both cases the default rides on ArgInfo.dfl_val, not item->sym->lit. */
+            ASSERT(item->dfl_val);
+            dfl_val_idx = klc_add_const(klc, item->dfl_val);
         }
         klc_func_add_arg(fn, item->name, item->ts->signature, dfl_val_idx);
     }

@@ -1,5 +1,4 @@
-// RUN: koala %s | filecheck %s
-// RUN: koalac %s --irgen --dump=no-opt-ir | filecheck %s --check-prefix=IR
+// RUN: koala %s ++ --dump=no-opt-ir | filecheck %s --check-prefixes=CHECK,IR
 
 // bytes are mutable: each evaluation of a bytes literal is a new object, the constant
 // in the module const pool is only copied (bytes.from_bytes), never handed out.
@@ -34,13 +33,13 @@ func main() {
     print(G, b"".len())
 }
 
+// IR-LABEL: func @mk() std/builtin.bytes {
+// IR: %0 = call @bytes:from_bytes [path = 'std/builtin', const], b"hello" std/builtin.bytes
+// IR-NEXT: ret %0 std/builtin.bytes
+
 // CHECK: b"Hello" b"hello"
 // CHECK-NEXT: b"xyz"
 // CHECK-NEXT: b"xyz"
 // CHECK-NEXT: b"Same" b"same"
 // CHECK-NEXT: b"dd"
 // CHECK-NEXT: b"Glob" 0
-
-// IR-LABEL: func @mk() std/builtin.bytes {
-// IR: %0 = call @bytes:from_bytes [path = 'std/builtin', const], b"hello" std/builtin.bytes
-// IR-NEXT: ret %0 std/builtin.bytes

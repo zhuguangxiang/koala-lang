@@ -1,0 +1,33 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ --ssa | filecheck %s
+// A concrete-typed default on a generic function must survive specialization: the
+// clone's ArgInfo has no param VarSymbol, so the default rides on ArgInfo.dfl_val
+// (write_meta_func's no-symbol path). plain() exercises the parsed-func path where
+// the default sits on VarSymbol.lit. `koala` compiles through --write-klc and reloads
+// the .klc, so both paths also cross the serialize/deserialize round-trip.
+
+func wrap[T](x T, tag int = 99) T {
+    print(tag)
+    return x
+}
+
+func plain(a int, b int = 7) int {
+    return a + b
+}
+
+func main() {
+    print(wrap[str]("hi"))
+    print(wrap[str]("hi", 5))
+    print(wrap[int](3))
+    print(plain(1))
+    print(plain(1, 2))
+}
+
+// CHECK: 99
+// CHECK-NEXT: hi
+// CHECK-NEXT: 5
+// CHECK-NEXT: hi
+// CHECK-NEXT: 99
+// CHECK-NEXT: 3
+// CHECK-NEXT: 8
+// CHECK-NEXT: 3

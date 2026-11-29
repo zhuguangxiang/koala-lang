@@ -1,5 +1,4 @@
-// RUN: koala %s | filecheck %s
-// RUN: koalac %s --opt --dump=ir 2>&1 | filecheck -check-prefix=IR %s
+// RUN: koala %s ++ --dump=ir | filecheck %s --check-prefixes=CHECK,IR
 
 // Regression test for subscript on a generic MutableSequence[T] parameter:
 //   - seq[0]     -> __getitem__ inherited from Sequence[T]     (read path)
@@ -23,23 +22,6 @@ pub func swap_first_two[T](seq MutableSequence[T]) {
     let tmp = seq[0]
     seq[0] = seq[1]
     seq[1] = tmp
-}
-
-func main() {
-    let a = list[int](10, 20, 30)
-    print(first[int](a))
-    // CHECK: 10
-
-    set_first[int](a, 99)
-    print(a[0])
-    // CHECK: 99
-
-    let b = list[str]("x", "y", "z")
-    swap_first_two[str](b)
-    print(b[0])
-    // CHECK: y
-    print(b[1])
-    // CHECK: x
 }
 
 // IR verification: subscript on the generic MutableSequence[T] parameter must
@@ -77,3 +59,20 @@ func main() {
 // IR: make_intf %b std/builtin.list[str] [intf-table-index = 7] to std/builtin.MutableSequence
 // IR: call @swap_first_two, %8 std/builtin.MutableSequence
 // IR: ret void
+
+func main() {
+    let a = list[int](10, 20, 30)
+    print(first[int](a))
+    // CHECK: 10
+
+    set_first[int](a, 99)
+    print(a[0])
+    // CHECK: 99
+
+    let b = list[str]("x", "y", "z")
+    swap_first_two[str](b)
+    print(b[0])
+    // CHECK: y
+    print(b[1])
+    // CHECK: x
+}

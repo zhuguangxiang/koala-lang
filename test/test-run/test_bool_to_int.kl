@@ -1,7 +1,4 @@
-// RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --dump=no-opt-ir | filecheck %s --check-prefix=IR
-// RUN: koala %s ++ --dump=ir | filecheck %s --check-prefix=OPT
-// RUN: koala %s ++ --dump=lir | filecheck %s --check-prefix=LIR
+// RUN: koala %s ++ --dump=no-opt-ir,ir,lir | filecheck %s --check-prefixes=CHECK,IR,OPT,LIR
 // bool.to_int(): 1 for true, 0 for false; other integer widths convert from the int.
 // It is @intrinsic: a literal is folded by irgen, otherwise it is `select %b, 1, 0`,
 // which const-copy-prop folds once %b is a constant. No call is left.
@@ -23,11 +20,6 @@ func main() {
     arg(true)
     arg(false)
 }
-
-// CHECK: {{^}}1 0 1 <class 'int64'>{{$}}
-// CHECK-NEXT: {{^}}1 0 2 1 0{{$}}
-// CHECK-NEXT: {{^}}1 <class 'int64'>{{$}}
-// CHECK-NEXT: {{^}}0 <class 'int64'>{{$}}
 
 // IR-LABEL: func @flag(%on bool) uint8 {
 // IR-NEXT: %bb0(entry):
@@ -73,3 +65,8 @@ func main() {
 // LIR-NEXT: move %6 int64, %5 int64
 // LIR-NEXT: move_true %6 int64, %b bool, %4 int64{{$}}
 // LIR-NEXT: %8 = call @typeof
+
+// CHECK: {{^}}1 0 1 <class 'int64'>{{$}}
+// CHECK-NEXT: {{^}}1 0 2 1 0{{$}}
+// CHECK-NEXT: {{^}}1 <class 'int64'>{{$}}
+// CHECK-NEXT: {{^}}0 <class 'int64'>{{$}}

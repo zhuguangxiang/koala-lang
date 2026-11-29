@@ -5145,6 +5145,17 @@ static void parse_func_meta(ParserState *ps, FuncDeclStmt *fn, int toplevel)
             ts = resolve_type(ps, ts);
             if (!ts) return;
             check_type(ps, ts);
+            /* a parameter whose type is a type parameter cannot have a default:
+               the default literal has no concrete type to match against U.
+               Report and drop the default, but keep parsing so the function and
+               its specialized clones stay fully built (an early return would
+               leave a half-resolved symbol that later crashes name mangling). */
+            if (dfl_val && type_is_generic_var(ts)) {
+                kl_error(param->id.loc,
+                         "parameter '%s' of a generic type cannot have a default value",
+                         param->id.name);
+                dfl_val = NULL;
+            }
         }
 
         Symbol *s = stbl_add_var(sc->stbl, param->id.name, ts, 0);

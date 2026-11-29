@@ -1,0 +1,22 @@
+// RUN: ! koalac %s 2>&1 | filecheck %s
+// A parameter whose TYPE is a type parameter cannot carry a default: the literal
+// has no concrete type to match against T. The error is reported but parsing keeps
+// going, so the function and its specialized clones stay fully built (an early
+// return would leave a half-resolved symbol that crashes name mangling when main()
+// specializes them below).
+
+func f[T](x T = 5) T {
+    return x
+}
+// CHECK: parameter 'x' of a generic type cannot have a default value
+
+func g[T](x T, y T = 0) T {
+    return x
+}
+// CHECK: parameter 'y' of a generic type cannot have a default value
+
+func main() {
+    print(f[int](3))
+    print(g[int](1, 2))
+}
+// CHECK-NOT: {{.}}
