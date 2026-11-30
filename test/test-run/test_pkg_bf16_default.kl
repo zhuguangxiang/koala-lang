@@ -1,0 +1,19 @@
+// RUN: koala %s | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s | filecheck %s
+// A bfloat16 default and a bfloat16 const are read back from another package's .klc.
+// bf16 has its own klc const type: read as a plain float it would come back float16
+// (same width) or float64, and the value would lose its type.
+
+import "test_pkg/pkg_bf16_default" as pkg
+
+func main() {
+    // widening keeps the bfloat16 tag at run time, so compare the value instead of
+    // printing it: 3.14 is stored as the bf16 3.140625
+    print(typeof(pkg.first()), float64(pkg.first()) == 3.140625)
+    print(typeof(pkg.second()), float64(pkg.second()))
+    print(typeof(pkg.HALF), float64(pkg.HALF))
+}
+
+// CHECK: <class 'bfloat16'> true
+// CHECK: <class 'bfloat16'> 1.5
+// CHECK: <class 'bfloat16'> 1.5

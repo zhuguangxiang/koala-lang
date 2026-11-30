@@ -1,0 +1,53 @@
+// RUN: koalac %s --cgen --dump=no-opt-ir,lir,code | filecheck %s
+
+// A bfloat16 literal is a constant of its own type, not a float64 cast:
+// - inferred from the declared type of a local, a const and a parameter default
+// - rounded to bf16 (3.14 -> 3.140625) when the constant is built
+// - the const pool keeps the bfloat16 tag, so it never interns with float16
+
+const C bfloat16 = 1.5
+
+func bf_local() bfloat16 { let a bfloat16 = 1.5; return a }
+func bf_round() bfloat16 { let a bfloat16 = 3.14; return a }
+func bf_const() bfloat16 { return C }
+func bf_default(x bfloat16 = 1.5) bfloat16 { return x }
+func f16_round() float16 { let a float16 = 3.14; return a }
+
+func main() {
+    print(bf_local(), bf_round(), bf_const(), bf_default(), f16_round())
+}
+
+// ---------- IR after ir-gen ----------
+
+// CHECK-LABEL: func @bf_local() bfloat16
+// CHECK: move %a bfloat16, 1.500000 bfloat16
+// CHECK: ret %a bfloat16
+// CHECK-LABEL: func @bf_round() bfloat16
+// CHECK: move %a bfloat16, 3.140625 bfloat16
+// CHECK-LABEL: func @bf_const() bfloat16
+// CHECK: ret 1.500000 bfloat16
+// CHECK-LABEL: func @bf_default(%x bfloat16) bfloat16
+// CHECK: ret %x bfloat16
+// CHECK-LABEL: func @f16_round() float16
+// CHECK: move %a float16, 3.140625 float16
+// CHECK-LABEL: func @main()
+// CHECK: call @bf_default [const], 1.500000 bfloat16
+
+// ---------- LIR after isel: the constants survive as themselves ----------
+
+// CHECK-LABEL: func @bf_local() bfloat16
+// CHECK: ret_const 1.500000 bfloat16
+// CHECK-LABEL: func @bf_round() bfloat16
+// CHECK: ret_const 3.140625 bfloat16
+// CHECK-LABEL: func @bf_const() bfloat16
+// CHECK: ret_const 1.500000 bfloat16
+// CHECK-LABEL: func @f16_round() float16
+// CHECK: ret_const 3.140625 float16
+
+// ---------- final code: no cast, and both narrow kinds in the pool ----------
+
+// CHECK-LABEL: @bf_round[
+// CHECK-NOT: cast
+// CHECK: ret_const #
+// CHECK: bfloat16 = 3.1406
+// CHECK: float16 = 3.1406

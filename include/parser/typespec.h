@@ -193,6 +193,12 @@ int type_is_any_or_opt_any(TypeSpec *ts);
 
 static inline int type_is_str(TypeSpec *ts) { return ts->kind == TYPE_STR; }
 static inline int type_is_float(TypeSpec *ts) { return ts->kind == TYPE_FLOAT; }
+static inline int type_is_bfloat16(TypeSpec *ts) { return ts->kind == TYPE_BFLOAT16; }
+/* any floating type, IEEE (f16/f32/f64) or bfloat16 */
+static inline int type_is_any_float(TypeSpec *ts)
+{
+    return ts->kind == TYPE_FLOAT || ts->kind == TYPE_BFLOAT16;
+}
 static inline int type_is_type(TypeSpec *ts) { return ts->kind == TYPE_TYPE; }
 static inline int type_is_union(TypeSpec *ts) { return ts->kind == TYPE_UNION; }
 int type_is_union_member(TypeSpec *union_ts, TypeSpec *mbr_ts);

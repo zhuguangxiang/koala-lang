@@ -1,0 +1,127 @@
+// RUN: koala %s | filecheck %s
+
+// ---------- float -> bfloat16 narrowing ----------
+
+func test_f64_to_bf16(n float64) bfloat16 { return bfloat16(n) }
+func test_f32_to_bf16(n float32) bfloat16 { return bfloat16(n) }
+func test_f16_to_bf16(n float16) bfloat16 { return bfloat16(n) }
+
+// ---------- bfloat16 -> float ----------
+
+// Same width, different layout: f16 needs an explicit cast.
+func test_bf16_to_f16(n bfloat16) float16 { return float16(n) }
+func test_bf16_to_f32(n bfloat16) float32 { return float32(n) }
+func test_bf16_to_f64(n bfloat16) float64 { return float64(n) }
+
+// ---------- int/uint -> bfloat16 ----------
+
+func test_i32_to_bf16(n int32) bfloat16 { return bfloat16(n) }
+func test_i64_to_bf16(n int64) bfloat16 { return bfloat16(n) }
+func test_u16_to_bf16(n uint16) bfloat16 { return bfloat16(n) }
+
+// ---------- bfloat16 -> int/uint ----------
+
+func test_bf16_to_i8(n bfloat16) int8 { return int8(n) }
+func test_bf16_to_i16(n bfloat16) int16 { return int16(n) }
+func test_bf16_to_i64(n bfloat16) int64 { return int64(n) }
+func test_bf16_to_u8(n bfloat16) uint8 { return uint8(n) }
+func test_bf16_to_u64(n bfloat16) uint64 { return uint64(n) }
+
+func main() {
+    // --- float64 -> bfloat16 (RNE, 7 mantissa bits) ---
+    print(test_f64_to_bf16(3.14))
+    print(test_f64_to_bf16(0.1))
+    print(test_f64_to_bf16(257.0))
+    print(test_f64_to_bf16(0.0))
+    print(test_f64_to_bf16(-1.5))
+    print(test_f64_to_bf16(-0.0))
+
+    // --- float32 -> bfloat16 ---
+    print(test_f32_to_bf16(3.14))
+
+    // --- float16 -> bfloat16 (same width, different layout) ---
+    print(test_f16_to_bf16(65504.0))
+    print(test_f16_to_bf16(1.5))
+
+    // --- bfloat16 -> float16 ---
+    print(test_bf16_to_f16(test_f64_to_bf16(1.5)))
+    print(test_bf16_to_f16(test_f64_to_bf16(65536.0)))
+
+    // --- bfloat16 -> float32/float64 widening (exact) ---
+    print(test_bf16_to_f32(test_f64_to_bf16(3.14)))
+    print(test_bf16_to_f64(test_f64_to_bf16(3.14)))
+
+    // --- int/uint -> bfloat16 ---
+    print(test_i32_to_bf16(100000))
+    print(test_i32_to_bf16(257))
+    print(test_i32_to_bf16(-257))
+    print(test_i64_to_bf16(256))
+    print(test_u16_to_bf16(65535))
+
+    // --- bfloat16 -> int ---
+    let b = test_f64_to_bf16(100.5)
+    print(test_bf16_to_i8(b))
+    print(test_bf16_to_i16(b))
+    print(test_bf16_to_i64(b))
+    print(test_bf16_to_i8(test_f64_to_bf16(-100.5)))
+
+    // --- negative bfloat16 -> uint saturates to 0 ---
+    print(test_bf16_to_u8(test_f64_to_bf16(-1.5)))
+
+    // --- out-of-range (inf) ---
+    let pinf float64 = 1.0e400
+    let ninf float64 = -1.0e400
+    print(test_f64_to_bf16(pinf))
+    print(test_f64_to_bf16(ninf))
+    let bpinf = test_f64_to_bf16(pinf)
+    print(test_bf16_to_i64(bpinf))
+    print(test_bf16_to_u64(bpinf))
+    print(test_bf16_to_i64(test_f64_to_bf16(ninf)))
+
+    // --- NaN ---
+    print(test_f64_to_bf16(pinf - pinf))
+    print(test_bf16_to_i64(test_f64_to_bf16(pinf - pinf)))
+}
+
+// float64 -> bfloat16
+// CHECK: 3.1406
+// CHECK: 0.1001
+// CHECK: 256
+// CHECK: 0
+// CHECK: -1.5
+// CHECK: -0
+// float32 -> bfloat16
+// CHECK: 3.1406
+// float16 -> bfloat16
+// CHECK: 65536
+// CHECK: 1.5
+// bfloat16 -> float16
+// CHECK: 1.5
+// CHECK: inf
+// bfloat16 -> float32/float64
+// Widening is exact, so isel drops the cast and the value keeps its bfloat16 tag
+// at run time (same as float16): str still formats it with bfloat16 precision.
+// CHECK: 3.1406
+// CHECK: 3.1406
+// int/uint -> bfloat16
+// CHECK: 99840
+// CHECK: 256
+// CHECK: -256
+// CHECK: 256
+// CHECK: 65536
+// bfloat16 -> int
+// CHECK: 100
+// CHECK: 100
+// CHECK: 100
+// CHECK: -100
+// negative bfloat16 -> uint saturates to 0
+// CHECK: 0
+// out-of-range: bf16 wraps to inf, then int saturates
+// CHECK: inf
+// CHECK: -inf
+// CHECK: 9223372036854775807
+// CHECK: 18446744073709551615
+// CHECK: -9223372036854775808
+// NaN
+// CHECK: nan
+// CHECK: 0

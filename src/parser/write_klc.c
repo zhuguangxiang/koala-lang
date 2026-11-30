@@ -21,7 +21,13 @@ static uint16_t klc_add_const(KlcFile *klc, Literal *lit)
             break;
         }
         case LIT_FLT: {
+            /* IEEE float literals (f16/f32/f64) */
             index = klc_add_float(klc, lit->fval, lit->len);
+            break;
+        }
+        case LIT_BFLT16: {
+            /* bf16 has its own klc const type: same width as f16, other tag */
+            index = klc_add_bfp16(klc, lit->fval);
             break;
         }
         case LIT_STR: {
@@ -391,6 +397,8 @@ static uint16_t _write_rt_const(KlcFile *klc, KlMachConst *kc)
             return klc_add_rt_int(klc, kc->u64, 0, kc->len);
         case KL_MACH_CONST_FLOAT:
             return klc_add_rt_float(klc, kc->f64, kc->len);
+        case KL_MACH_CONST_BF16:
+            return klc_add_rt_bfp16(klc, kc->f64);
         case KL_MACH_CONST_BOOL:
             return klc_add_rt_bool(klc, kc->bval);
         case KL_MACH_CONST_STR:

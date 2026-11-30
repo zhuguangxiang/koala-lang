@@ -475,6 +475,7 @@ extern TypeObject uint64_type;
 extern TypeObject float16_type;
 extern TypeObject float32_type;
 extern TypeObject float64_type;
+extern TypeObject bfloat16_type;
 
 extern TypeObject fmt_type;
 

@@ -1490,8 +1490,7 @@ static void __friendly_type_print(char **str, Buffer *buf)
                 buf_write_char(&tmp, ')');
                 s++;
             }
-            if (*s != '?' && *s != ')' && *s != '\0')
-                __friendly_type_print(&s, &tmp);
+            if (*s != '?' && *s != ')' && *s != '\0') __friendly_type_print(&s, &tmp);
             break;
         }
         case 'P': {

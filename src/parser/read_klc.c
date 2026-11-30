@@ -379,6 +379,13 @@ static Literal *klc_const_to_literal(KlcConst *k, TypeSpec *ts)
             lit->ival = k->ival;
             break;
         }
+        case KLC_CONST_BF16: {
+            /* bf16 is 2 bytes wide as f16, its own kind keeps them apart */
+            lit->which = LIT_BFLT16;
+            lit->len = 2;
+            lit->fval = k->fval;
+            break;
+        }
         case KLC_CONST_FLT: {
             lit->which = LIT_FLT;
             lit->len = k->len;

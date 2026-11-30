@@ -212,6 +212,7 @@ typedef struct _KlMachInsn {
 #define KL_MACH_CONST_TUPLE 8
 #define KL_MACH_CONST_RANGE 9
 #define KL_MACH_CONST_SLICE 10
+#define KL_MACH_CONST_BF16  11
 
 typedef struct _KlMachConst {
     HashMapEntry hnode;

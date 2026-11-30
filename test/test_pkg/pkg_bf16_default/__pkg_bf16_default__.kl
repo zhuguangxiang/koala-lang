@@ -1,0 +1,9 @@
+// A package exporting a bfloat16 const and functions with bfloat16 defaults, for
+// test-run/test_pkg_bf16_default.kl. The bf16 literal keeps its own klc const type
+// (KLC_CONST_BF16), so the importing side still sees bfloat16, not float16/float64.
+
+pub const HALF bfloat16 = 1.5
+
+pub func first(x bfloat16 = 3.14) bfloat16 { return x }
+
+pub func second(x bfloat16 = HALF) bfloat16 { return x }

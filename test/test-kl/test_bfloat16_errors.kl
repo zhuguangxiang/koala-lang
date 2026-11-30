@@ -1,0 +1,38 @@
+// RUN: ! koalac %s 2>&1 | filecheck %s
+
+// bfloat16 follows the narrow-int model: arithmetic is computed in float64,
+// so a float64 result cannot be assigned back to bfloat16 implicitly.
+
+func test_bf16_add_bf16(n bfloat16, m bfloat16) bfloat16 { return n + m }
+// CHECK: return type mismatch in function 'test_bf16_add_bf16'
+
+func test_bf16_add_assign() {
+    var a = bfloat16(1.5)
+    a += 1.0
+    // CHECK: the result 'float64' of '__add__' cannot be assigned back to 'bfloat16'.
+}
+
+// Narrowing float64/float32 -> bfloat16 needs an explicit cast.
+
+func test_f64_to_bf16_implicit(n float64) bfloat16 { return n }
+// CHECK: return type mismatch in function 'test_f64_to_bf16_implicit'
+
+func test_f32_to_bf16_implicit(n float32) bfloat16 { return n }
+// CHECK: return type mismatch in function 'test_f32_to_bf16_implicit'
+
+// float16 <-> bfloat16: same width but different mantissa/exponent split,
+// both directions lose information, so both need an explicit cast.
+
+func test_f16_to_bf16_implicit(n float16) bfloat16 { return n }
+// CHECK: return type mismatch in function 'test_f16_to_bf16_implicit'
+
+func test_bf16_to_f16_implicit(n bfloat16) float16 { return n }
+// CHECK: return type mismatch in function 'test_bf16_to_f16_implicit'
+
+// A bfloat16 operand takes a float64, which does not accept a uint64.
+
+func test_bf16_add_u64(n bfloat16, m uint64) { print(n + m) }
+// CHECK: argument type mismatch for operator '+' of type 'bfloat16'.
+
+func test_bf16_eq_u64(n bfloat16, m uint64) bool { return n == m }
+// CHECK: argument type mismatch for operator '==' of type 'bfloat16'.

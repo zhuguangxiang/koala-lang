@@ -10,7 +10,9 @@ func main() {
     let b = Buffer()
     b.extend(123)
     // CHECK: Incompatible type: expected 'std/builtin.Iterable[uint8]', but got 'int64'.
-    b.extend([1, 2, 3])
+    // an existing container keeps its element type: only a fresh literal narrows
+    let xs = [1, 2, 3]
+    b.extend(xs)
     // CHECK-NEXT: Incompatible type: expected 'std/builtin.Iterable[uint8]', but got 'std/builtin.list[int64]'.
     b.remove("x")
     // CHECK-NEXT: Incompatible type: expected 'uint8', but got 'str'.

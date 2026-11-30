@@ -158,6 +158,7 @@ static void __load_const(Object *m, KlcConst *item)
             break;
         }
 
+        case KLC_CONST_BF16:
         case KLC_CONST_FLT: {
             kl_mo_add_float(m, item->fval, item->type_info);
             break;

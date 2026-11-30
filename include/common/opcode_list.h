@@ -1677,6 +1677,7 @@ X(OP_INT_CAST, FORMAT_RR_TI_MODE, "int.cast")
  *     0b010001 = f16
  *     0b010010 = f32
  *     0b010011 = f64
+ *     0b010100 = bf16
  *     ... reserved
  *
  * mode:
@@ -1721,6 +1722,7 @@ X(OP_FLOAT_TO_INT, FORMAT_RR_TI_MODE, "float_to_int")
  *     0b010001 = f16
  *     0b010010 = f32
  *     0b010011 = f64
+ *     0b010100 = bf16
  *     ... reserved
  *
  * mode:

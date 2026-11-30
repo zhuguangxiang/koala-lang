@@ -4,11 +4,32 @@
  */
 
 #include "ast.h"
+#include <math.h>
 #include "atom.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Does rounding `v` to the format of `ts` overflow to infinity? A finite literal
+   that does not fit its narrow float type is an error, as a constant cast is. */
+int float_round_overflows(double v, TypeSpec *ts)
+{
+    if (!isfinite(v)) return 0;
+    return isinf(round_to_float_type(v, ts));
+}
+
+double round_to_float_type(double v, TypeSpec *ts)
+{
+    if (!ts) return v;
+    if (ts->kind == TYPE_BFLOAT16) return (double)(__bf16)v;
+    if (ts->kind != TYPE_FLOAT) return v;
+
+    int width = ts->int_flt_info.width;
+    if (width == 2) return (double)(_Float16)v;
+    if (width == 4) return (double)(float)v;
+    return v;
+}
 
 Expr *expr_from_lit_int(char *orginal, int sign, int bit_mode, __int128 val)
 {
@@ -162,9 +183,14 @@ Literal *expr_to_literal(Expr *e)
         lit->len = exp->len;
         lit->ival = exp->ival;
     } else if (exp->which == LIT_EXPR_FLT) {
-        lit->which = LIT_FLT;
-        lit->len = exp->len;
-        lit->fval = exp->fval;
+        if (type_is_bfloat16(exp->ts)) {
+            lit->which = LIT_BFLT16;
+            lit->len = 2;
+        } else {
+            lit->which = LIT_FLT;
+            lit->len = exp->len;
+        }
+        lit->fval = round_to_float_type(exp->fval, exp->ts);
     } else if (exp->which == LIT_EXPR_BOOL) {
         lit->which = LIT_BOOL;
         lit->bval = exp->bval;
@@ -205,7 +231,18 @@ Expr *expr_from_literal(Literal *lit)
         exp->which = LIT_EXPR_FLT;
         exp->len = lit->len;
         exp->fval = lit->fval;
-        exp->ts = float64_type_spec();
+        if (lit->len == 2) {
+            exp->ts = float16_type_spec();
+        } else if (lit->len == 4) {
+            exp->ts = float32_type_spec();
+        } else {
+            exp->ts = float64_type_spec();
+        }
+    } else if (lit->which == LIT_BFLT16) {
+        exp->which = LIT_EXPR_FLT;
+        exp->len = lit->len;
+        exp->fval = lit->fval;
+        exp->ts = bfloat16_type_spec();
     } else if (lit->which == LIT_BOOL) {
         exp->which = LIT_EXPR_BOOL;
         exp->bval = lit->bval;

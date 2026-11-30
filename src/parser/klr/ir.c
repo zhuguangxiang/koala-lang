@@ -79,10 +79,16 @@ KlrValue *klr_const_uint(uint64_t val, TypeSpec *ts, KlrModule *m)
 KlrValue *klr_const_float(double val, TypeSpec *ts, KlrModule *m)
 {
     int width = ts->int_flt_info.width;
+    /* bf16 gets its own kind so it never interns with same-width f16; the
+     * hash stays value-only and __const_eq__ separates them by `which`. */
+    KlrConstKind which = CONST_FLT;
+    if (ts->kind == TYPE_BFLOAT16) {
+        which = CONST_BFLT16;
+    }
 
     KlrConst key = {
         .kind = KLR_VALUE_CONST,
-        .which = CONST_FLT,
+        .which = which,
         .len = width,
         .fval = val,
     };
@@ -95,7 +101,7 @@ KlrValue *klr_const_float(double val, TypeSpec *ts, KlrModule *m)
 
     KlrConst *lit = mm_alloc_obj(lit);
     INIT_KLR_VALUE(lit, KLR_VALUE_CONST, ts, "");
-    lit->which = CONST_FLT;
+    lit->which = which;
     lit->len = width;
     lit->fval = val;
     hashmap_entry_init(&lit->hnode, mem_hash(&val, sizeof(val)));
@@ -610,6 +616,7 @@ static int __const_eq__(void *e1, void *e2)
         case CONST_UINT:
             return k1->ival == k2->ival;
         case CONST_FLT:
+        case CONST_BFLT16:
             return k1->fval == k2->fval;
         case CONST_BOOL:
             return k1->bval == k2->bval;

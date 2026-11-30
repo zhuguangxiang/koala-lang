@@ -449,6 +449,8 @@ static KlrValue *_add_literal(ParserState *ps, Literal *lit)
             }
             return klr_const_float(lit->fval, ts, MOD);
         }
+        case LIT_BFLT16:
+            return klr_const_float(lit->fval, bfloat16_type_spec(), MOD);
         case LIT_STR:
             return klr_const_str(lit->sval, lit->len, MOD);
         case LIT_BYTES:
@@ -656,7 +658,12 @@ static void emit_ir_literal(ParserState *ps, Expr *exp)
             break;
         }
         case LIT_EXPR_FLT: {
-            exp->ir_val = klr_const_float(lit->fval, lit->ts, m);
+            if (float_round_overflows(lit->fval, lit->ts)) {
+                Symbol *tsym = get_symbol_by_id(lit->ts->sym_id);
+                kl_error(exp->loc, "float literal overflow: value does not fit %s", tsym->name);
+            }
+            double v = round_to_float_type(lit->fval, lit->ts);
+            exp->ir_val = klr_const_float(v, lit->ts, m);
             break;
         }
         case LIT_EXPR_BOOL: {
@@ -819,7 +826,11 @@ static KlrValue *emit_float_call(ParserState *ps, KlrBuilder *bldr, KlrValue *ca
     if (ts->int_flt_info.width == 4) {
         val = (double)(float)val;
     } else if (ts->int_flt_info.width == 2) {
-        val = (double)(_Float16)val;
+        if (ts->kind == TYPE_BFLOAT16) {
+            val = (double)(__bf16)val;
+        } else {
+            val = (double)(_Float16)val;
+        }
     }
 
     return klr_const_float(val, ts, MOD);
@@ -1117,7 +1128,7 @@ static KlrValue *emit_type_call(ParserState *ps, KlrValue *callee, KlrValue *ini
 
     if (ts->kind == TYPE_INT) {
         ret = emit_int_call(&bldr, callee, args, nargs);
-    } else if (ts->kind == TYPE_FLOAT) {
+    } else if (ts->kind == TYPE_FLOAT || ts->kind == TYPE_BFLOAT16) {
         ret = emit_float_call(ps, &bldr, callee, args, nargs, e);
     } else if (type_is_str(ts)) {
         ret = emit_str_call(&bldr, args, nargs);
@@ -1232,10 +1243,9 @@ static void emit_ir_call(ParserState *ps, Expr *exp)
     Vector *args = call->args;
 
     // gen ir for lhs
-    int function_value = lhs->ts && lhs->ts->kind == TYPE_PROTO &&
-                         (!lhs->sym || lhs->sym->kind == SYM_VAR ||
-                          lhs->sym->kind == SYM_SHADOW_VAR);
-    lhs->ctx = function_value ? EXPR_CTX_LOAD : EXPR_CTX_CALL;
+    int fn_val = lhs->ts && lhs->ts->kind == TYPE_PROTO &&
+                 (!lhs->sym || lhs->sym->kind == SYM_VAR || lhs->sym->kind == SYM_SHADOW_VAR);
+    lhs->ctx = fn_val ? EXPR_CTX_LOAD : EXPR_CTX_CALL;
     emit_ir_visit_expr(ps, lhs);
     if (!lhs->ir_val) return;
 
@@ -1271,7 +1281,7 @@ static void emit_ir_call(ParserState *ps, Expr *exp)
 
     KlrValue *ret;
 
-    if (function_value) {
+    if (fn_val) {
         KlrBuilder bldr;
         klr_builder_end(&bldr, ps->scope->bb);
         update_call_args(ps, ir_args, size, lhs->ts);
@@ -2126,7 +2136,12 @@ static void emit_ir_logical(ParserState *ps, Expr *exp, BiOpKind op)
     SET_IR_LOC(result, exp);
 }
 
-static int type_is_number(TypeSpec *ts) { return ts->kind == TYPE_INT || ts->kind == TYPE_FLOAT; }
+/* bfloat16 is a numeric type too: its operators in number.kl take and return float64,
+ * exactly like the other narrow floats. */
+static int type_is_number(TypeSpec *ts)
+{
+    return ts->kind == TYPE_INT || ts->kind == TYPE_FLOAT || ts->kind == TYPE_BFLOAT16;
+}
 
 /*
  * The type the operands of a number operator are converted to, as declared in number.kl: the result
@@ -2157,6 +2172,10 @@ static TypeSpec *number_operand_type(Expr *exp, Expr *lhs, BiOpKind op)
 static KlrValue *cast_number_operand(KlrBuilder *bldr, KlrValue *val, TypeSpec *operand_ts)
 {
     if (!operand_ts || val->ts == operand_ts) return val;
+
+    if (val->ts->kind == TYPE_BFLOAT16 && operand_ts->kind == TYPE_FLOAT) {
+        return klr_build_cast(bldr, val, operand_ts, "");
+    }
 
     if (val->ts->kind != operand_ts->kind) return val;
 
@@ -2324,6 +2343,7 @@ static int is_immutable_const(KlrValue *v)
         case CONST_INT:
         case CONST_UINT:
         case CONST_FLT:
+        case CONST_BFLT16:
         case CONST_BOOL:
         case CONST_STR:
             return 1;
@@ -2485,7 +2505,8 @@ static void emit_ir_const_placeholder(ParserState *ps, Expr *exp)
             }
             break;
         }
-        case LIT_FLT: {
+        case LIT_FLT:
+        case LIT_BFLT16: {
             exp->ir_val = klr_const_float(lit->fval, cp->ts, m);
             break;
         }
@@ -3088,8 +3109,7 @@ static void emit_ir_func_decl(ParserState *ps, Stmt *stmt)
     int is_native = (ann->ident && !strcmp(ann->ident, "native")) ||
                     (ann2->ident && !strcmp(ann2->ident, "native"));
     if (ann && ann->ident &&
-        (!strcmp(ann->ident, "intrinsic") ||
-         (is_native && vector_empty(fn->body)))) {
+        (!strcmp(ann->ident, "intrinsic") || (is_native && vector_empty(fn->body)))) {
         // no koala body: it must be called, never inlined
         ((KlrFunc *)sym->ir_val)->no_inline = 1;
         KlrBuilder bldr;

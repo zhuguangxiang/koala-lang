@@ -64,6 +64,7 @@ typedef struct _KlcConst {
 #define KLC_CONST_NONE  'N'
 #define KLC_CONST_INT   'i'
 #define KLC_CONST_FLT   'f'
+#define KLC_CONST_BF16  'F'
 #define KLC_CONST_BOOL  'b'
 #define KLC_CONST_ASCII 'A'
 #define KLC_CONST_UTF8  'U'
@@ -266,6 +267,7 @@ void klc_enum_add_value(KlcEnum *enm, uint16_t name_index, int64_t value);
 uint16_t klc_add_none(KlcFile *klc);
 uint16_t klc_add_int(KlcFile *klc, uint64_t val, int sign, int width);
 uint16_t klc_add_float(KlcFile *klc, double val, int width);
+uint16_t klc_add_bfp16(KlcFile *klc, double val);
 uint16_t klc_add_str(KlcFile *klc, char *s, int len);
 uint16_t klc_add_utf8(KlcFile *klc, char *s, int len);
 uint16_t klc_add_bytes(KlcFile *klc, char *s, int len);
@@ -278,6 +280,7 @@ uint16_t klc_add_rt_none(KlcFile *klc);
 uint16_t klc_add_rt_bool(KlcFile *klc, int val);
 uint16_t klc_add_rt_int(KlcFile *klc, uint64_t val, int sign, int width);
 uint16_t klc_add_rt_float(KlcFile *klc, double val, int width);
+uint16_t klc_add_rt_bfp16(KlcFile *klc, double val);
 uint16_t klc_add_rt_str(KlcFile *klc, char *s, int len);
 uint16_t klc_add_rt_bytes(KlcFile *klc, char *s, int len);
 uint16_t klc_add_rt_tuple(KlcFile *klc, Vector *list);

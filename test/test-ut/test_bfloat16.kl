@@ -1,0 +1,149 @@
+// RUN: koala --test %s
+
+// bfloat16: same width as float16, but 8 exponent bits and 7 mantissa bits.
+// Every operation is computed in float64; the narrow tag is kept on values.
+// Helpers take typed parameters so the casts run at run time, not folded.
+
+func to_bf16(x float64) bfloat16 { return bfloat16(x) }
+func to_f32(x float64) float32 { return float32(x) }
+func f32_to_bf16(x float32) bfloat16 { return bfloat16(x) }
+func f16_to_bf16(x float16) bfloat16 { return bfloat16(x) }
+
+// Widening to float32/float64 is implicit.
+func bf16_to_f64(x bfloat16) float64 { return x }
+func bf16_to_f32(x bfloat16) float32 { return x }
+
+// float16 <-> bfloat16 needs an explicit cast: same width, different layout.
+func bf16_to_f16(x bfloat16) float16 { return float16(x) }
+
+func bf16_add(a bfloat16, b bfloat16) float64 { return a + b }
+func bf16_sub(a bfloat16, b bfloat16) float64 { return a - b }
+func bf16_mul(a bfloat16, b bfloat16) float64 { return a * b }
+func bf16_div(a bfloat16, b bfloat16) float64 { return a / b }
+func bf16_neg(a bfloat16) float64 { return -a }
+
+func bf16_lt(a bfloat16, b float64) bool { return a < b }
+func bf16_le(a bfloat16, b float64) bool { return a <= b }
+func bf16_gt(a bfloat16, b float64) bool { return a > b }
+func bf16_ge(a bfloat16, b float64) bool { return a >= b }
+func bf16_eq(a bfloat16, b float64) bool { return a == b }
+func bf16_ne(a bfloat16, b float64) bool { return a != b }
+
+import "std/ut"
+
+@test
+func test_ut_bf16_construct_exact() {
+    ut.assert(to_bf16(0.0) == 0.0)
+    ut.assert(to_bf16(1.5) == 1.5)
+    ut.assert(to_bf16(-1.5) == -1.5)
+    ut.assert(to_bf16(256.0) == 256.0)
+    ut.assert(to_bf16(65536.0) == 65536.0)
+    ut.assert(to_bf16(0.10009765625) == 0.10009765625)
+}
+
+@test
+func test_ut_bf16_construct_rne() {
+    // Round-to-nearest-even, 7 mantissa bits.
+    ut.assert(to_bf16(0.1) == 0.10009765625)
+    ut.assert(to_bf16(3.14) == 3.140625)
+    // 257 is exactly halfway between 256 and 258: ties go to even (256).
+    ut.assert(to_bf16(257.0) == 256.0)
+    // f16 max 65504 rounds up to 65536 in bf16.
+    ut.assert(to_bf16(65504.0) == 65536.0)
+}
+
+@test
+func test_ut_bf16_widen() {
+    ut.assert(bf16_to_f64(to_bf16(1.5)) == 1.5)
+    ut.assert(bf16_to_f32(to_bf16(1.5)) == 1.5)
+    ut.assert(bf16_to_f64(to_bf16(3.14)) == 3.140625)
+}
+
+@test
+func test_ut_bf16_f16_roundtrip() {
+    ut.assert(bf16_to_f16(to_bf16(1.5)) == 1.5)
+    ut.assert(f16_to_bf16(float16(65504)) == 65536.0)
+    ut.assert(f16_to_bf16(float16(1.5)) == 1.5)
+    // float32(3.14) as a literal would be a constant f64 -> f32 narrowing with
+    // precision loss, which is a compile error: go through a float64 parameter.
+    ut.assert(f32_to_bf16(to_f32(3.14)) == 3.140625)
+    // bf16 65536 overflows f16 (max 65504): explicit cast wraps to +inf.
+    let pinf float64 = 1.0e400
+    ut.assert(bf16_to_f16(bfloat16(65536)) == pinf)
+}
+
+@test
+func test_ut_bf16_arith() {
+    let a = to_bf16(1.5)
+    let b = to_bf16(0.5)
+    // Every arithmetic result is float64.
+    ut.assert(bf16_add(a, b) == 2.0)
+    ut.assert(bf16_sub(a, b) == 1.0)
+    ut.assert(bf16_mul(a, b) == 0.75)
+    ut.assert(bf16_div(a, b) == 3.0)
+    ut.assert(bf16_neg(a) == -1.5)
+    ut.assert(bf16_add(a, b) is float64)
+}
+
+@test
+func test_ut_bf16_compare() {
+    let a = to_bf16(1.5)
+    ut.assert(bf16_lt(a, 2.5))
+    ut.assert(bf16_le(a, 1.5))
+    ut.assert(bf16_gt(a, 0.5))
+    ut.assert(bf16_ge(a, 1.5))
+    ut.assert(bf16_eq(a, 1.5))
+    ut.assert(bf16_ne(a, 2.5))
+}
+
+@test
+func test_ut_bf16_max_min() {
+    ut.assert(max(bfloat16(1.5), bfloat16(2.5)) == 2.5)
+    ut.assert(min(bfloat16(1.5), bfloat16(2.5)) == 1.5)
+    let a = to_bf16(1.5)
+    let b = to_bf16(2.5)
+    ut.assert(max(a, b) == 2.5)
+    ut.assert(min(a, b) == 1.5)
+}
+
+@test
+func test_ut_bf16_str() {
+    ut.assert_eq(str(bfloat16(1.5)), "1.5")
+    ut.assert_eq(str(to_bf16(3.14)), "3.1406")
+    let f = Formatter()
+    bfloat16(2.5).fmt(f)
+    ut.assert_eq(f.result(), "2.5")
+}
+
+@test
+func test_ut_bf16_is() {
+    let a = to_bf16(1.5)
+    ut.assert(a is bfloat16)
+    ut.assert_false(a is float16)
+    ut.assert_false(a is float64)
+}
+
+@test
+func test_ut_bf16_list() {
+    // A wide container keeps the narrow tag and the exact value.
+    // 'is' is a static check, so the runtime tag is verified via typeof.
+    let l = list[float64]()
+    l.append(to_bf16(1.5))
+    l.append(2.5)
+    ut.assert(typeof(l[0]) == typeof(to_bf16(1.5)))
+    ut.assert(l[0] == 1.5)
+    ut.assert(l[0] + l[1] == 4.0)
+    ut.assert(1.5 in l)
+}
+
+@test
+func test_ut_bf16_special() {
+    let pinf float64 = 1.0e400
+    let ninf float64 = -1.0e400
+    // Overflow wraps to infinity in ieee mode.
+    ut.assert(to_bf16(pinf) == pinf)
+    ut.assert(to_bf16(ninf) == ninf)
+    // NaN stays NaN: it compares unequal to itself.
+    let nan = to_bf16(pinf - pinf)
+    ut.assert(nan != nan)
+}

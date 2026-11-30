@@ -252,6 +252,7 @@ static Object *__new_const_tuple(Object *_m, Vector *list)
                 break;
             }
 
+            case KLC_CONST_BF16:
             case KLC_CONST_FLT: {
                 TValue val = { .tag = item->type_info, .fval = item->fval };
                 vector_push_back(&vec, &val);
@@ -424,6 +425,7 @@ static Object *__new_const_list(Object *_m, Vector *list)
                 break;
             }
 
+            case KLC_CONST_BF16:
             case KLC_CONST_FLT: {
                 TValue val = { .tag = item->type_info, .fval = item->fval };
                 vector_push_back(&vec, &val);
@@ -526,6 +528,7 @@ static TValue __const_to_tvalue(Object *_m, KlcConst *item)
             return val;
         }
 
+        case KLC_CONST_BF16:
         case KLC_CONST_FLT: {
             TValue val = { .tag = item->type_info, .fval = item->fval };
             return val;

@@ -63,6 +63,7 @@ static void print_const(KlrConst *v, FILE *fp)
             fprintf(fp, "%lu", (uint64_t)v->ival);
             break;
         case CONST_FLT:
+        case CONST_BFLT16:
             fprintf(fp, "%lf", v->fval);
             break;
         case CONST_BOOL:

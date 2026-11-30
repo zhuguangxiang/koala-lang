@@ -13,6 +13,7 @@ koala -c --package-name=test_pkg/pkg_class_route test_pkg/pkg_class_route
 koala -c --package-name=test_pkg/lambda_no_capture_dep test_pkg/lambda_no_capture_dep
 koala -c --package-name=test_pkg/pkg_const_then_let test_pkg/pkg_const_then_let
 koala -c --package-name=test_pkg/pkg_bytes_default test_pkg/pkg_bytes_default
+koala -c --package-name=test_pkg/pkg_bf16_default test_pkg/pkg_bf16_default
 koala -c --package-name=test_pkg/pkg_with test_pkg/pkg_with
 koala -c --package-name=test_pkg/enum_cross test_pkg/enum_cross
 koala -c --package-name=test_pkg/enum_cross_indirect test_pkg/enum_cross_indirect

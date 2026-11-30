@@ -40,6 +40,10 @@ static void dump_const(KlMachConst *kc, int index, int indent)
             }
             break;
 
+        case KL_MACH_CONST_BF16:
+            printf("bfloat16 = %.5g\n", kc->f64);
+            break;
+
         case KL_MACH_CONST_BOOL:
             printf("bool    = %s\n", kc->bval ? "true" : "false");
             break;
@@ -116,7 +120,6 @@ static void dump_const(KlMachConst *kc, int index, int indent)
             break;
         }
 
-
         default: {
             printf("unknown\n");
             break;
@@ -171,6 +174,8 @@ static int __mach_const_eq__(void *a, void *b)
             return (ka->len == kb->len) && (ka->u64 == kb->u64);
         case KL_MACH_CONST_FLOAT:
             return (ka->len == kb->len) && (ka->f64 == kb->f64);
+        case KL_MACH_CONST_BF16:
+            return ka->f64 == kb->f64;
         case KL_MACH_CONST_STR:
             return (ka->len == kb->len) && (memcmp(ka->str, kb->str, ka->len) == 0);
         case KL_MACH_CONST_BYTES:
@@ -210,7 +215,8 @@ static unsigned int mach_const_hash(void *key)
             return mem_hash(&kc->i64, sizeof(kc->i64));
         case KL_MACH_CONST_UINT:
             return mem_hash(&kc->u64, sizeof(kc->u64));
-        case KL_MACH_CONST_FLOAT: {
+        case KL_MACH_CONST_FLOAT:
+        case KL_MACH_CONST_BF16: {
             union {
                 double f;
                 uint64_t u;
@@ -333,6 +339,31 @@ static KlMachConst *kl_mach_add_float(KlMachModule *m, double v, int width)
     int index = vector_size(&m->const_pool) - 1;
     new_entry->index = index;
     log_info("Added new const entry for float: %f (index: %d)", v, new_entry->index);
+    return new_entry;
+}
+
+/* bfloat16 has its own mach kind so it never interns with same-width f16. */
+static KlMachConst *kl_mach_add_bf16(KlMachModule *m, double v)
+{
+    KlMachConst key = { .tag = KL_MACH_CONST_BF16, .len = 2, .f64 = v };
+    hashmap_entry_init(&key, mach_const_hash(&key));
+
+    KlMachConst *entry = hashmap_get(&m->cp_map, &key);
+    if (entry) {
+        log_info("Found existing const entry for bf16: %f (index: %d)", v, entry->index);
+        return entry;
+    }
+
+    KlMachConst *new_entry = mm_alloc_obj(new_entry);
+    new_entry->tag = KL_MACH_CONST_BF16;
+    new_entry->len = 2;
+    new_entry->f64 = v;
+    hashmap_entry_init(new_entry, mach_const_hash(new_entry));
+    hashmap_put(&m->cp_map, new_entry);
+    vector_push_back(&m->const_pool, &new_entry);
+    int index = vector_size(&m->const_pool) - 1;
+    new_entry->index = index;
+    log_info("Added new const entry for bf16: %f (index: %d)", v, new_entry->index);
     return new_entry;
 }
 
@@ -523,6 +554,9 @@ KlMachConst *kl_mach_add_const(KlrConst *kc, KlMachModule *m)
         }
         case CONST_FLT: {
             return kl_mach_add_float(m, kc->fval, kc->len);
+        }
+        case CONST_BFLT16: {
+            return kl_mach_add_bf16(m, kc->fval);
         }
         case CONST_BOOL: {
             return kl_mach_add_bool(m, kc->bval);

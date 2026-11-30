@@ -1,0 +1,72 @@
+// RUN: koalac %s --cgen --dump=no-opt-ir,ir,lir,code | filecheck %s
+
+// float16 regression anchor for the cast-elimination pipeline:
+// - narrowing f64 -> f16 stays as float.cast (ti=0x11)
+// - widening f16 -> f64: generic cast in IR/LIR, gone in final code
+// - same type f16 -> f16: identity, no cast emitted
+// - constant construction: folded into the constant pool (ret_const)
+
+func f16_from_f64(n float64) float16 { return float16(n) }
+func f64_from_f16(n float16) float64 { return n }
+func f16_from_f16(n float16) float16 { return float16(n) }
+func f16_const() float16 { return float16(1.5) }
+func f64_from_f16_const() float64 { let a = float16(1.5); return float64(a) }
+
+// ---------- IR after ir-gen: non-identity conversions are casts ----------
+
+// CHECK-LABEL: func @f16_from_f64(%n float64) float16
+// CHECK: %0 = cast %n float64 to float16
+// CHECK: ret %0 float16
+// CHECK-LABEL: func @f64_from_f16(%n float16) float64
+// CHECK: %0 = cast %n float16 to float64
+// CHECK-LABEL: func @f16_from_f16(%n float16) float16
+// CHECK-NOT: cast
+// CHECK: ret %n float16
+// CHECK-LABEL: func @f16_const() float16
+// CHECK: %0 = cast 1.500000 float64 to float16
+// CHECK-LABEL: func @f64_from_f16_const() float64
+// CHECK: cast 1.500000 float64 to float16
+
+// ---------- optimized IR: constants folded, runtime casts kept ----------
+
+// CHECK-LABEL: --- IR Dump After dead-code-elimination (Iter 1) [@f16_from_f64] ---
+// CHECK: %0 = cast %n float64 to float16
+// CHECK: ret %0 float16
+// CHECK-LABEL: --- IR Dump After dead-code-elimination (Iter 1) [@f16_const] ---
+// CHECK-NOT: cast
+// CHECK: ret 1.500000 float16
+// CHECK-LABEL: --- IR Dump After dead-code-elimination (Iter 1) [@f64_from_f16_const] ---
+// CHECK-NOT: cast
+// CHECK: ret 1.500000 float64
+
+// ---------- LIR after isel ----------
+
+// CHECK-LABEL: func @f16_from_f64(%n float64) float16
+// CHECK: %0 = float.cast %n float64 to float16
+// CHECK-LABEL: func @f64_from_f16(%n float16) float64
+// CHECK: %0 = cast %n float16 to float64
+// CHECK-LABEL: func @f16_from_f16(%n float16) float16
+// CHECK-NOT: cast
+// CHECK: ret %n float16
+// CHECK-LABEL: func @f16_const() float16
+// CHECK: ret_const 1.500000 float16
+// CHECK-LABEL: func @f64_from_f16_const() float64
+// CHECK: ret_const 1.500000 float64
+
+// ---------- final code ----------
+
+// CHECK-LABEL: @f16_from_f64[
+// CHECK: float.cast r0, r0, ti=0x11, mode=1
+// CHECK: ret r0
+// CHECK-LABEL: @f64_from_f16[
+// CHECK-NOT: cast
+// CHECK: ret r0
+// CHECK-LABEL: @f16_from_f16[
+// CHECK-NOT: cast
+// CHECK: ret r0
+// CHECK-LABEL: @f16_const[
+// CHECK-NOT: cast
+// CHECK: ret_const #
+// CHECK-LABEL: @f64_from_f16_const[
+// CHECK-NOT: cast
+// CHECK: ret_const #

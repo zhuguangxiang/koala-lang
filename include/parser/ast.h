@@ -845,6 +845,12 @@ static inline Vector *get_specialized_types_list(Stmt *stmt)
     return ann->types;
 }
 
+/* Round `v` to the format of the float type `ts`, so a value tagged f16/bf16/f32
+   holds what that format can represent, exactly as a runtime cast produces. */
+double round_to_float_type(double v, TypeSpec *ts);
+/* a finite value rounded to `ts` becomes infinity: the literal does not fit */
+int float_round_overflows(double v, TypeSpec *ts);
+
 #ifdef __cplusplus
 }
 #endif

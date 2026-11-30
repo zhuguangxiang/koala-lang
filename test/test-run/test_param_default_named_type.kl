@@ -1,0 +1,40 @@
+// RUN: koala %s | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s | filecheck %s
+
+// A default value is checked against the resolved declared type: a trait, a type
+// alias or a class name is not yet resolved when the parameter is parsed, and must
+// not be rejected. A float alias also infers the literal as its narrow type.
+
+type MyInt = int
+type MyF = float32
+type MyB = bfloat16
+
+class Dog {
+    pub func name() str { return "dog" }
+}
+
+func p(x Printable = 1) { print(x) }
+func q(x MyInt = 3) { print(typeof(x), x) }
+func r(x MyF = 1.5) { print(typeof(x), float64(x)) }
+func s(x MyB = 3.14) { print(typeof(x), float64(x) == 3.140625) }
+func t(x Dog? = nil) { print(x == nil) }
+func u(x bfloat16 | str = 1.5) str {
+    if x is bfloat16 { return "bf16" }
+    return "str"
+}
+
+func main() {
+    p()
+    q()
+    r()
+    s()
+    t()
+    print(u())
+}
+
+// CHECK: 1
+// CHECK: <class 'int64'> 3
+// CHECK: <class 'float32'> 1.5
+// CHECK: <class 'bfloat16'> true
+// CHECK: true
+// CHECK: bf16

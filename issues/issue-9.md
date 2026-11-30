@@ -24,6 +24,10 @@
 for p in [("x", "y")] { print(p.0) }
 ```
 
+元素类型无关，`let t (int8, int) = (3, 1); print(t.0)` 同样崩。崩溃点在 `parser_expr.c` 的 `count_positional_args`（`check_call_args` → `parse_call` 路径）。
+
+测试用例已备好（XFAIL，修复后转 XPASS 提醒摘除）：`test/test-kl/test_tuple_dot_index_error.kl`。
+
 </details>
 
 ---

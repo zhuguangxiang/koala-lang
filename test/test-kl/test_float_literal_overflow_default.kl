@@ -1,0 +1,20 @@
+// RUN: ! koalac %s 2>&1 | filecheck %s
+
+// A parameter default is a literal too: one that would round to infinity in its
+// narrow float type is rejected while the parameter is parsed.
+
+func dflt(x float16 = 70000.0) {
+    print(x)
+}
+// CHECK: float literal overflow: value does not fit float16
+
+func bf(x bfloat16 = 1.0e40) {
+    print(x)
+}
+// CHECK: float literal overflow: value does not fit bfloat16
+
+func main() {
+    dflt(1.0)
+    bf(1.0)
+}
+// CHECK-NOT: {{.}}

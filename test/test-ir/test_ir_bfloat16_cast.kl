@@ -1,0 +1,132 @@
+// RUN: koalac %s --cgen --dump=no-opt-ir,ir,lir,code | filecheck %s
+
+// Which casts survive, and which are eliminated:
+// - narrowing (incl. f16 <-> bf16, same width): stays as float.cast
+// - int <-> bf16: stays as int_to_float / float_to_int
+// - widening bf16 -> f32/f64: generic cast in IR/LIR, gone in final code
+// - same type bf16 -> bf16: identity, no cast emitted
+// - constant construction: folded into the constant pool (ret_const)
+
+func bf16_from_f64(n float64) bfloat16 { return bfloat16(n) }
+func bf16_from_f32(n float32) bfloat16 { return bfloat16(n) }
+func bf16_from_f16(n float16) bfloat16 { return bfloat16(n) }
+func f16_from_bf16(n bfloat16) float16 { return float16(n) }
+func bf16_from_i32(n int32) bfloat16 { return bfloat16(n) }
+func i32_from_bf16(n bfloat16) int32 { return int32(n) }
+func f64_from_bf16(n bfloat16) float64 { return n }
+func f32_from_bf16(n bfloat16) float32 { return n }
+func bf16_from_bf16(n bfloat16) bfloat16 { return bfloat16(n) }
+func bf16_const() bfloat16 { return bfloat16(1.5) }
+func f64_from_bf16_const() float64 { let a = bfloat16(1.5); return float64(a) }
+func f16_const() float16 { return float16(1.5) }
+
+// ---------- IR after ir-gen: non-identity conversions are casts ----------
+
+// CHECK-LABEL: func @bf16_from_f64(%n float64) bfloat16
+// CHECK: %0 = cast %n float64 to bfloat16
+// CHECK: ret %0 bfloat16
+// CHECK-LABEL: func @bf16_from_f32(%n float32) bfloat16
+// CHECK: %0 = cast %n float32 to bfloat16
+// CHECK-LABEL: func @bf16_from_f16(%n float16) bfloat16
+// CHECK: %0 = cast %n float16 to bfloat16
+// CHECK-LABEL: func @f16_from_bf16(%n bfloat16) float16
+// CHECK: %0 = cast %n bfloat16 to float16
+// CHECK-LABEL: func @bf16_from_i32(%n int32) bfloat16
+// CHECK: %0 = cast %n int32 to bfloat16
+// CHECK-LABEL: func @i32_from_bf16(%n bfloat16) int32
+// CHECK: %0 = cast %n bfloat16 to int32
+// CHECK-LABEL: func @f64_from_bf16(%n bfloat16) float64
+// CHECK: %0 = cast %n bfloat16 to float64
+// CHECK-LABEL: func @f32_from_bf16(%n bfloat16) float32
+// CHECK: %0 = cast %n bfloat16 to float32
+// CHECK-LABEL: func @bf16_from_bf16(%n bfloat16) bfloat16
+// CHECK-NOT: cast
+// CHECK: ret %n bfloat16
+// CHECK-LABEL: func @bf16_const() bfloat16
+// CHECK: %0 = cast 1.500000 float64 to bfloat16
+// CHECK-LABEL: func @f64_from_bf16_const() float64
+// CHECK: cast 1.500000 float64 to bfloat16
+
+// ---------- optimized IR: constants folded, runtime casts kept ----------
+
+// CHECK-LABEL: --- IR Dump After dead-code-elimination (Iter 1) [@bf16_from_f64] ---
+// CHECK: %0 = cast %n float64 to bfloat16
+// CHECK: ret %0 bfloat16
+// CHECK-LABEL: --- IR Dump After dead-code-elimination (Iter 1) [@bf16_const] ---
+// CHECK-NOT: cast
+// CHECK: ret 1.500000 bfloat16
+// CHECK-LABEL: --- IR Dump After dead-code-elimination (Iter 1) [@f64_from_bf16_const] ---
+// CHECK-NOT: cast
+// CHECK: ret 1.500000 float64
+
+// ---------- LIR after isel: narrowing kept, widening/same-type defused ----------
+
+// CHECK-LABEL: func @bf16_from_f64(%n float64) bfloat16
+// CHECK: %0 = float.cast %n float64 to bfloat16
+// CHECK-LABEL: func @bf16_from_f32(%n float32) bfloat16
+// CHECK: %0 = float.cast %n float32 to bfloat16
+// CHECK-LABEL: func @bf16_from_f16(%n float16) bfloat16
+// CHECK: %0 = float.cast %n float16 to bfloat16
+// CHECK-LABEL: func @f16_from_bf16(%n bfloat16) float16
+// CHECK: %0 = float.cast %n bfloat16 to float16
+// CHECK-LABEL: func @bf16_from_i32(%n int32) bfloat16
+// CHECK: int_to_float
+// CHECK-LABEL: func @i32_from_bf16(%n bfloat16) int32
+// CHECK: float_to_int
+// CHECK-LABEL: func @f64_from_bf16(%n bfloat16) float64
+// CHECK: %0 = cast %n bfloat16 to float64
+// CHECK-LABEL: func @f32_from_bf16(%n bfloat16) float32
+// CHECK: %0 = cast %n bfloat16 to float32
+// CHECK-LABEL: func @bf16_from_bf16(%n bfloat16) bfloat16
+// CHECK-NOT: cast
+// CHECK: ret %n bfloat16
+// CHECK-LABEL: func @bf16_const() bfloat16
+// CHECK: ret_const 1.500000 bfloat16
+// CHECK-LABEL: func @f64_from_bf16_const() float64
+// CHECK: ret_const 1.500000 float64
+// CHECK-LABEL: func @f16_const() float16
+// CHECK: ret_const 1.500000 float16
+
+// ---------- final code: only real conversions remain ----------
+// bf16 tag is 0x14 (0b010100), f16 tag is 0x11, int32 tag is 0xa.
+
+// CHECK-LABEL: @bf16_from_f64[
+// CHECK: float.cast r0, r0, ti=0x14, mode=1
+// CHECK: ret r0
+// CHECK-LABEL: @bf16_from_f32[
+// CHECK: float.cast r0, r0, ti=0x14, mode=1
+// CHECK-LABEL: @bf16_from_f16[
+// CHECK: float.cast r0, r0, ti=0x14, mode=1
+// CHECK-LABEL: @f16_from_bf16[
+// CHECK: float.cast r0, r0, ti=0x11, mode=1
+// CHECK-LABEL: @bf16_from_i32[
+// CHECK: int_to_float r0, r0, ti=0x14, mode=1
+// CHECK-LABEL: @i32_from_bf16[
+// CHECK: float_to_int r0, r0, ti=0xa, mode=1
+// CHECK-LABEL: @f64_from_bf16[
+// CHECK-NOT: cast
+// CHECK: ret r0
+// CHECK-LABEL: @f32_from_bf16[
+// CHECK-NOT: cast
+// CHECK: ret r0
+// CHECK-LABEL: @bf16_from_bf16[
+// CHECK-NOT: cast
+// CHECK: ret r0
+// CHECK-LABEL: @bf16_const[
+// CHECK-NOT: cast
+// CHECK: ret_const #
+// CHECK-LABEL: @f64_from_bf16_const[
+// CHECK-NOT: cast
+// CHECK: ret_const #
+// CHECK-LABEL: @f16_const[
+// CHECK-NOT: cast
+// CHECK: ret_const #
+
+// ---------- constant pool: distinct slots & correct labels ----------
+// bf16 and f16 share width 2 and value 1.5 but must NOT be interned together;
+// bf16 must be labeled bfloat16 (ti 0x14), not float16 (ti 0x11).
+
+// CHECK-LABEL: Constant Pool:
+// CHECK-NEXT: [000] bfloat16 = 1.5
+// CHECK-NEXT: [001] float64 = 1.5
+// CHECK-NEXT: [002] float16 = 1.5

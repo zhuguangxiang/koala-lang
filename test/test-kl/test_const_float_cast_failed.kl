@@ -312,9 +312,9 @@ func test_f32_to_u8_huge() {
 }
 // CHECK: constant float overflow in cast: cannot cast from float32 to uint8
 
-// ===== float32 -> uint8 (literal overflows float32 to +inf) =====
+// ===== float32 -> uint8 (large finite float32 value) =====
 func test_f32_inf_to_u8() {
-    let a float32 = 1.7e308
+    let a float32 = 1.7e38
     print(uint8(a))
 }
 // CHECK: constant float overflow in cast: cannot cast from float32 to uint8

@@ -23,7 +23,6 @@
  *
  */
 
-#include "atom.h"
 #include "cmd.h"
 #include "log.h"
 #include "opt.h"
@@ -119,7 +118,7 @@ LatticeValue get_lattice(SCCPContext *ctx, KlrValue *val)
     if (klr_is_param(val)) return lv_bottom();
 
     LatticeEntry key = { .key = val };
-    hashmap_entry_init(&key, mem_hash(&val, sizeof(val)));
+    hashmap_entry_init(&key, mem_hash(&val, sizeof(void *)));
     LatticeEntry *e = hashmap_get(&ctx->lattice, &key);
     return e ? e->lv : lv_top();
 }
@@ -142,7 +141,7 @@ static bool set_lattice(SCCPContext *ctx, KlrValue *val, LatticeValue lv)
     }
 
     LatticeEntry key = { .key = val };
-    hashmap_entry_init(&key, mem_hash(&val, sizeof(val)));
+    hashmap_entry_init(&key, mem_hash(&val, sizeof(void *)));
     LatticeEntry *e = hashmap_get(&ctx->lattice, &key);
     if (e) {
         log_info("set_lattice: %s current lattice %s, new lattice %s", klr_value_name(val),
@@ -160,7 +159,7 @@ static bool set_lattice(SCCPContext *ctx, KlrValue *val, LatticeValue lv)
     }
 
     e = mm_alloc_obj(e);
-    hashmap_entry_init(e, mem_hash(&val, sizeof(val)));
+    hashmap_entry_init(e, mem_hash(&val, sizeof(void *)));
     e->key = val;
     e->lv = lv;
     hashmap_put_only(&ctx->lattice, e);
@@ -189,7 +188,7 @@ static LatticeValue fold_binary(SCCPContext *ctx, KlrInsn *insn, LatticeValue lv
                 uint64_t result = lc->ival + rc->ival;
                 return lv_const(klr_const_uint(result, ts, m));
             }
-            if (lc->which == CONST_FLT && rc->which == CONST_FLT)
+            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which))
                 return lv_const(klr_const_float(lc->fval + rc->fval, ts, m));
             return lv_bottom();
         }
@@ -203,7 +202,7 @@ static LatticeValue fold_binary(SCCPContext *ctx, KlrInsn *insn, LatticeValue lv
                 uint64_t result = lc->ival - rc->ival;
                 return lv_const(klr_const_uint(result, ts, m));
             }
-            if (lc->which == CONST_FLT && rc->which == CONST_FLT)
+            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which))
                 return lv_const(klr_const_float(lc->fval - rc->fval, ts, m));
             return lv_bottom();
         }
@@ -217,7 +216,7 @@ static LatticeValue fold_binary(SCCPContext *ctx, KlrInsn *insn, LatticeValue lv
                 uint64_t result = lc->ival * rc->ival;
                 return lv_const(klr_const_uint(result, ts, m));
             }
-            if (lc->which == CONST_FLT && rc->which == CONST_FLT)
+            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which))
                 return lv_const(klr_const_float(lc->fval * rc->fval, ts, m));
             return lv_bottom();
         }
@@ -236,7 +235,7 @@ static LatticeValue fold_binary(SCCPContext *ctx, KlrInsn *insn, LatticeValue lv
                 if (b == 0) return lv_bottom();
                 return lv_const(klr_const_uint(a / b, ts, m));
             }
-            if (lc->which == CONST_FLT && rc->which == CONST_FLT) {
+            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which)) {
                 if (rc->fval == 0.0) return lv_bottom();
                 return lv_const(klr_const_float(lc->fval / rc->fval, ts, m));
             }
@@ -254,7 +253,7 @@ static LatticeValue fold_binary(SCCPContext *ctx, KlrInsn *insn, LatticeValue lv
                 uint64_t b = rc->ival;
                 return lv_const(klr_const_bool(a > b, m));
             }
-            if (lc->which == CONST_FLT && rc->which == CONST_FLT) {
+            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which)) {
                 return lv_const(klr_const_bool(lc->fval > rc->fval, m));
             }
             return lv_bottom();
@@ -271,7 +270,7 @@ static LatticeValue fold_binary(SCCPContext *ctx, KlrInsn *insn, LatticeValue lv
                 uint64_t b = rc->ival;
                 return lv_const(klr_const_bool(a < b, m));
             }
-            if (lc->which == CONST_FLT && rc->which == CONST_FLT) {
+            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which)) {
                 return lv_const(klr_const_bool(lc->fval < rc->fval, m));
             }
             return lv_bottom();
@@ -288,7 +287,7 @@ static LatticeValue fold_binary(SCCPContext *ctx, KlrInsn *insn, LatticeValue lv
                 uint64_t b = rc->ival;
                 return lv_const(klr_const_bool(a == b, m));
             }
-            if (lc->which == CONST_FLT && rc->which == CONST_FLT) {
+            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which)) {
                 return lv_const(klr_const_bool(lc->fval == rc->fval, m));
             }
             if (lc->which == CONST_NONE && rc->which == CONST_NONE) {
@@ -312,7 +311,7 @@ static LatticeValue fold_binary(SCCPContext *ctx, KlrInsn *insn, LatticeValue lv
                 uint64_t b = rc->ival;
                 return lv_const(klr_const_bool(a >= b, m));
             }
-            if (lc->which == CONST_FLT && rc->which == CONST_FLT) {
+            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which)) {
                 return lv_const(klr_const_bool(lc->fval >= rc->fval, m));
             }
             return lv_bottom();
@@ -329,7 +328,7 @@ static LatticeValue fold_binary(SCCPContext *ctx, KlrInsn *insn, LatticeValue lv
                 uint64_t b = rc->ival;
                 return lv_const(klr_const_bool(a <= b, m));
             }
-            if (lc->which == CONST_FLT && rc->which == CONST_FLT) {
+            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which)) {
                 return lv_const(klr_const_bool(lc->fval <= rc->fval, m));
             }
             return lv_bottom();
@@ -346,7 +345,7 @@ static LatticeValue fold_binary(SCCPContext *ctx, KlrInsn *insn, LatticeValue lv
                 uint64_t b = rc->ival;
                 return lv_const(klr_const_bool(a != b, m));
             }
-            if (lc->which == CONST_FLT && rc->which == CONST_FLT) {
+            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which)) {
                 return lv_const(klr_const_bool(lc->fval != rc->fval, m));
             }
             if (lc->which == CONST_NONE && rc->which == CONST_NONE) {
@@ -802,7 +801,7 @@ static void remove_phi_operands_for_pred(KlrBasicBlock *succ, KlrBasicBlock *pre
  * If a conditional branch has a known-constant condition, fold it
  * to an unconditional jump to the taken branch.
  */
-static int fold_branches(SCCPContext *ctx, KlrFunc *fn)
+static void fold_branches(SCCPContext *ctx, KlrFunc *fn)
 {
     KlrBasicBlock *bb;
 

@@ -15,8 +15,8 @@ extern "C" {
 int type_allowed_to_prop(TypeSpec *ts)
 {
     // only propagate simple types, don't propagate tuple/list/dict/class(not constant unique)
-    if (ts->kind == TYPE_INT || ts->kind == TYPE_FLOAT || ts->kind == TYPE_BOOL ||
-        ts->kind == TYPE_STR || type_is_range(ts) || type_is_tuple(ts)) {
+    if (ts->kind == TYPE_INT || ts->kind == TYPE_FLOAT || ts->kind == TYPE_BFLOAT16 ||
+        ts->kind == TYPE_BOOL || ts->kind == TYPE_STR || type_is_range(ts) || type_is_tuple(ts)) {
         return 1;
     }
 
@@ -34,6 +34,16 @@ int type_allowed_to_prop(TypeSpec *ts)
 #define FLOAT64_LOWER_BOUND_FOR_INT64  -9223372036854775809.0
 #define FLOAT64_UPPER_BOUND_FOR_UINT64 18446744073709551616.0
 #define FLOAT32_UPPER_BOUND_FOR_UINT64 18446744073709551616.0f
+
+/* Floating type name for diagnostics: bfloat16 has its own kind but width 2 like float16,
+ * so it must be dispatched by kind, not derived from the width. */
+static const char *flt_type_name(TypeSpec *ts)
+{
+    if (ts->kind == TYPE_BFLOAT16) return "bfloat16";
+    if (ts->int_flt_info.width == 2) return "float16";
+    if (ts->int_flt_info.width == 4) return "float32";
+    return "float64";
+}
 
 static int check_int_const_cast_valid(KlrInsn *insn, KlrConst *c, KlrModule *m, double *fout)
 {
@@ -80,6 +90,11 @@ static int check_int_const_cast_valid(KlrInsn *insn, KlrConst *c, KlrModule *m, 
             if (isinf(d) || (int64_t)d != val) goto float_overflow;
             if (fout) *fout = d;
         }
+    } else if (dst_ts->kind == TYPE_BFLOAT16) {
+        // signed int -> bfloat16: constant precision loss is always forbidden
+        __bf16 b = (__bf16)val;
+        if (isinf(b) || (int64_t)b != val) goto float_overflow;
+        if (fout) *fout = (double)b;
     }
     return 0;
 
@@ -100,8 +115,8 @@ int_overflow:
 
 float_overflow:
     if (insn->flags & KLR_INSN_FLAGS_INLINED) return -1;
-    klr_error(&insn->loc, "constant float overflow in cast: cannot cast from int%d to float%d",
-              src_width * 8, dst_ts->int_flt_info.width * 8);
+    klr_error(&insn->loc, "constant float overflow in cast: cannot cast from int%d to %s",
+              src_width * 8, flt_type_name(dst_ts));
     insn->error = 1;
     return -1;
 }
@@ -154,6 +169,13 @@ static int check_uint_const_cast_valid(KlrInsn *insn, KlrConst *c, KlrModule *m,
             }
             if (fout) *fout = d;
         }
+    } else if (dst_ts->kind == TYPE_BFLOAT16) {
+        // uint -> bfloat16: constant precision loss is always forbidden
+        __bf16 b = (__bf16)val;
+        if (isinf(b) || b >= FLOAT32_UPPER_BOUND_FOR_UINT64 || (uint64_t)b != val) {
+            goto float_overflow;
+        }
+        if (fout) *fout = (double)b;
     }
     return 0;
 
@@ -167,8 +189,8 @@ int_overflow:
 
 float_overflow:
     if (insn->flags & KLR_INSN_FLAGS_INLINED) return -1;
-    klr_error(&insn->loc, "constant float overflow in cast: cannot cast from uint%d to float%d",
-              src_width * 8, dst_ts->int_flt_info.width * 8);
+    klr_error(&insn->loc, "constant float overflow in cast: cannot cast from uint%d to %s",
+              src_width * 8, flt_type_name(dst_ts));
     insn->error = 1;
     return -1;
 }
@@ -212,44 +234,50 @@ static int check_float_const_cast_valid(KlrInsn *insn, KlrConst *c, KlrModule *m
             if (iout) *iout = (int64_t)uval;
         }
     } else if (dst_ts->kind == TYPE_FLOAT) {
-        // float -> float: constant narrowing precision loss is always forbidden
+        // float -> float: constant narrowing precision loss is always forbidden.
+        // Round to the destination format and compare: f16 <-> bf16 share width 2 but
+        // differ in layout, so the check must not rely on a width comparison.
         int dst_width = dst_ts->int_flt_info.width;
 
-        if (src_width > dst_width) {
-            if (dst_width == 2) {
-                _Float16 h = (_Float16)v;
-                if (isinf(h) || (double)h != v) goto float_overflow;
-                if (fout) *fout = (double)h;
-            } else if (dst_width == 4) {
-                float f = (float)v;
-                if (isinf(f) || (double)f != v) goto float_overflow;
-                if (fout) *fout = (double)f;
-            }
+        if (dst_width == 2) {
+            _Float16 h = (_Float16)v;
+            if (isinf(h) || (double)h != v) goto float_overflow;
+            if (fout) *fout = (double)h;
+        } else if (dst_width == 4) {
+            float f = (float)v;
+            if (isinf(f) || (double)f != v) goto float_overflow;
+            if (fout) *fout = (double)f;
         } else {
+            // float64: f16/bf16/f32 all widen exactly
             if (fout) *fout = v;
         }
+    } else if (dst_ts->kind == TYPE_BFLOAT16) {
+        // float -> bfloat16: round to bf16 and compare (covers f64/f32/f16/bf16 sources)
+        __bf16 b = (__bf16)v;
+        if (isinf(b) || (double)b != v) goto float_overflow;
+        if (fout) *fout = (double)b;
     }
     return 0;
 
 float_neg_overflow:
     if (insn->flags & KLR_INSN_FLAGS_INLINED) return -1;
-    klr_error(&insn->loc, "constant float overflow in cast: cannot cast negative float%d to uint%d",
-              src_width * 8, dst_ts->int_flt_info.width * 8);
+    klr_error(&insn->loc, "constant float overflow in cast: cannot cast negative %s to uint%d",
+              flt_type_name(c->ts), dst_ts->int_flt_info.width * 8);
     insn->error = 1;
     return -1;
 
 int_overflow:
     if (insn->flags & KLR_INSN_FLAGS_INLINED) return -1;
-    klr_error(&insn->loc, "constant float overflow in cast: cannot cast from float%d to %s%d",
-              src_width * 8, dst_ts->int_flt_info.sign ? "int" : "uint",
+    klr_error(&insn->loc, "constant float overflow in cast: cannot cast from %s to %s%d",
+              flt_type_name(c->ts), dst_ts->int_flt_info.sign ? "int" : "uint",
               dst_ts->int_flt_info.width * 8);
     insn->error = 1;
     return -1;
 
 float_overflow:
     if (insn->flags & KLR_INSN_FLAGS_INLINED) return -1;
-    klr_error(&insn->loc, "constant float overflow in cast: cannot cast from float%d to float%d",
-              src_width * 8, dst_ts->int_flt_info.width * 8);
+    klr_error(&insn->loc, "constant float overflow in cast: cannot cast from %s to %s",
+              flt_type_name(c->ts), flt_type_name(dst_ts));
     insn->error = 1;
     return -1;
 }
@@ -356,11 +384,13 @@ static int check_int_div_by_zero(KlrInsn *insn, KlrModule *m)
                 } \
                 KlrValue *const_res = klr_const_uint(res, lval->ts, m); \
                 replace_all_uses_with(const_res, (KlrValue *)insn); \
-            } else if (lval->which == CONST_FLT && rval->which == CONST_FLT) { \
+            } else if (klr_const_is_float(lval->which) && klr_const_is_float(rval->which)) { \
                 log_info("fold binary" #opname "insn to const float:"); \
                 log_insn(insn); \
                 double res = lval->fval op rval->fval; \
-                KlrValue *const_res = klr_const_float(res, lval->ts, m); \
+                /* the result type is the instruction's, not the operand's: narrow floats \
+                 * (f16/bf16) compute in float64, so lval->ts would keep the narrow tag */ \
+                KlrValue *const_res = klr_const_float(res, insn->ts, m); \
                 replace_all_uses_with(const_res, (KlrValue *)insn); \
             } \
         } \
@@ -434,12 +464,13 @@ static void __fold_binary_mod_insn(KlrInsn *insn, KlrModule *m)
             }
             KlrValue *const_res = klr_const_uint(res, lval->ts, m);
             replace_all_uses_with(const_res, (KlrValue *)insn);
-        } else if (lval->which == CONST_FLT && rval->which == CONST_FLT) {
+        } else if (klr_const_is_float(lval->which) && klr_const_is_float(rval->which)) {
             log_info("fold binary mod insn to const float:");
             log_insn(insn);
             double res = fmod(lval->fval, rval->fval);
             if (res < 0) res += rval->fval;
-            KlrValue *const_res = klr_const_float(res, lval->ts, m);
+            // narrow floats (f16/bf16) compute in float64: use the instruction's type
+            KlrValue *const_res = klr_const_float(res, insn->ts, m);
             replace_all_uses_with(const_res, (KlrValue *)insn);
         }
     }
@@ -557,7 +588,7 @@ static void fold_unary_int(KlrInsn *insn, KlrModule *m)
     int neg = insn->code == OP_UNARY_NEG;
     KlrValue *res = NULL;
 
-    if (c->which == CONST_FLT) {
+    if (klr_const_is_float(c->which)) {
         ASSERT(neg);
         res = klr_const_float(-c->fval, ts, m);
     } else if (c->which == CONST_INT || c->which == CONST_UINT) {
@@ -769,7 +800,7 @@ static int do_fold(KlrInsn *insn, KlrFunc *fn)
                     int res = lval->ival > rval->ival;
                     KlrValue *const_res = klr_const_bool(res, fn->module);
                     replace_all_uses_with(const_res, (KlrValue *)insn);
-                } else if (lval->which == CONST_FLT && rval->which == CONST_FLT) {
+                } else if (klr_const_is_float(lval->which) && klr_const_is_float(rval->which)) {
                     log_info("fold binary cmp_gt(flt) insn to const bool:");
                     log_insn(insn);
                     int res = lval->fval > rval->fval;
@@ -798,7 +829,7 @@ static int do_fold(KlrInsn *insn, KlrFunc *fn)
                     int res = lval->ival >= rval->ival;
                     KlrValue *const_res = klr_const_bool(res, fn->module);
                     replace_all_uses_with(const_res, (KlrValue *)insn);
-                } else if (lval->which == CONST_FLT && rval->which == CONST_FLT) {
+                } else if (klr_const_is_float(lval->which) && klr_const_is_float(rval->which)) {
                     log_info("fold binary cmp_ge(flt) insn to const bool:");
                     log_insn(insn);
                     int res = lval->fval >= rval->fval;
@@ -827,7 +858,7 @@ static int do_fold(KlrInsn *insn, KlrFunc *fn)
                     int res = lval->ival < rval->ival;
                     KlrValue *const_res = klr_const_bool(res, fn->module);
                     replace_all_uses_with(const_res, (KlrValue *)insn);
-                } else if (lval->which == CONST_FLT && rval->which == CONST_FLT) {
+                } else if (klr_const_is_float(lval->which) && klr_const_is_float(rval->which)) {
                     log_info("fold binary cmp_lt(flt) insn to const bool:");
                     log_insn(insn);
                     int res = lval->fval < rval->fval;
@@ -856,7 +887,7 @@ static int do_fold(KlrInsn *insn, KlrFunc *fn)
                     int res = lval->ival <= rval->ival;
                     KlrValue *const_res = klr_const_bool(res, fn->module);
                     replace_all_uses_with(const_res, (KlrValue *)insn);
-                } else if (lval->which == CONST_FLT && rval->which == CONST_FLT) {
+                } else if (klr_const_is_float(lval->which) && klr_const_is_float(rval->which)) {
                     log_info("fold binary cmp_le(flt) insn to const bool:");
                     log_insn(insn);
                     int res = lval->fval <= rval->fval;
@@ -880,7 +911,7 @@ static int do_fold(KlrInsn *insn, KlrFunc *fn)
                     int res = lval->ival == rval->ival;
                     KlrValue *const_res = klr_const_bool(res, fn->module);
                     replace_all_uses_with(const_res, (KlrValue *)insn);
-                } else if (lval->which == CONST_FLT && rval->which == CONST_FLT) {
+                } else if (klr_const_is_float(lval->which) && klr_const_is_float(rval->which)) {
                     log_info("fold binary cmp_eq(float) insn to const bool:");
                     log_insn(insn);
                     int res = lval->fval == rval->fval;
@@ -927,7 +958,7 @@ static int do_fold(KlrInsn *insn, KlrFunc *fn)
                     int res = lval->ival != rval->ival;
                     KlrValue *const_res = klr_const_bool(res, fn->module);
                     replace_all_uses_with(const_res, (KlrValue *)insn);
-                } else if (lval->which == CONST_FLT && rval->which == CONST_FLT) {
+                } else if (klr_const_is_float(lval->which) && klr_const_is_float(rval->which)) {
                     log_info("fold binary cmp_ne(flt) insn to const bool:");
                     log_insn(insn);
                     int res = lval->fval != rval->fval;
@@ -1280,7 +1311,7 @@ static int do_propagate(KlrInsn *insn, KlrFunc *fn)
                         if (type_is_any_or_opt_any(insn->ts)) {
                             // cast int to any(any?)
                             v = src;
-                        } else if (insn->ts->kind == TYPE_FLOAT) {
+                        } else if (insn->ts->kind == TYPE_FLOAT || insn->ts->kind == TYPE_BFLOAT16) {
                             v = klr_const_float(f, insn->ts, fn->module);
                         } else {
                             int sign = insn->ts->int_flt_info.sign;
@@ -1305,7 +1336,7 @@ static int do_propagate(KlrInsn *insn, KlrFunc *fn)
                         if (type_is_any_or_opt_any(insn->ts)) {
                             // cast uint to any(any?)
                             v = src;
-                        } else if (insn->ts->kind == TYPE_FLOAT) {
+                        } else if (insn->ts->kind == TYPE_FLOAT || insn->ts->kind == TYPE_BFLOAT16) {
                             v = klr_const_float(f, insn->ts, fn->module);
                         } else {
                             int sign = insn->ts->int_flt_info.sign;
@@ -1320,7 +1351,7 @@ static int do_propagate(KlrInsn *insn, KlrFunc *fn)
                             changed = 1;
                         }
                     }
-                } else if (c->which == CONST_FLT) {
+                } else if (klr_const_is_float(c->which)) {
                     log_info("fold float const cast insn:");
                     log_insn(insn);
                     double f = 0.0;
@@ -1331,7 +1362,7 @@ static int do_propagate(KlrInsn *insn, KlrFunc *fn)
                         if (type_is_any_or_opt_any(insn->ts)) {
                             // cast float to any(any?)
                             v = src;
-                        } else if (insn->ts->kind == TYPE_FLOAT) {
+                        } else if (insn->ts->kind == TYPE_FLOAT || insn->ts->kind == TYPE_BFLOAT16) {
                             v = klr_const_float(f, insn->ts, fn->module);
                         } else {
                             int sign = insn->ts->int_flt_info.sign;

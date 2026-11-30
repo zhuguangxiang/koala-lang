@@ -619,6 +619,17 @@ static int _diff_kind_compatible_check(TypeSpec *dst, TypeSpec *src)
     /* Widening to a declared base, e.g. ConcreteClass -> Trait[T] */
     if (ts_in_bases(dst, src)) return 1;
 
+    /*
+     * bfloat16 is its own kind, so widening to float32/float64 is a cross-kind
+     * conversion. It is exact: bf16's 8 exponent bits and 7 mantissa bits fit
+     * both wider formats, every bf16 value is representable. The reverse
+     * direction (float -> bfloat16, including float16 <-> bfloat16) loses
+     * information and stays rejected: it needs an explicit cast.
+     */
+    if (src->kind == TYPE_BFLOAT16 && dst->kind == TYPE_FLOAT) {
+        return dst->int_flt_info.width >= 4;
+    }
+
     switch (dst->kind) {
         case TYPE_GENERIC_REF: {
             /* Only a class/instance src can match an open generic ref */
@@ -4717,7 +4728,8 @@ static void parse_klass_meta(ParserState *ps, KlassDeclStmt *kls)
 }
 
 /* The default value of a parameter: a literal, or a const (also `pkg.NAME`), whose
-   literal is stored. 'ts' is the declared type, NULL to take the value's type. */
+   literal is stored. 'ts' is the declared type (already resolved), NULL to take
+   the value's type. */
 static Literal *param_default_value(ParserState *ps, ParamDecl *param, TypeSpec *ts)
 {
     Expr *e = param->value;
@@ -4732,17 +4744,28 @@ static Literal *param_default_value(ParserState *ps, ParamDecl *param, TypeSpec 
     parser_visit_expr(ps, e);
     if (!e->ts) return NULL;
 
-    if (e->kind == EXPR_LITERAL_KIND) return expr_to_literal(e);
-
-    Symbol *sym = e->sym;
-    if (!sym || sym->kind != SYM_VAR || !(sym->flags & SYM_FLAGS_CONST)) {
-        kl_error(param->id.loc, "parameter '%s' needs a literal or const default value",
+    /* a literal is inferred as the declared type when it can (1.5 for bfloat16),
+       but a value of another type ('x float32 = "s"') must be rejected here too.
+       A type parameter is left to the caller, which reports the dedicated error. */
+    if (ts && !type_is_generic_var(ts) && !type_spec_compatible(ts, e->ts)) {
+        kl_error(e->loc, "default value of parameter '%s' does not match its type.",
                  param->id.name);
         return NULL;
     }
 
-    if (ts && !type_spec_compatible(ts, e->ts)) {
-        kl_error(e->loc, "default value of parameter '%s' does not match its type.",
+    if (e->kind == EXPR_LITERAL_KIND) {
+        LitExpr *le = (LitExpr *)e;
+        if (le->which == LIT_EXPR_FLT && float_round_overflows(le->fval, le->ts)) {
+            Symbol *tsym = get_symbol_by_id(le->ts->sym_id);
+            kl_error(e->loc, "float literal overflow: value does not fit %s", tsym->name);
+            return NULL;
+        }
+        return expr_to_literal(e);
+    }
+
+    Symbol *sym = e->sym;
+    if (!sym || sym->kind != SYM_VAR || !(sym->flags & SYM_FLAGS_CONST)) {
+        kl_error(param->id.loc, "parameter '%s' needs a literal or const default value",
                  param->id.name);
         return NULL;
     }
@@ -5128,6 +5151,7 @@ static void parse_func_meta(ParserState *ps, FuncDeclStmt *fn, int toplevel)
         arg->has_dfl_val = 0;
 
         TypeSpec *ts = param->type;
+        if (ts) ts = resolve_type(ps, ts);
         Literal *dfl_val = NULL;
         Expr *e = param->value;
         if (!ts && !e) {
@@ -5142,8 +5166,6 @@ static void parse_func_meta(ParserState *ps, FuncDeclStmt *fn, int toplevel)
         }
 
         if (ts) {
-            ts = resolve_type(ps, ts);
-            if (!ts) return;
             check_type(ps, ts);
             /* a parameter whose type is a type parameter cannot have a default:
                the default literal has no concrete type to match against U.

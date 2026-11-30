@@ -1,0 +1,50 @@
+// RUN: koala %s | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s | filecheck %s
+
+// A list literal takes the element type of the expected list type, just as a
+// tuple literal takes its element types (test_tuple_expected.kl) and a map literal
+// takes its key/value types (`Map[str, bfloat16] = {"a": 3.14}` already works).
+// A literal that does not fit the element type is reported at the literal itself
+// (e.g. `Value 300 overflows 'int8' range`).
+
+func smalls() list[int8] {
+    return [1, 2]
+}
+
+func take(xs list[int8]) {
+    print(xs)
+}
+
+func main() {
+    let a list[int8] = [1, 2]
+    print(a)
+    let b list[float32] = [1.5]
+    print(typeof(b[0]), b[0])
+    // narrow floats round the literal to their format, as a runtime cast does
+    let c list[bfloat16] = [3.14]
+    print(typeof(c[0]), float64(c[0]) == 3.140625)
+    let d list[float16] = [3.14]
+    print(typeof(d[0]), float64(d[0]) == 3.140625)
+    print(smalls())
+
+    // assignment: the variable gives the element type
+    var v list[int8] = []
+    v = [3, 4]
+    print(v)
+
+    // call argument: the parameter gives the element type
+    take([5, 6])
+
+    // a non-decimal literal is read as a bit pattern, as for a scalar int8
+    let h list[int8] = [0xFF]
+    print(h)
+}
+
+// CHECK: [1, 2]
+// CHECK: <class 'float32'> 1.5
+// CHECK: <class 'bfloat16'> true
+// CHECK: <class 'float16'> true
+// CHECK: [1, 2]
+// CHECK: [3, 4]
+// CHECK: [5, 6]
+// CHECK: [-1]

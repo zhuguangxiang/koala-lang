@@ -1,0 +1,123 @@
+// RUN: koala --test %s
+
+// float16 (IEEE binary16): 5 exponent bits, 10 mantissa bits.
+// Every operation is computed in float64; the narrow tag is kept on values.
+// Helpers take typed parameters so the casts run at run time, not folded.
+
+func to_f16(x float64) float16 { return float16(x) }
+func f32_to_f16(x float32) float16 { return float16(x) }
+
+// Widening to float32/float64 is implicit.
+func f16_to_f64(x float16) float64 { return x }
+func f16_to_f32(x float16) float32 { return x }
+
+func f16_add(a float16, b float16) float64 { return a + b }
+func f16_sub(a float16, b float16) float64 { return a - b }
+func f16_mul(a float16, b float16) float64 { return a * b }
+func f16_div(a float16, b float16) float64 { return a / b }
+func f16_neg(a float16) float64 { return -a }
+
+func f16_lt(a float16, b float64) bool { return a < b }
+func f16_eq(a float16, b float64) bool { return a == b }
+func f16_ne(a float16, b float64) bool { return a != b }
+
+import "std/ut"
+
+@test
+func test_ut_f16_construct_exact() {
+    ut.assert(to_f16(0.0) == 0.0)
+    ut.assert(to_f16(1.5) == 1.5)
+    ut.assert(to_f16(-1.5) == -1.5)
+    ut.assert(to_f16(65504.0) == 65504.0)
+    // Min normal 2^-14 and min subnormal 2^-24.
+    ut.assert(to_f16(6.103515625e-5) == 6.103515625e-5)
+    ut.assert(to_f16(5.960464477539063e-8) == 5.960464477539063e-8)
+}
+
+@test
+func test_ut_f16_construct_rne() {
+    // Round-to-nearest-even, 10 mantissa bits.
+    ut.assert(to_f16(0.1) == 0.0999755859375)
+    // 65519 is below the 65520 overflow midpoint: rounds to f16 max.
+    ut.assert(to_f16(65519.0) == 65504.0)
+}
+
+@test
+func test_ut_f16_widen() {
+    ut.assert(f16_to_f64(to_f16(1.5)) == 1.5)
+    ut.assert(f16_to_f32(to_f16(1.5)) == 1.5)
+    ut.assert(f16_to_f64(to_f16(0.1)) == 0.0999755859375)
+}
+
+@test
+func test_ut_f16_arith() {
+    let a = to_f16(1.5)
+    let b = to_f16(0.5)
+    // Every arithmetic result is float64.
+    ut.assert(f16_add(a, b) == 2.0)
+    ut.assert(f16_sub(a, b) == 1.0)
+    ut.assert(f16_mul(a, b) == 0.75)
+    ut.assert(f16_div(a, b) == 3.0)
+    ut.assert(f16_neg(a) == -1.5)
+    ut.assert(f16_add(a, b) is float64)
+}
+
+@test
+func test_ut_f16_compare() {
+    let a = to_f16(1.5)
+    ut.assert(f16_lt(a, 2.5))
+    ut.assert(f16_eq(a, 1.5))
+    ut.assert(f16_ne(a, 2.5))
+}
+
+@test
+func test_ut_f16_max_min() {
+    ut.assert(max(float16(1.5), float16(2.5)) == 2.5)
+    ut.assert(min(float16(1.5), float16(2.5)) == 1.5)
+    let a = to_f16(1.5)
+    let b = to_f16(2.5)
+    ut.assert(max(a, b) == 2.5)
+    ut.assert(min(a, b) == 1.5)
+}
+
+@test
+func test_ut_f16_str() {
+    ut.assert_eq(str(float16(1.5)), "1.5")
+    ut.assert_eq(str(to_f16(0.1)), "0.099976")
+    let f = Formatter()
+    float16(2.5).fmt(f)
+    ut.assert_eq(f.result(), "2.5")
+}
+
+@test
+func test_ut_f16_is() {
+    let a = to_f16(1.5)
+    ut.assert(a is float16)
+    ut.assert_false(a is bfloat16)
+    ut.assert_false(a is float64)
+}
+
+@test
+func test_ut_f16_list() {
+    // A wide container keeps the narrow tag and the exact value.
+    // 'is' is a static check, so the runtime tag is verified via typeof.
+    let l = list[float64]()
+    l.append(to_f16(1.5))
+    l.append(2.5)
+    ut.assert(typeof(l[0]) == typeof(to_f16(1.5)))
+    ut.assert(l[0] == 1.5)
+    ut.assert(l[0] + l[1] == 4.0)
+    ut.assert(1.5 in l)
+}
+
+@test
+func test_ut_f16_special() {
+    let pinf float64 = 1.0e400
+    let ninf float64 = -1.0e400
+    // Overflow wraps to infinity in ieee mode.
+    ut.assert(to_f16(70000.0) == pinf)
+    ut.assert(to_f16(-70000.0) == ninf)
+    // NaN stays NaN: it compares unequal to itself.
+    let nan = to_f16(pinf - pinf)
+    ut.assert(nan != nan)
+}

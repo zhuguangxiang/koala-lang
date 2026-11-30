@@ -1,0 +1,23 @@
+// RUN: ! koala %s 2>&1 | filecheck %s
+
+// A finite literal that does not fit the narrow float type it is written for is an
+// error, as a constant cast is: rounding it would silently produce infinity.
+
+func main() {
+    let a bfloat16 = 1.0e40
+    print(a)
+}
+// CHECK: float literal overflow: value does not fit bfloat16
+
+func f16() {
+    let b float16 = 70000.0
+    print(b)
+}
+// CHECK: float literal overflow: value does not fit float16
+
+func f32() {
+    let c float32 = 1.0e40
+    print(c)
+}
+// CHECK: float literal overflow: value does not fit float32
+// CHECK: koala: compilation failed

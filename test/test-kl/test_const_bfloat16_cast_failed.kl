@@ -1,0 +1,82 @@
+// RUN: koalac %s --opt 2>&1 | filecheck %s
+
+// Compile-time constant casts to/from bfloat16 must be validated exactly
+// like the other narrow floats: precision loss and overflow are errors.
+
+// ---------- float64 source -> bfloat16 ----------
+
+// ===== float64 -> bfloat16 (precision loss: 3.14 -> 3.140625) =====
+func test_f64_to_bf16_precision() {
+    let a float64 = 3.14
+    print(bfloat16(a))
+}
+// CHECK: constant float overflow in cast: cannot cast from float64 to bfloat16
+
+// ===== float64 -> bfloat16 (overflow: 1e40 > bf16 max ~3.39e38) =====
+func test_f64_to_bf16_overflow() {
+    let a float64 = 1.0e40
+    print(bfloat16(a))
+}
+// CHECK: constant float overflow in cast: cannot cast from float64 to bfloat16
+
+func test_f64_to_bf16_overflow_neg() {
+    let a float64 = -1.0e40
+    print(bfloat16(a))
+}
+// CHECK: constant float overflow in cast: cannot cast from float64 to bfloat16
+
+// ---------- float32 source -> bfloat16 ----------
+
+func test_f32_to_bf16_precision() {
+    let a float32 = 3.14
+    print(bfloat16(a))
+}
+// CHECK: constant float overflow in cast: cannot cast from float32 to bfloat16
+
+// ---------- float16 source -> bfloat16 ----------
+
+// Same width, different layout: f16 0.1 (0.0999755859375) rounds to
+// 0.10009765625 in bf16, so the constant cast must be rejected.
+func test_f16_to_bf16_precision() {
+    let a float16 = 0.1
+    print(bfloat16(a))
+}
+// CHECK: constant float overflow in cast: cannot cast from float16 to bfloat16
+
+// ---------- int/uint source -> bfloat16 ----------
+
+func test_i32_to_bf16_precision() {
+    let a int32 = 100000
+    print(bfloat16(a))
+}
+// CHECK: constant float overflow in cast: cannot cast from int32 to bfloat16
+
+func test_u16_to_bf16_precision() {
+    let a uint16 = 65535
+    print(bfloat16(a))
+}
+// CHECK: constant float overflow in cast: cannot cast from uint16 to bfloat16
+
+// ---------- bfloat16 source -> float16 ----------
+
+// bf16 65536 overflows f16 (max 65504).
+func test_bf16_to_f16_overflow() {
+    let a = bfloat16(65536)
+    print(float16(a))
+}
+// CHECK: constant float overflow in cast: cannot cast from bfloat16 to float16
+
+// bf16 min subnormal 2^-133 underflows f16 (min subnormal 2^-24).
+func test_bf16_to_f16_underflow() {
+    let a = bfloat16(9.183549615799121e-41)
+    print(float16(a))
+}
+// CHECK: constant float overflow in cast: cannot cast from bfloat16 to float16
+
+// ---------- bfloat16 source -> int ----------
+
+func test_bf16_to_i64_precision() {
+    let a = bfloat16(0.5)
+    print(int64(a))
+}
+// CHECK: constant float overflow in cast: cannot cast from bfloat16 to int64

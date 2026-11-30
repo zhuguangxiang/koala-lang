@@ -382,7 +382,7 @@ static void parse_lit_float(ParserState *ps, LitExpr *lit)
            hold the literal wins, so a `float64 | str` union accepts `1.5`. */
         TypeSpec *member;
         vector_foreach(member, ts->union_type.args) {
-            if (!member || member->kind != TYPE_FLOAT) continue;
+            if (!member || !type_is_any_float(member)) continue;
             lit->ts = member;
             lit->len = member->int_flt_info.width;
             return;
@@ -390,11 +390,14 @@ static void parse_lit_float(ParserState *ps, LitExpr *lit)
         return;
     }
 
-    if (ts->kind != TYPE_FLOAT) return;
+    /* bfloat16 is a float type of its own kind, it is inferred like f16/f32 */
+    if (!type_is_any_float(ts)) return;
 
     int width = ts->int_flt_info.width;
     lit->ts = ts;
     lit->len = width;
+    /* the AST keeps the value as written; it is rounded to the target format when
+       the constant is emitted (emit_ir_literal / expr_to_literal) */
 }
 
 static void parse_none(ParserState *ps, LitExpr *lit)
@@ -618,7 +621,9 @@ static void parse_list(ParserState *ps, Expr *exp)
            and a nested literal takes it too so it can pass it on to its own elements */
         int nested_literal =
             e->kind == EXPR_LIST_KIND || e->kind == EXPR_MAP_KIND || e->kind == EXPR_TUPLE_KIND;
-        if (expected_elem && (lambda_needs_infer(e) || nested_literal)) e->expected = expected_elem;
+        if (expected_elem &&
+            (lambda_needs_infer(e) || nested_literal || e->kind == EXPR_LITERAL_KIND))
+            e->expected = expected_elem;
         parser_visit_expr(ps, e);
         if (!e->ts) return;
         vector_push_back(tp_args, &e->ts);
@@ -948,6 +953,17 @@ int check_int_to_enum(ParserState *ps, Loc loc, TypeSpec *dst, TypeSpec *src)
 
 void parse_literal_as_expected(ParserState *ps, Expr *exp, TypeSpec *expected)
 {
+    /* a scalar literal parsed before the expected type was known (assignment rhs,
+       call argument, list element, map value) narrows to it now, e.g. `xs = [1, 2]`
+       with 'xs list[int8]'; an overflow is reported at the literal */
+    if (exp->kind == EXPR_LITERAL_KIND) {
+        if (!expected || !exp->ts || type_spec_compatible(expected, exp->ts)) return;
+        exp->ctx = EXPR_CTX_LOAD;
+        exp->expected = expected;
+        parser_visit_expr(ps, exp);
+        return;
+    }
+
     Vector *vec = NULL;
     if (exp->kind == EXPR_TUPLE_KIND) {
         vec = ((TupleExpr *)exp)->vec;
@@ -2149,8 +2165,8 @@ static Vector *infer_tp_from_new(KlassSymbol *cls_sym, FuncSymbol *fn_sym, CallE
         if (!info) {
             // no argument gives it: fall back to the default
             if (tp_sym->dfl_ts) {
-                log_info("type parameter '%s' of class '%s' takes its default type:",
-                         tp_sym->name, cls_sym->name);
+                log_info("type parameter '%s' of class '%s' takes its default type:", tp_sym->name,
+                         cls_sym->name);
                 log_type_spec(tp_sym->dfl_ts);
                 vector_push_back(result, &tp_sym->dfl_ts);
                 continue;
@@ -4115,13 +4131,13 @@ static void parse_unary(ParserState *ps, Expr *exp)
     }
 
     if (op == UNARY_PLUS) {
-        if (e->ts->kind != TYPE_INT && e->ts->kind != TYPE_FLOAT) {
+        if (e->ts->kind != TYPE_INT && e->ts->kind != TYPE_FLOAT && e->ts->kind != TYPE_BFLOAT16) {
             kl_error(unary->op_loc, "unary '+' operator requires int or float type.");
             return;
         }
         exp->ts = e->ts;
     } else if (op == UNARY_NEG) {
-        if (e->ts->kind != TYPE_INT && e->ts->kind != TYPE_FLOAT) {
+        if (e->ts->kind != TYPE_INT && e->ts->kind != TYPE_FLOAT && e->ts->kind != TYPE_BFLOAT16) {
             kl_error(unary->op_loc, "unary '-' operator requires int or float type.");
             return;
         }
@@ -4232,6 +4248,25 @@ static Literal *const_lit_float(double fval)
     return lit;
 }
 
+/* both float literal kinds take part in float folding; the arithmetic itself is
+   done in float64, as the runtime does for f16/bf16 operands */
+static int const_lit_is_float(Literal *lit)
+{
+    return lit->which == LIT_FLT || lit->which == LIT_BFLT16;
+}
+
+/* a bf16 value fits bf16 and the wider float types, as `let` allows; an IEEE float
+   literal fits any float type, and is narrowed (and rounded) to it by the caller */
+static int const_lit_float_matches(Literal *lit, TypeSpec *ts)
+{
+    if (lit->which == LIT_BFLT16) {
+        if (type_is_bfloat16(ts)) return 1;
+        if (type_is_float(ts) && float_type_width(ts) >= 4) return 1;
+        return 0;
+    }
+    return type_is_any_float(ts);
+}
+
 static Literal *const_lit_bool(int bval)
 {
     Literal *lit = mm_alloc_obj(lit);
@@ -4250,10 +4285,42 @@ static Literal *const_lit_copy(Literal *src)
 static int const_lit_type_matches(Literal *lit, TypeSpec *ts)
 {
     if (lit->which == LIT_INT) return ts->kind == TYPE_INT;
-    if (lit->which == LIT_FLT) return type_is_float(ts);
+    if (const_lit_is_float(lit)) return const_lit_float_matches(lit, ts);
     if (lit->which == LIT_BOOL) return type_is_bool(ts);
     if (lit->which == LIT_STR) return type_is_str(ts);
     return 0;
+}
+
+/* An expression built only from literals has no type of its own yet, so it may take
+   the annotated narrow float type. A const reference is a typed value and follows the
+   assignment rules instead. */
+static int const_expr_is_literal(Expr *e)
+{
+    if (e->kind == EXPR_LITERAL_KIND) return 1;
+    if (e->kind == EXPR_UNARY_KIND) return const_expr_is_literal(((UnaryExpr *)e)->exp);
+    if (e->kind == EXPR_BINARY_KIND) {
+        BinaryExpr *bin = (BinaryExpr *)e;
+        return const_expr_is_literal(bin->lhs) && const_expr_is_literal(bin->rhs);
+    }
+    return 0;
+}
+
+/* A folded float is computed in float64; an annotated narrow type takes it over,
+   rounded to its format, so `const A float16 = 1.5 + 1.0` is a float16 value. */
+static void const_lit_narrow_float(ParserState *ps, Literal *lit, TypeSpec *ts, Loc loc)
+{
+    if (float_round_overflows(lit->fval, ts)) {
+        Symbol *sym = get_symbol_by_id(ts->sym_id);
+        kl_error(loc, "float literal overflow: value does not fit %s", sym->name);
+    }
+    if (type_is_bfloat16(ts)) {
+        lit->which = LIT_BFLT16;
+        lit->len = 2;
+    } else {
+        lit->which = LIT_FLT;
+        lit->len = float_type_width(ts);
+    }
+    lit->fval = round_to_float_type(lit->fval, ts);
 }
 
 /* the word used in an overflow diagnostic, matching opt/const_copy_prop.c */
@@ -4422,7 +4489,7 @@ static Literal *const_eval_binary(ParserState *ps, BiOpKind op, Loc loc, Literal
         return NULL;
     }
 
-    if (a->which == LIT_FLT && b->which == LIT_FLT) {
+    if (const_lit_is_float(a) && const_lit_is_float(b)) {
         double x = a->fval;
         double y = b->fval;
         if (op == BINARY_ADD) return const_lit_float(x + y);
@@ -4455,12 +4522,14 @@ static Literal *const_eval_binary(ParserState *ps, BiOpKind op, Loc loc, Literal
 static Literal *const_eval_unary(ParserState *ps, UnOpKind op, Loc loc, Literal *a)
 {
     if (op == UNARY_PLUS) {
-        if (a->which == LIT_INT || a->which == LIT_FLT) return a;
+        if (a->which == LIT_INT || const_lit_is_float(a)) return a;
         kl_error(loc, "unary '+' operator requires int or float type.");
         return NULL;
     }
     if (op == UNARY_NEG) {
-        if (a->which == LIT_FLT) return const_lit_float(-a->fval);
+        /* as the runtime `__neg__`, the result is a float64; an annotated narrow type
+           narrows it below (`const C bfloat16 = -1.5`) */
+        if (const_lit_is_float(a)) return const_lit_float(-a->fval);
         if (a->which == LIT_INT) {
             if (a->sign) {
                 int64_t r;
@@ -4571,6 +4640,15 @@ Literal *const_eval(ParserState *ps, Expr *e, TypeSpec *expected)
             } else if (!const_lit_type_matches(lit, ts)) {
                 kl_error(e->loc, "Types of two sides are not matched.");
                 return NULL;
+            } else if (const_lit_is_float(lit)) {
+                /* only a literal expression takes the annotated narrow type; a typed value
+                   (a const reference, an operation on it) follows the assignment rules,
+                   so `const B bfloat16 = H` with a float16 H is not silently rounded */
+                if (!const_expr_is_literal(e) && !type_spec_compatible(ts, e->ts)) {
+                    kl_error(e->loc, "Types of two sides are not matched.");
+                    return NULL;
+                }
+                const_lit_narrow_float(ps, lit, ts, e->loc);
             }
         }
     }

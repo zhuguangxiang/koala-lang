@@ -45,6 +45,11 @@ static int __const_equal(KlcConst *k1, KlcConst *k2)
             return k1->fval == k2->fval;
         }
 
+        case KLC_CONST_BF16: {
+            /* bf16 has its own type byte; width is always 2 */
+            return k1->fval == k2->fval;
+        }
+
         case KLC_CONST_BOOL: {
             return k1->ival == k2->ival;
         }
@@ -185,27 +190,23 @@ static uint16_t __add_int(KlcFile *klc, uint64_t val, int sign, int width, int t
     return idx;
 }
 
-static uint16_t __add_float(KlcFile *klc, double val, int width, int type)
+static uint16_t __add_float(KlcFile *klc, double val, int width, int ti, int ctype, int pool)
 {
-    // 2,4,8 → 1,2,3
-    int _width = __builtin_ctz(width);
-    int ti = 0b010000 + _width;
-
     KlcConst k = {
-        .type = KLC_CONST_FLT,
+        .type = ctype,
         .len = width,
         .type_info = ti,
         .fval = val,
     };
 
-    uint16_t idx = __index(klc, type, &k);
+    uint16_t idx = __index(klc, pool, &k);
     if (idx == 0) {
         KlcConst *item = mm_alloc_obj(item);
-        item->type = KLC_CONST_FLT;
+        item->type = ctype;
         item->len = width;
         item->fval = val;
         item->type_info = ti;
-        idx = __append(klc, type, item);
+        idx = __append(klc, pool, item);
     }
     return idx;
 }
@@ -251,7 +252,15 @@ uint16_t klc_add_int(KlcFile *klc, uint64_t val, int sign, int width)
 
 uint16_t klc_add_float(KlcFile *klc, double val, int width)
 {
-    return __add_float(klc, val, width, ITEM_CONST);
+    /* IEEE float: ti derived from width (f16/f32/f64 -> 0b010001/10/11). */
+    int ti = 0b010000 + __builtin_ctz(width);
+    return __add_float(klc, val, width, ti, KLC_CONST_FLT, ITEM_CONST);
+}
+
+uint16_t klc_add_bfp16(KlcFile *klc, double val)
+{
+    /* bfloat16: width 2 but ti 0b010100 (TAG_BFLOAT16), not the f16 ti. */
+    return __add_float(klc, val, 2, 0b010100, KLC_CONST_BF16, ITEM_CONST);
 }
 
 uint16_t klc_add_str(KlcFile *klc, char *s, int len) { return __add_str(klc, s, len, ITEM_CONST); }
@@ -312,7 +321,13 @@ uint16_t klc_add_rt_int(KlcFile *klc, uint64_t val, int sign, int width)
 
 uint16_t klc_add_rt_float(KlcFile *klc, double val, int width)
 {
-    return __add_float(klc, val, width, ITEM_RT_CONST);
+    int ti = 0b010000 + __builtin_ctz(width);
+    return __add_float(klc, val, width, ti, KLC_CONST_FLT, ITEM_RT_CONST);
+}
+
+uint16_t klc_add_rt_bfp16(KlcFile *klc, double val)
+{
+    return __add_float(klc, val, 2, 0b010100, KLC_CONST_BF16, ITEM_RT_CONST);
 }
 
 uint16_t klc_add_rt_str(KlcFile *klc, char *s, int len)
@@ -794,6 +809,7 @@ static void write_const(KlcFile *klc, KlcConst *item)
             }
             break;
         }
+        case KLC_CONST_BF16:
         case KLC_CONST_FLT: {
             write_uint8(klc, (uint8_t)item->len);
             write_uint8(klc, (uint8_t)item->type_info);
@@ -1288,6 +1304,7 @@ static void read_const(KlcFile *klc, Vector *vec)
             item->ival = ival;
             break;
         }
+        case KLC_CONST_BF16:
         case KLC_CONST_FLT: {
             fval = 0.0;
             len = 0;

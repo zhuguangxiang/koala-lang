@@ -1,0 +1,21 @@
+// RUN: ! koalac %s 2>&1 | filecheck %s
+
+// A default value is inferred as the parameter type when it can (1.5 for a narrow
+// float), but a value of another type must be rejected, exactly as `let x T = v`
+// is: a str for float32, an int literal for a float parameter.
+
+func f(x float32 = "s") {
+    print(x)
+}
+// CHECK: default value of parameter 'x' does not match its type.
+
+func g(x bfloat16 = 3) {
+    print(x)
+}
+// CHECK: default value of parameter 'x' does not match its type.
+
+func main() {
+    f(1.0)
+    g(1.5)
+}
+// CHECK-NOT: {{.}}

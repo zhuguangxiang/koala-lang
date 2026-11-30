@@ -157,80 +157,97 @@ void do_int_cast(TValue *regs, int rd, int rs, int mode, int dst_ti)
     regs[rd].tag = dst_ti;
 }
 
+/* Indexed by tag - TAG_FLOAT16. bfloat16 shares width 2 with float16 but has its
+ * own tag, so the index space is not contiguous: TAG_FLOAT16/32/64 are 17/18/19
+ * and TAG_BFLOAT16 is 20. */
 static char *float_type_names[] = {
     "float16",
     "float32",
     "float64",
+    "bfloat16",
 };
+
+static char *float_type_name(int tag)
+{
+    ASSERT(tag >= TAG_FLOAT16 && tag <= TAG_BFLOAT16);
+    return float_type_names[tag - TAG_FLOAT16];
+}
 
 static int do_float_trap(int tag, double *val)
 {
     double v = *val;
 
-    tag = tag - TAG_FLOAT16; // normalize to 0-based index for easier handling
-
-    switch (tag) {
-        case 0: {
-            _Float16 h = (_Float16)v;
-            double rt = (double)h;
-            if (rt != v) return 0;
-            *val = rt;
-            return 1;
-        }
-        case 1: {
-            float f = (float)v;
-            double rt = (double)f;
-            if (rt != v) return 0;
-            *val = rt;
-            return 1;
-        }
-        case 2:
-            return 1;
-        default:
-            UNREACHABLE();
+    if (tag == TAG_FLOAT16) {
+        _Float16 h = (_Float16)v;
+        double rt = (double)h;
+        if (rt != v) return 0;
+        *val = rt;
+        return 1;
     }
+
+    if (tag == TAG_BFLOAT16) {
+        __bf16 b = (__bf16)v;
+        double rt = (double)b;
+        if (rt != v) return 0;
+        *val = rt;
+        return 1;
+    }
+
+    if (tag == TAG_FLOAT32) {
+        float f = (float)v;
+        double rt = (double)f;
+        if (rt != v) return 0;
+        *val = rt;
+        return 1;
+    }
+
+    if (tag == TAG_FLOAT64) return 1;
+
+    UNREACHABLE();
+    return 0;
 }
 
 static void do_float_wrap(int tag, double *val)
 {
     double v = *val;
 
-    tag = tag - TAG_FLOAT16; // normalize to 0-based index for easier handling
-
-    switch (tag) {
-        case 0: {
-            _Float16 h = (_Float16)v;
-            *val = (double)h; // SMALL FIX: Write rounded back to pointer to enable wrap
-            return;
-        }
-        case 1: {
-            float f = (float)v;
-            *val = (double)f; // SMALL FIX: Write rounded back to pointer to enable wrap
-            return;
-        }
-        case 2:
-            return;
-        default:
-            UNREACHABLE();
+    if (tag == TAG_FLOAT16) {
+        _Float16 h = (_Float16)v;
+        *val = (double)h;
+        return;
     }
+
+    if (tag == TAG_BFLOAT16) {
+        __bf16 b = (__bf16)v;
+        *val = (double)b;
+        return;
+    }
+
+    if (tag == TAG_FLOAT32) {
+        float f = (float)v;
+        *val = (double)f;
+        return;
+    }
+
+    if (tag == TAG_FLOAT64) return;
+
+    UNREACHABLE();
 }
 
 void do_float_cast(TValue *regs, int rd, int rs, int mode, int dst_ti)
 {
-    ASSERT(dst_ti >= TAG_FLOAT16 && dst_ti <= TAG_FLOAT64);
+    ASSERT(dst_ti >= TAG_FLOAT16 && dst_ti <= TAG_BFLOAT16);
 
     int src_tag = regs[rs].tag;
     double val = regs[rs].fval;
-    ASSERT(src_tag >= TAG_FLOAT16 && src_tag <= TAG_FLOAT64);
+    ASSERT(src_tag >= TAG_FLOAT16 && src_tag <= TAG_BFLOAT16);
 
     if (mode == 0) { // trap
         if (!do_float_trap(dst_ti, &val)) {
-            int src_idx = src_tag - TAG_FLOAT16;
-            int dst_idx = dst_ti - TAG_FLOAT16;
             fprintf(stderr,
                     "panic: runtime error: %s to %s cast failed (value %.17g cannot be "
                     "represented exactly)\n",
-                    float_type_names[src_idx], float_type_names[dst_idx], val);
+                    float_type_name(src_tag), float_type_name(dst_ti), val);
             abort();
         }
     } else if (mode == 1) { // wrap
@@ -257,7 +274,7 @@ static int map_tag_to_int_names_idx(int tag)
 
 void do_int_to_float(TValue *regs, int rd, int rs, int mode, int dst_ti)
 {
-    ASSERT(dst_ti >= TAG_FLOAT16 && dst_ti <= TAG_FLOAT64);
+    ASSERT(dst_ti >= TAG_FLOAT16 && dst_ti <= TAG_BFLOAT16);
 
     int src_tag = regs[rs].tag;
     ASSERT(src_tag >= TAG_INT8 && src_tag <= TAG_UINT64);
@@ -281,6 +298,22 @@ void do_int_to_float(TValue *regs, int rd, int rs, int mode, int dst_ti)
             has_precision_loss = (isinf(h) || (int64_t)h != sval);
         }
         final_fval = (double)h;
+    } else if (dst_ti == TAG_BFLOAT16) {
+        // bf16 shares width 2 with f16 but has its own tag and layout: dispatch by
+        // tag, never by width. Its range is far wider than int64/uint64, so a large
+        // operand may round up to 2^63; guard that before converting back to int.
+        __bf16 b;
+        if (is_unsigned) {
+            b = (__bf16)raw_bits;
+            has_precision_loss = (b >= FLOAT32_UPPER_BOUND_FOR_UINT64 || (uint64_t)b != raw_bits);
+        } else {
+            int64_t sval = (int64_t)raw_bits;
+            b = (__bf16)sval;
+            double rt = (double)b;
+            has_precision_loss =
+                (isinf(rt) || rt >= FLOAT64_UPPER_BOUND_FOR_INT64 || (int64_t)rt != sval);
+        }
+        final_fval = (double)b;
     } else if (dst_ti == TAG_FLOAT32) {
         float f;
         if (is_unsigned) {
@@ -308,9 +341,8 @@ void do_int_to_float(TValue *regs, int rd, int rs, int mode, int dst_ti)
     // Handle strict mathematical contract under runtime trap mode
     if (mode == 0 && has_precision_loss) {
         int src_idx = map_tag_to_int_names_idx(src_tag);
-        int dst_idx = dst_ti - TAG_FLOAT16;
         fprintf(stderr, "panic: runtime error: %s to %s cast precision loss under trap mode\n",
-                int_type_names[src_idx], float_type_names[dst_idx]);
+                int_type_names[src_idx], float_type_name(dst_ti));
         abort();
     }
 
@@ -323,7 +355,7 @@ void do_float_to_int(TValue *regs, int rd, int rs, int mode, int dst_ti)
     ASSERT(dst_ti >= TAG_INT8 && dst_ti <= TAG_UINT64);
 
     int src_tag = regs[rs].tag;
-    ASSERT(src_tag >= TAG_FLOAT16 && src_tag <= TAG_FLOAT64);
+    ASSERT(src_tag >= TAG_FLOAT16 && src_tag <= TAG_BFLOAT16);
 
     double val = regs[rs].fval;
     int is_unsigned = (dst_ti >= TAG_UINT8);
@@ -361,12 +393,11 @@ void do_float_to_int(TValue *regs, int rd, int rs, int mode, int dst_ti)
         }
 
         if (overflow) {
-            int src_idx = src_tag - TAG_FLOAT16;
             int print_idx = map_tag_to_int_names_idx(dst_ti); // Use map to safely get name index
             fprintf(stderr,
                     "panic: runtime error: %s to %s cast overflow (value %.17g cannot be "
                     "represented as %s)\n",
-                    float_type_names[src_idx], int_type_names[print_idx], val,
+                    float_type_name(src_tag), int_type_names[print_idx], val,
                     int_type_names[print_idx]);
             abort();
         }

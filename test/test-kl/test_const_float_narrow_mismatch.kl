@@ -1,0 +1,29 @@
+// RUN: ! koalac %s 2>&1 | filecheck %s
+
+// Only a literal expression takes the annotated narrow float type. A typed value
+// (a const reference, an operation on it) follows the assignment rules: widening is
+// fine, narrowing to another float type needs an explicit cast, exactly as `let` is.
+
+const C bfloat16 = 1.5
+const H float16 = 0.1
+const F float64 = 3.14
+
+const B bfloat16 = H
+// CHECK: Types of two sides are not matched.
+
+const B2 bfloat16 = F
+// CHECK: Types of two sides are not matched.
+
+const H2 float16 = C
+// CHECK: Types of two sides are not matched.
+
+const S bfloat16 = C + C
+// CHECK: Types of two sides are not matched.
+
+const N bfloat16 = -C
+// CHECK: Types of two sides are not matched.
+
+func main() {
+    print(C, H, F)
+}
+// CHECK-NOT: {{.}}

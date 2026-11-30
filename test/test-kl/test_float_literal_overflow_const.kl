@@ -1,0 +1,15 @@
+// RUN: ! koalac %s --opt 2>&1 | filecheck %s
+
+// A const initializer is folded to its narrow float type: a literal that would round
+// to infinity is an error, as it is for a local variable.
+
+const C bfloat16 = 1.0e40
+// CHECK: float literal overflow: value does not fit bfloat16
+
+const F float16 = 70000.0
+// CHECK: float literal overflow: value does not fit float16
+
+func main() {
+    print(C, F)
+}
+// CHECK-NOT: {{.}}

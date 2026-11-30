@@ -266,6 +266,7 @@ static TypeObject *builtin_types[] = {
     &float16_type,
     &float32_type,
     &float64_type,
+    &bfloat16_type,
     &tuple_type,
     &range_type,
     &slice_type,

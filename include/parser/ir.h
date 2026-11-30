@@ -124,6 +124,7 @@ typedef enum _KlrConstKind {
     CONST_INT,
     CONST_UINT,
     CONST_FLT,
+    CONST_BFLT16,
     CONST_BOOL,
     CONST_STR,
     CONST_BYTES,
@@ -131,6 +132,11 @@ typedef enum _KlrConstKind {
     CONST_RANGE,
     CONST_SLICE,
 } KlrConstKind;
+
+static inline int klr_const_is_float(int which)
+{
+    return which == CONST_FLT || which == CONST_BFLT16;
+}
 
 /* literal constant */
 typedef struct _KlrConst {
@@ -1198,8 +1204,7 @@ KlrValue *klr_build_upcast_intf(KlrBuilder *bldr, KlrValue *val, TypeSpec *dst_t
                                 char *name);
 
 KlrValue *klr_build_new(KlrBuilder *bldr, KlrValue *klass, TypeSpec *ts, char *name);
-KlrValue *klr_build_tuple(KlrBuilder *bldr, KlrValue **args, int nargs, TypeSpec *ts,
-                          char *name);
+KlrValue *klr_build_tuple(KlrBuilder *bldr, KlrValue **args, int nargs, TypeSpec *ts, char *name);
 
 KlrValue *klr_build_get_field(KlrBuilder *bldr, KlrValue *obj, KlrValue *field, TypeSpec *ts,
                               char *name);

@@ -211,7 +211,8 @@ static OpCode get_const_op(KlrConst *c, LowerConstRule *R)
             break;
         }
 
-        case CONST_FLT: {
+        case CONST_FLT:
+        case CONST_BFLT16: {
             double v = c->fval;
             if (v == 0.0) {
                 op = R->tag_op;
@@ -920,7 +921,7 @@ static int encode_int_cast_flag(TypeSpec *dst, TypeSpec *src)
     int mode = int_cast_mode();
 
     ASSERT(dst->kind == TYPE_INT);
-    ASSERT(src->kind == TYPE_INT || src->kind == TYPE_FLOAT);
+    ASSERT(src->kind == TYPE_INT || src->kind == TYPE_FLOAT || src->kind == TYPE_BFLOAT16);
 
     // 1,2,4,8 → 0,1,2,3
     int dst_width = __builtin_ctz(dst->int_flt_info.width);
@@ -940,20 +941,45 @@ static int encode_int_cast_flag(TypeSpec *dst, TypeSpec *src)
     return flag;
 }
 
+/* bfloat16 has its own kind but width 2 like float16: the cast logic must treat both as
+ * floating types, and dispatch the target encoding by kind, never derive it from the width. */
+static int is_flt_kind(TypeSpec *ts)
+{
+    return ts->kind == TYPE_FLOAT || ts->kind == TYPE_BFLOAT16;
+}
+
+/* destination type-info (dst_ti) encoding, see OP_FLOAT_CAST / OP_INT_TO_FLOAT in
+ * opcode_list.h and TAG_FLOAT16..TAG_BFLOAT16 in runtime/object.h */
+static int float_ti(TypeSpec *ts)
+{
+    if (ts->kind == TYPE_BFLOAT16) return 0b010100; // bf16
+    if (ts->int_flt_info.width == 2) return 0b010001; // f16
+    if (ts->int_flt_info.width == 4) return 0b010010; // f32
+    return 0b010011; // f64
+}
+
 static int float_need_cast(TypeSpec *dst, TypeSpec *src)
 {
     int src_width = src->int_flt_info.width;
     int dst_width = dst->int_flt_info.width;
 
-    ASSERT(dst->kind == TYPE_FLOAT && src->kind == TYPE_FLOAT);
+    ASSERT(is_flt_kind(dst) && is_flt_kind(src));
 
-    log_info("[isel] src=float%d → dst=float%d", src_width * 8, dst_width * 8);
+    log_info("[isel] float cast check: src_width=%d dst_width=%d", src_width, dst_width);
 
-    if (dst_width >= src_width) {
+    // identity: same kind and width
+    if (dst->kind == src->kind && dst_width == src_width) {
         log_info("[isel] float, no cast needed: same type");
         return 0;
     }
 
+    // widening into a wider IEEE float (f16/bf16/f32 -> f32/f64) is exact: no cast
+    if (dst->kind == TYPE_FLOAT && dst_width > src_width) {
+        log_info("[isel] float, no cast needed: widening");
+        return 0;
+    }
+
+    // narrowing, or f16 <-> bf16 (same width, different layout): cast needed
     log_info("[isel] float, cast needed: type differs");
     return 1;
 }
@@ -963,25 +989,14 @@ static int encode_float_cast_flag(TypeSpec *dst, TypeSpec *src)
     int flag = 0;
     int mode = float_cast_mode();
 
-    ASSERT(dst->kind == TYPE_FLOAT);
-    ASSERT(src->kind == TYPE_FLOAT || src->kind == TYPE_INT);
+    ASSERT(is_flt_kind(dst));
+    ASSERT(is_flt_kind(src) || src->kind == TYPE_INT);
 
-    // 2,4,8 → 1,2,3
-    int dst_width = __builtin_ctz(dst->int_flt_info.width);
-
-    int ti = 0b010000 + dst_width;
+    int ti = float_ti(dst);
     flag |= ti << 2;
     flag |= mode;
 
-    const char *src_kind;
-    if (src->kind == TYPE_FLOAT) {
-        src_kind = "float";
-    } else {
-        src_kind = src->int_flt_info.sign ? "int" : "uint";
-    }
-
-    log_info("[isel] encode_float_cast_flag: 0x%x (src=%s%d → dst=float%d)", flag, src_kind,
-             src->int_flt_info.width * 8, dst_width * 8);
+    log_info("[isel] encode_float_cast_flag: 0x%x (dst_ti=0x%x, mode=%d)", flag, ti, mode);
 
     return flag;
 }
@@ -1046,15 +1061,15 @@ static void isel_lower_cast(KlrInsn *insn)
             insn->code = OP_INT_CAST;
             insn->cast_flag = encode_int_cast_flag(dst_ts, src_ts);
         }
-    } else if (dst_ts->kind == TYPE_FLOAT && src_ts->kind == TYPE_FLOAT) {
+    } else if (is_flt_kind(dst_ts) && is_flt_kind(src_ts)) {
         if (float_need_cast(dst_ts, src_ts)) {
             insn->code = OP_FLOAT_CAST;
             insn->cast_flag = encode_float_cast_flag(dst_ts, src_ts);
         }
-    } else if (dst_ts->kind == TYPE_INT && src_ts->kind == TYPE_FLOAT) {
+    } else if (dst_ts->kind == TYPE_INT && is_flt_kind(src_ts)) {
         insn->code = OP_FLOAT_TO_INT;
         insn->cast_flag = encode_int_cast_flag(dst_ts, src_ts);
-    } else if (dst_ts->kind == TYPE_FLOAT && src_ts->kind == TYPE_INT) {
+    } else if (is_flt_kind(dst_ts) && src_ts->kind == TYPE_INT) {
         insn->code = OP_INT_TO_FLOAT;
         insn->cast_flag = encode_float_cast_flag(dst_ts, src_ts);
     } else if (type_is_optional(src_ts) && !type_is_optional(dst_ts)) {

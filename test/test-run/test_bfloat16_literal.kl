@@ -1,0 +1,77 @@
+// RUN: koala %s | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s | filecheck %s
+
+// A float literal is inferred as the narrow float type it is written for, bfloat16
+// included: local, argument, return value, const and parameter default. The value
+// is rounded to that format, so it compares equal to what a runtime cast produces.
+
+const C bfloat16 = 1.5
+const D bfloat16 = 1.5 + 1.0
+const E bfloat16 = 3.14
+const N bfloat16 = -1.5
+const F16 float16 = 1.5 + 1.0
+// a bf16 value widens to the wider float types, as `let` allows
+const W64 float64 = C
+const W32 float32 = C
+// unary '-' widens like the runtime __neg__, then the annotation narrows it back
+const NEG = -C
+const NEG2 bfloat16 = -1.5
+
+func take(x bfloat16) bfloat16 { return x }
+func give() bfloat16 { return 3.14 }
+func dflt(x bfloat16 = 3.14) bfloat16 { return x }
+func dflt_const(x bfloat16 = C) bfloat16 { return x }
+func dflt16(x float16 = 3.14) float16 { return x }
+func union_member(x bfloat16 | str) str {
+    if x is bfloat16 { return "bf16" }
+    return "str"
+}
+
+func main() {
+    // --- local variable ---
+    let a bfloat16 = 3.14
+    print(typeof(a), float64(a) == 3.140625)
+
+    // --- const: literal, folded, rounded, negated ---
+    print(typeof(C), typeof(D), typeof(E), typeof(N))
+    print(float64(C), float64(D), float64(E), float64(N))
+    print(typeof(F16), float64(F16))
+    print(typeof(W64), typeof(W32), W64 == 1.5, float64(W32) == 1.5)
+    print(typeof(NEG), NEG == -1.5, typeof(NEG2), float64(NEG2) == -1.5)
+
+    // --- argument, return value, defaults ---
+    print(typeof(take(1.5)), float64(take(3.14)))
+    print(typeof(give()), float64(give()))
+    print(typeof(dflt()), float64(dflt()))
+    print(typeof(dflt_const()), float64(dflt_const()))
+    print(typeof(dflt16()), float64(dflt16()) == 3.140625)
+
+    // --- a union takes its first float member ---
+    print(union_member(3.14))
+
+    // --- the same rounding for the IEEE narrow floats ---
+    let b float16 = 3.14
+    print(float64(b) == 3.140625)
+    let c float32 = 16777217.0
+    print(float64(c) == 16777216.0)
+}
+
+// local variable
+// CHECK: <class 'bfloat16'> true
+// const
+// CHECK: <class 'bfloat16'> <class 'bfloat16'> <class 'bfloat16'> <class 'bfloat16'>
+// CHECK: 1.5 2.5 3.140625 -1.5
+// CHECK: <class 'float16'> 2.5
+// CHECK: <class 'float64'> <class 'float32'> true true
+// CHECK: <class 'float64'> true <class 'bfloat16'> true
+// argument, return value, defaults
+// CHECK: <class 'bfloat16'> 3.140625
+// CHECK: <class 'bfloat16'> 3.140625
+// CHECK: <class 'bfloat16'> 3.140625
+// CHECK: <class 'bfloat16'> 1.5
+// CHECK: <class 'float16'> true
+// union
+// CHECK: bf16
+// f16 / f32 rounding
+// CHECK: true
+// CHECK: true
