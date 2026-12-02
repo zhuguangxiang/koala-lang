@@ -1,6 +1,6 @@
 # 130. `in` 配合 `!` 与 `||`：编译断言崩溃或条件恒假
 
-← 返回 [问题列表](issues.summary.md)
+← 返回 [问题列表](../issues.summary.md)
 
 - [x] 已修复 —— `parse_in` 对 optional 容器报错而非断言崩溃（2026-11-22）；两个回归用例落地
 - [x] 崩溃形态：`str?` / `Object?` 作容器时 `koalac` abort，现为类型错误

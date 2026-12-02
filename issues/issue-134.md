@@ -5,7 +5,7 @@
 - [ ] 未修复：`let x Comparable[int] = C.RED`、`let x Equatable[int] = C.RED` 仍能通过
 - [ ] 待定：堵漏会不会破坏 `let i int = c`（enum → int64 的正常用法）
 
-> 来源：实现 [issue-28](issue-28.md)（enum 自动实现 `Printable`/`Hashable`/`Equatable[E]`）时确认
+> 来源：实现 [issue-28](done/issue-28.md)（enum 自动实现 `Printable`/`Hashable`/`Equatable[E]`）时确认
 
 ---
 

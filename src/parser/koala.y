@@ -4146,12 +4146,12 @@ expr_list
     : expr
     {
         $$ = vector_create_ptr();
-        vector_push_back($$, &$1);
+        if ($1 != NULL) vector_push_back($$, &$1);
     }
     | expr_list ',' expr
     {
         $$ = $1;
-        vector_push_back($$, &$3);
+        if ($3 != NULL) vector_push_back($$, &$3);
     }
     ;
 

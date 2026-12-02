@@ -1,0 +1,14 @@
+// RUN: ! koalac %s 2>&1 | filecheck %s
+
+// A non-type symbol in type position must give a "'map' is not a type" style error.
+// Today resolve_type falls into UNREACHABLE (parser.c, "Why goes here?") and aborts.
+// `map` here is the generic function std/builtin.map, not the `Map` trait; a plain
+// function (`func f() {}` then `let a f = 1`) or a variable used as a type hits the
+// same UNREACHABLE.
+
+func main() {
+    let m map[str, int] = {:}
+    print(m)
+}
+
+// CHECK: 'map' is not a type

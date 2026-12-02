@@ -1,31 +1,39 @@
-# 已完成问题（归档）
+# 已结案问题（归档）
 
 ← 返回 [问题列表](issues.summary.md)
 
-本页存放**已完成**的问题索引段。判定标准只有一条：**该 issue 的全部功能都完成**，即详情页里不再有任何 `- [ ]`。
+本页存放**已结案**的问题索引段，包括已修复问题和确认非问题的条目。详情页不再有未处理项，所有 checkbox 均为 `- [x]`。
 
 **迁移规范**
 
-- **迁移条件**：`issues/issue-<编号>.md` 页内全部 checkbox 均为 `- [x]`（所有子场景、所有遗留项都完成）。只要还剩一项未做，就留在 `issues.summary.md`，状态写 `- [ ]`，摘要里写清剩余项 —— 不允许用总勾掩盖未完成部分。
-- **迁移动作**：把 `issues/issues.summary.md` 里的整段（`## <编号>. <标题>` + 状态行）**整块**搬来本页，状态改为 `- [x]`；`→ [详情](issue-<编号>.md)` 保持原样（同目录相对路径，不改成绝对路径或锚点）。
+- **迁移条件**：详情页所有 checkbox 均为 `- [x]`，所有子场景和结论均已处理。只要还剩一项未处理，就留在 `issues.summary.md`，不允许用总勾掩盖遗留项。
+- **迁移动作**：把 `issues/issues.summary.md` 里的整段（`## <编号>. <标题>` + 状态行）**整块**搬来本页，状态改为 `- [x]`；将详情页从 `issues/issue-<编号>.md` 移到 `issues/done/issue-<编号>.md`，链接写作 `[详情](done/issue-<编号>.md)`。
 - **编号**：沿用原编号，不复用、不重排；本页条目按编号升序排列。
-- **详情页保留**：`issues/issue-<编号>.md` 不删除、不精简，长期作为修复档案（现象、根因、修法、验证）。
-- **回归处理**：已完成条目若后来发现回归或新增子项，把它的索引段从本页移回 `issues.summary.md`，状态改回 `- [ ]` 并写清剩余项。
+- **详情页链接**：归档详情页返回索引使用 `../issues.summary.md`；指向 issues 根目录的其他详情页时使用 `../issue-<编号>.md`。
+- **回归处理**：已结案条目若后来发现回归或新增子项，把详情页移回 `issues/`，索引段移回 `issues.summary.md`，并写清剩余项。
 
 ---
 
+## 2. 没有内置 `assert`
+
+- [x] 非问题：导入 `std/ut` 后用 `ut.assert(condition)`；裸 `assert` 不是内置符号 → [详情](done/issue-2.md)
+
+## 9. 误写 `p.0` 访问元组元素时，koalac 段错误
+
+- [x] 已修复：`p.0` 现在产生编译诊断，不再导致 `koalac` 段错误 → [详情](done/issue-9.md)
+
 ## 28. enum 未实现 Equatable/Hashable/Printable，泛型约束检查失败
 
-- [x] 已修复：enum 自动实现 `Printable`/`Hashable`/`Equatable[E]`（无 `Comparable`），泛型约束、trait 变量、`hash()`/`fmt()`、跨包全部通过；顺带去掉 class 手写这两个 trait 的重复追加 → [详情](issue-28.md)
-
-## 125. `let-else` 与 `panic()` 作终结语句：遗留项（已结案）
-
-- [x] 已结案：`let-else` 已实现；panic 落空边决定不做、`unreachable()` 已纳入终结判定 → [详情](issue-125.md)
-
-## 130. `in` 配合 `!` 与 `||`：编译断言崩溃或条件恒假
-
-- [x] 已修复：`parse_in` 对 optional 容器报类型错误（不再断言崩溃），正确写法 `"a" in s!`；语义与报错两个用例已落地 → [详情](issue-130.md)
+- [x] 已修复：enum 自动实现 `Printable`/`Hashable`/`Equatable[E]`（无 `Comparable`），泛型约束、trait 变量、`hash()`/`fmt()`、跨包全部通过；顺带去掉 class 手写这两个 trait 的重复追加 → [详情](done/issue-28.md)
 
 ## 80. union 成员里可以含类型参数
 
-- [x] 已修复（方案改为支持）：类方法 / trait 方法替换成员里的 `T`，泛型函数从实参所属成员推导 `T`；`T | int` 仍拒绝 → [详情](issue-80.md)
+- [x] 已修复（方案改为支持）：类方法 / trait 方法替换成员里的 `T`，泛型函数从实参所属成员推导 `T`；`T | int` 仍拒绝 → [详情](done/issue-80.md)
+
+## 125. `let-else` 与 `panic()` 作终结语句：遗留项（已结案）
+
+- [x] 已结案：`let-else` 已实现；panic 落空边决定不做、`unreachable()` 已纳入终结判定 → [详情](done/issue-125.md)
+
+## 130. `in` 配合 `!` 与 `||`：编译断言崩溃或条件恒假
+
+- [x] 已修复：`parse_in` 对 optional 容器报类型错误（不再断言崩溃），正确写法 `"a" in s!`；语义与报错两个用例已落地 → [详情](done/issue-130.md)

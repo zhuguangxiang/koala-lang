@@ -1217,6 +1217,11 @@ TypeSpec *resolve_type(ParserState *ps, TypeSpec *_ts)
 
         type_spec_free(_ts);
         return ret;
+    } else if (sym->kind == SYM_FUNC || sym->kind == SYM_VAR || sym->kind == SYM_SHADOW_VAR ||
+               sym->kind == SYM_PACKAGE) {
+        kl_error(_ts->loc, "'%s' is not a type", _ts->unresolved.name.name);
+        vector_destroy(tp_args);
+        return NULL;
     } else {
         UNREACHABLE();
     }

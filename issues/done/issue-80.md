@@ -1,6 +1,6 @@
 # 80. union 成员里可以含类型参数
 
-← 返回 [问题列表](issues.summary.md)
+← 返回 [问题列表](../issues.summary.md)
 
 - [x] 方案改为**支持**（2026-11-28）：union 成员可以是用了类型参数的泛型 class，如 `G[T] | float64`、`list[T] | bool`；不在声明处报错
 - [x] 类方法和 trait 方法：实例化时替换成员里的 `T`

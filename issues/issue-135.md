@@ -8,7 +8,7 @@
 - [x] 正例已可用：`e == P()` / `e != P()` / `e == p` 以及 `Q : Equatable[P]` 的动态分派
 - [ ] 待确认：enum 分支（`Equatable[C]` 上 `e == e`）是否同因，按要求暂不看
 
-> 来源：实现 [issue-28](issue-28.md) 时写 `let e Equatable[C] = C.RED` 的用例发现，class 同样复现
+> 来源：实现 [issue-28](done/issue-28.md) 时写 `let e Equatable[C] = C.RED` 的用例发现，class 同样复现
 
 ---
 

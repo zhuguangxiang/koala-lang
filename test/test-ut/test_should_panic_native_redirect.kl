@@ -1,0 +1,12 @@
+// RUN: koala --test %s > %t.log 2>&1
+// RUN: filecheck %s < %t.log
+
+import "std/math"
+
+@should_panic("math.sqrt: negative input")
+func test_native_panic() {
+    math.sqrt(-1.0)
+}
+
+// CHECK: Result: 1 passed, 0 failed
+// CHECK: All tests passed.

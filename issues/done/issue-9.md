@@ -1,8 +1,8 @@
 # 9. 误写 `p.0` 访问元组元素时，koalac 段错误
 
-← 返回 [问题列表](issues.summary.md)
+← 返回 [问题列表](../issues.summary.md)
 
-- [ ] 未修复 —— 仍段错误，未给出语法/类型错误提示
+- [x] 已修复 —— `p.0` 现在产生编译诊断，不再导致 `koalac` 段错误
 
 ---
 
@@ -26,7 +26,7 @@ for p in [("x", "y")] { print(p.0) }
 
 元素类型无关，`let t (int8, int) = (3, 1); print(t.0)` 同样崩。崩溃点在 `parser_expr.c` 的 `count_positional_args`（`check_call_args` → `parse_call` 路径）。
 
-测试用例已备好（XFAIL，修复后转 XPASS 提醒摘除）：`test/test-kl/test_tuple_dot_index_error.kl`。
+回归测试：`test/test-kl/test_tuple_dot_index_error.kl`。已用当前 `koalac` 确认该用例输出编译错误并以非零状态退出；测试已取消 XFAIL。
 
 </details>
 

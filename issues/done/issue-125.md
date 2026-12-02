@@ -1,6 +1,6 @@
 # `let-else` 与 `panic()` 作终结语句：遗留项（已结案）
 
-← 返回 [问题列表](issues.summary.md)
+← 返回 [问题列表](../issues.summary.md)
 
 - [x] 已结案 —— `let-else` 已实现；两项「Pending」均已定案（一项决定不做，一项已修）
 
@@ -51,7 +51,7 @@
 <details>
 <summary><b>🔗 关联</b></summary>
 
-- [#108](issue-108.md)（§31）：解构、`for`、窄化的延后任务（含 `if let (a, b) = t` 可选元组解构，那条是**未实现**的真实待办，与本节无关）。
-- [#119](issue-119.md)（§32）：`parse_tuple()` 与期望类型，tuple 解构的类型侧前提。
+- [#108](../issue-108.md)（§31）：解构、`for`、窄化的延后任务（含 `if let (a, b) = t` 可选元组解构，那条是**未实现**的真实待办，与本节无关）。
+- [#119](../issue-119.md)（§32）：`parse_tuple()` 与期望类型，tuple 解构的类型侧前提。
 
 </details>

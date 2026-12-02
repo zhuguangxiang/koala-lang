@@ -307,6 +307,7 @@ static int kl_run_tests(Object *_m)
         puts("");
     }
 
+    fflush(stdout);
     return failed;
 }
 

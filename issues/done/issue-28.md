@@ -1,6 +1,6 @@
 # 28. enum 未实现 Equatable/Hashable/Printable，泛型约束检查失败
 
-← 返回 [问题列表](issues.summary.md)
+← 返回 [问题列表](../issues.summary.md)
 
 - [x] 已修复 —— 每个 enum 自动实现 `Printable`、`Hashable`、`Equatable[E]`（无 `Comparable`）
 - [x] 泛型约束：`[T : Equatable]` / `[T : Hashable]` / `[T : Printable]` 接受本地与跨包 enum
@@ -11,8 +11,8 @@
 - [x] 回归：`test/test-run/test_enum_traits.kl`、`test_enum_traits_shadow.kl`、`test_class_root_traits_dedup.kl`，报错用例并入 `test_enum_errors.kl` / `test_enum_name_errors.kl`，新增 `test_enum_base_syntax_error.kl`
 - [x] 验证：`./build-debug.sh`、`./test-debug.sh`（639/639）、`libs/std/build-and-test.sh`（含 `KOALA_JIT=0`）
 
-> 已知遗留（另立 issue）：`let x Comparable[int] = C.RED` 仍能通过 → [issue-134](issue-134.md)；
-> `Equatable[T]` 类型变量不能参与 `==`（class 同样如此）→ [issue-135](issue-135.md)
+> 已知遗留（另立 issue）：`let x Comparable[int] = C.RED` 仍能通过 → [issue-134](../issue-134.md)；
+> `Equatable[T]` 类型变量不能参与 `==`（class 同样如此）→ [issue-135](../issue-135.md)
 
 ---
 
@@ -113,7 +113,7 @@ enum 的 `==`/`!=` 本身**已支持**（parser_expr.c:4500 专门处理），�
 
 因 int64 回退，`let x Equatable[int] = C.RED`、`let y Comparable[int] = C.RED` 现在**都能通过**。
 
-堵漏需去掉 enum→int64 隐式转换中 trait 目标的路径，会影响 `let i int = c` 等现有用法，**单独讨论** → [issue-134](issue-134.md)。
+堵漏需去掉 enum→int64 隐式转换中 trait 目标的路径，会影响 `let i int = c` 等现有用法，**单独讨论** → [issue-134](../issue-134.md)。
 
 </details>
 

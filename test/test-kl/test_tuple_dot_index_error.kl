@@ -1,0 +1,11 @@
+// RUN: ! koalac %s 2>&1 | filecheck %s
+
+// issue 9: tuple elements are accessed with `t[0]`; writing `t.0` must produce
+// a compiler diagnostic instead of crashing koalac.
+
+func main() {
+    let t (int8, int) = (3, 1)
+    print(t.0)
+}
+
+// CHECK: expected an identifer.
