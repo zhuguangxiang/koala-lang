@@ -1,0 +1,78 @@
+// RUN: env KOALA_THREADS=1 koala --test %s
+// RUN: env KOALA_THREADS=2 koala --test %s
+// RUN: env KOALA_THREADS=3 koala --test %s
+// RUN: env KOALA_THREADS=4 koala --test %s
+// RUN: env KOALA_THREADS=5 koala --test %s
+// RUN: env KOALA_THREADS=6 koala --test %s
+// RUN: env KOALA_THREADS=7 koala --test %s
+// RUN: env KOALA_THREADS=8 koala --test %s
+// std/co: Mutex lock/unlock, try_lock, the Withable `with` form, and mutual
+// exclusion of a read-modify-write shared across tasks on several Ms.
+
+import "std/ut"
+import "std/co"
+
+@test
+func test_lock_unlock() {
+    let m = co.Mutex()
+    m.lock()
+    m.unlock()
+    // unlocked again: a fresh acquire succeeds
+    ut.assert_true(m.try_lock())
+    m.unlock()
+}
+
+@test
+func test_try_lock() {
+    let m = co.Mutex()
+    ut.assert_true(m.try_lock())   // free -> acquired
+    ut.assert_false(m.try_lock())  // already held -> fails, no block
+    m.unlock()
+    ut.assert_true(m.try_lock())   // free again
+    m.unlock()
+}
+
+@test
+func test_with() {
+    let m = co.Mutex()
+    var inside = false
+    with m {
+        inside = true
+        // the lock is held for the whole body
+        ut.assert_false(m.try_lock())
+    }
+    ut.assert_true(inside)
+    // released on normal exit
+    ut.assert_true(m.try_lock())
+    m.unlock()
+}
+
+var counter = 0
+let counter_lock = co.Mutex()
+
+// Read-modify-write of a shared counter. Many tasks run this concurrently on
+// different Ms; the mutex serializes the critical section so no increment is
+// lost. A contended lock parks the task (not the M), so yielding inside the
+// critical section is safe even on a single scheduler thread.
+func bump(n int) {
+    for i in range(0, n) {
+        with counter_lock {
+            let v = counter
+            co.yield_now()
+            counter = v + 1
+        }
+    }
+}
+
+@test
+func test_mutual_exclusion() {
+    counter = 0
+    var ts = list[co.Task[any]]()
+    for t in range(0, 8) {
+        ts.append(co.spawn[any](bump, 20000))
+    }
+    for t in ts {
+        t.get()
+    }
+    ut.assert_eq(counter, 160000)
+}

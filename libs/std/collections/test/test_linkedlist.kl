@@ -1,7 +1,7 @@
 // RUN: koala --test %s
 
 import "std/ut"
-import "std/collections" as co
+import "std/collections" as coll
 
 // User-defined class element
 class Point {
@@ -39,14 +39,14 @@ class Foo[T] {
 
 @test
 func test_init_empty() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     ut.assert_eq(l.len(), 0)
     ut.assert_true(l.empty())
 }
 
 @test
 func test_append_and_ends() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.append(2)
     l.push_back(3)
     l.push_front(1)
@@ -62,7 +62,7 @@ func test_append_and_ends() {
 
 @test
 func test_pop_ends() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     for i in range(4) {
         l.push_back(i)
     }
@@ -75,7 +75,7 @@ func test_pop_ends() {
 
 @test
 func test_setitem() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     for i in range(3) {
         l.push_back(i)
     }
@@ -90,7 +90,7 @@ func test_setitem() {
 
 @test
 func test_insert() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.insert(0, 10) // insert at head of empty list
     l.insert(1, 30) // append at tail
     l.insert(1, 20) // insert in the middle
@@ -102,7 +102,7 @@ func test_insert() {
 
 @test
 func test_remove_value() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     for i in range(5) {
         l.push_back(i)
     }
@@ -118,7 +118,7 @@ func test_remove_value() {
 
 @test
 func test_pop_index() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     for i in range(4) {
         l.push_back(i)
     }
@@ -131,7 +131,7 @@ func test_pop_index() {
 
 @test
 func test_clear_and_reuse() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     for i in range(100) {
         l.push_back(i)
     }
@@ -147,7 +147,7 @@ func test_clear_and_reuse() {
 
 @test
 func test_contains() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     for i in range(5) {
         l.push_back(i * 2) // 0, 2, 4, 6, 8
     }
@@ -159,7 +159,7 @@ func test_contains() {
 
 @test
 func test_index_and_count() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.push_back(1)
     l.push_back(2)
     l.push_back(1)
@@ -186,7 +186,7 @@ func test_index_and_count() {
 
 @test
 func test_extend_from_list_and_range() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.extend(list[int](1, 2))
     ut.assert_eq(l.len(), 2)
 
@@ -201,11 +201,11 @@ func test_extend_from_list_and_range() {
 
 @test
 func test_extend_from_linkedlist() {
-    let a = co.LinkedList[int]()
+    let a = coll.LinkedList[int]()
     for i in range(3) {
         a.push_back(i)
     }
-    let b = co.LinkedList[int]()
+    let b = coll.LinkedList[int]()
     b.push_back(9)
     b.extend(a)
     ut.assert_eq(b.len(), 4)
@@ -218,7 +218,7 @@ func test_extend_from_linkedlist() {
 
 @test
 func test_extend_self() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.push_back(1)
     l.push_back(2)
     l.extend(l)
@@ -233,7 +233,7 @@ func test_extend_self() {
 
 @test
 func test_iter_forward() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     for i in range(4) {
         l.push_back(i * 10)
     }
@@ -248,7 +248,7 @@ func test_iter_forward() {
     ut.assert_eq(sum, 60)
 
     // empty list
-    let empty = co.LinkedList[int]()
+    let empty = coll.LinkedList[int]()
     var m = 0
     for v in empty.iter() {
         m = m + 1
@@ -258,7 +258,7 @@ func test_iter_forward() {
 
 @test
 func test_iter_step() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     for i in range(5) {
         l.push_back(i)
     }
@@ -281,7 +281,7 @@ func test_iter_step() {
 
 @test
 func test_reversed_iterator() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     for i in range(4) {
         l.push_back(i)
     }
@@ -305,7 +305,7 @@ func test_reversed_iterator() {
 
 @test
 func test_iterator_next_returns_nil_at_end() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.push_back(7)
     let it = l.iter()
     ut.assert_true(it.has_next())
@@ -324,7 +324,7 @@ func test_iterator_next_returns_nil_at_end() {
 
 @test
 func test_fmt() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.push_back(1)
     l.push_back(2)
     l.push_back(3)
@@ -335,7 +335,7 @@ func test_fmt() {
 
 @test
 func test_fmt_empty() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     let f = Formatter()
     l.fmt(f)
     ut.assert("LinkedList([])" in f.result())
@@ -343,7 +343,7 @@ func test_fmt_empty() {
 
 @test
 func test_fmt_user_class() {
-    let l = co.LinkedList[Point]()
+    let l = coll.LinkedList[Point]()
     l.push_back(Point(1, 2))
     l.push_back(Point(3, 4))
     let f = Formatter()
@@ -353,7 +353,7 @@ func test_fmt_user_class() {
 
 @test
 func test_write_fmt() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.push_back(1)
     l.push_back(2)
     let f = Formatter()
@@ -365,7 +365,7 @@ func test_write_fmt() {
 
 @test
 func test_user_class_elements() {
-    let l = co.LinkedList[Point]()
+    let l = coll.LinkedList[Point]()
     l.push_back(Point(1, 2))
     l.push_back(Point(3, 4))
     l.push_front(Point(0, 0))
@@ -385,7 +385,7 @@ func test_user_class_elements() {
 
 @test
 func test_user_class_identity() {
-    let l = co.LinkedList[Point]()
+    let l = coll.LinkedList[Point]()
     let p = Point(1, 2)
     l.push_back(p)
 
@@ -397,7 +397,7 @@ func test_user_class_identity() {
 
 @test
 func test_user_class_iteration() {
-    let l = co.LinkedList[Point]()
+    let l = coll.LinkedList[Point]()
     l.push_back(Point(1, 1))
     l.push_back(Point(2, 2))
     var sum = 0
@@ -409,7 +409,7 @@ func test_user_class_iteration() {
 
 @test
 func test_fmt_generic_class() {
-    let l = co.LinkedList[Foo[int]]()
+    let l = coll.LinkedList[Foo[int]]()
     for i in range(12) {
         l.push_back(Foo[int](i))
     }
@@ -421,7 +421,7 @@ func test_fmt_generic_class() {
 @test
 func test_fmt_boundary() {
     // 10 items: everything is printed
-    let a = co.LinkedList[int]()
+    let a = coll.LinkedList[int]()
     for i in range(10) {
         a.push_back(i)
     }
@@ -430,7 +430,7 @@ func test_fmt_boundary() {
     ut.assert("LinkedList([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])" in f1.result())
 
     // 11 items: first 4, "...", last 4
-    let b = co.LinkedList[int]()
+    let b = coll.LinkedList[int]()
     for i in range(11) {
         b.push_back(i)
     }
@@ -439,7 +439,7 @@ func test_fmt_boundary() {
     ut.assert("LinkedList([0, 1, 2, 3, ..., 7, 8, 9, 10])" in f2.result())
 
     // the last 4 are the logical tail, even after push_front
-    let c = co.LinkedList[int]()
+    let c = coll.LinkedList[int]()
     for i in range(20) {
         c.push_front(i)
     }
@@ -452,7 +452,7 @@ func test_fmt_boundary() {
 
 @test
 func test_list_elements() {
-    let l = co.LinkedList[list[int]]()
+    let l = coll.LinkedList[list[int]]()
     l.push_back(list[int](1, 2, 3))
     l.push_back(list[int](4, 5))
     ut.assert_eq(l.len(), 2)
@@ -477,7 +477,7 @@ func test_list_elements() {
 
 @test
 func test_list_element_identity() {
-    let l = co.LinkedList[list[int]]()
+    let l = coll.LinkedList[list[int]]()
     let inner = list[int](1, 2)
     l.push_back(inner)
 
@@ -490,7 +490,7 @@ func test_list_element_identity() {
 
 @test
 func test_list_element_grow() {
-    let l = co.LinkedList[list[int]]()
+    let l = coll.LinkedList[list[int]]()
     for i in range(100) {
         l.push_back(list[int](i, i + 1))
     }
@@ -507,7 +507,7 @@ func test_list_element_grow() {
 
 @test
 func test_fmt_list_elements() {
-    let l = co.LinkedList[list[int]]()
+    let l = coll.LinkedList[list[int]]()
     l.push_back(list[int](1, 2))
     l.push_back(list[int](3, 4))
     let f = Formatter()
@@ -519,7 +519,7 @@ func test_fmt_list_elements() {
 
 @test
 func test_sequence_interface_elements() {
-    let l = co.LinkedList[Sequence[int]]()
+    let l = coll.LinkedList[Sequence[int]]()
     // both list[int] and range implement Sequence[int], so they can live in one list
     l.push_back(list[int](1, 2, 3))
     l.push_back(range(7, 10))
@@ -544,7 +544,7 @@ func test_sequence_interface_elements() {
 
 @test
 func test_sequence_interface_element_grow() {
-    let l = co.LinkedList[Sequence[int]]()
+    let l = coll.LinkedList[Sequence[int]]()
     for i in range(100) {
         l.push_back(list[int](i))
     }
@@ -560,7 +560,7 @@ func test_sequence_interface_element_grow() {
 
 @test
 func test_fmt_sequence_interface_elements() {
-    let l = co.LinkedList[Sequence[int]]()
+    let l = coll.LinkedList[Sequence[int]]()
     l.push_back(list[int](1, 2))
     l.push_back(range(3, 5))
     let f = Formatter()
@@ -572,7 +572,7 @@ func test_fmt_sequence_interface_elements() {
 
 @test
 func test_mutable_sequence_interface() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     let ms MutableSequence[int] = l
 
     ms.append(1)
@@ -609,7 +609,7 @@ func test_mutable_sequence_interface() {
 
 @test
 func test_large_push_pop() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     for i in range(2000) {
         l.push_back(i)
     }
@@ -631,7 +631,7 @@ func test_large_push_pop() {
 
 @test
 func test_large_clear() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     for i in range(1000) {
         l.push_back(i)
     }
@@ -644,35 +644,35 @@ func test_large_clear() {
 
 @should_panic("pop from empty LinkedList")
 func test_pop_front_empty() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     let v = l.pop_front()
     ut.assert_eq(v, 0)
 }
 
 @should_panic("pop from empty LinkedList")
 func test_pop_back_empty() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     let v = l.pop_back()
     ut.assert_eq(v, 0)
 }
 
 @should_panic("peek from empty LinkedList")
 func test_peek_front_empty() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     let v = l.peek_front()
     ut.assert_eq(v, 0)
 }
 
 @should_panic("peek from empty LinkedList")
 func test_peek_back_empty() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     let v = l.peek_back()
     ut.assert_eq(v, 0)
 }
 
 @should_panic("LinkedList index out of range")
 func test_getitem_out_of_range() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.push_back(1)
     let v = l[1]
     ut.assert_eq(v, 0)
@@ -680,14 +680,14 @@ func test_getitem_out_of_range() {
 
 @should_panic("LinkedList index out of range")
 func test_setitem_out_of_range() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.push_back(1)
     l[3] = 9
 }
 
 @should_panic("pop index out of range")
 func test_pop_index_out_of_range() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.push_back(1)
     let v = l.pop(5)
     ut.assert_eq(v, 0)
@@ -695,7 +695,7 @@ func test_pop_index_out_of_range() {
 
 @should_panic("pop from empty LinkedList")
 func test_pop_after_clear() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.push_back(1)
     l.clear()
     let v = l.pop()
@@ -704,20 +704,20 @@ func test_pop_after_clear() {
 
 @should_panic("LinkedList.remove(x): x not in LinkedList")
 func test_remove_missing() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.push_back(1)
     l.remove(7)
 }
 
 @should_panic("LinkedList insert index out of range")
 func test_insert_out_of_range() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.insert(3, 1)
 }
 
 @should_panic("LinkedList modified during iteration")
 func test_modify_during_iteration() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.push_back(1)
     l.push_back(2)
     l.push_back(3)
@@ -728,7 +728,7 @@ func test_modify_during_iteration() {
 
 @should_panic("step must be positive")
 func test_iter_bad_step() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.push_back(1)
     for v in l.iter(0) {
         ut.assert_eq(v, 0)
@@ -739,7 +739,7 @@ func test_iter_bad_step() {
 
 @test
 func test_for_sequence_fast_path() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     for i in range(3) {
         l.push_back(i)
     }
@@ -757,7 +757,7 @@ func test_for_sequence_fast_path() {
 
 @test
 func test_list_extend_from_linkedlist() {
-    let l = co.LinkedList[int]()
+    let l = coll.LinkedList[int]()
     l.push_back(1)
     l.push_back(2)
 

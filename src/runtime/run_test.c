@@ -311,21 +311,7 @@ static int kl_run_tests(Object *_m)
     return failed;
 }
 
-int koala_test_file(char *path)
-{
-    Object *m = kl_load_module(path);
-    if (!m) {
-        fprintf(stderr, "koala: failed to load module '%s'\n", path);
-        return -1;
-    }
-
-    if (kl_has_load_error()) {
-        fprintf(stderr, "koala: cannot test '%s': native library failed to load\n", path);
-        return -1;
-    }
-
-    return kl_run_tests(m);
-}
+int koala_test_file(char *path) { return kl_run_first_g(path, "test", kl_run_tests); }
 
 #ifdef __cplusplus
 }

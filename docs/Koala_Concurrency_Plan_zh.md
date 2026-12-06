@@ -38,9 +38,9 @@
 |---|---|
 | 并发单元 | **有栈协程（fiber）**：一个 `KoalaState` 加一块私有栈区 |
 | v1 线程数 | **一个** pthread 运行所有 Koala 代码（N:1）。一个小型 pthread 池运行阻塞 C 调用，且绝不触碰 GC 堆 |
-| 语法 | **无新关键字**。没有 `async`、`await` 或 `yield`。一切都是 `std/task` 里的库 API |
+| 语法 | **无新关键字**。没有 `async`、`await` 或 `yield`。一切都是 `std/co` 里的库 API |
 | 挂起 | 仅发生在 native（C）函数内部：socket I/O、channel 操作、sleep、join、阻塞池调用 |
-| 结构化并发 | `with task.group() as g { ... }`，复用现有的 `__enter__`/`__exit__` 协议 |
+| 结构化并发 | `with co.group() as g { ... }`，复用现有的 `__enter__`/`__exit__` 协议 |
 | 取消 | 待决的 park 返回"cancelled"。native 抛出一个 `Cancelled` 错误，沿现有错误路径 unwind |
 | GC，v1 | 现有的 stop-the-world 标记清除。根来自**每一个**协程的 VM 栈 |
 | GC，v2 | mutator 线程上的**增量 SATB 标记**（按分配节奏推进、在事件循环空闲时运行）加辅助线程上的**后台清扫** |
@@ -64,7 +64,7 @@
 - 在共享同一个堆的多个线程上运行 Koala 字节码。
 - 抢占式调度（可选的时间片检查见 §6.11，留待以后）。
 - 异步常规文件 I/O（`io_uring` 是后续选项，见 §7.6）。
-- 语言层面的 `select` 语句。库版 `task.select` 以后再加，见 §6.8。
+- 语言层面的 `select` 语句。库版 `co.select` 以后再加，见 §6.8。
 
 ---
 
@@ -138,7 +138,7 @@ JIT DESIGN §14.1，规则 4：GC 只在 helper 或运行时调用内部运行�
 | 每 `ks` 的 native 根 shadow stack（`kl_gc_protect`） | `include/backup/shadowstack.h` | 为 issue #11 复活它（§8.3） |
 | 旧的多线程调度器骨架 | `src/backup/run.c` | 仅作参考；v1 是单线程 |
 | 旧的并发 GC（GC 线程、通过守护页陷阱实现 STW、自旋锁分配） | `src/backup/gc.c` | 仅作参考；Phase 5 用不同设计（§9.1） |
-| `with` 协议 | 语言手册、`test/test-kl/test_with_*.kl` | `task.group()`、`task.timeout()` |
+| `with` 协议 | 语言手册、`test/test-kl/test_with_*.kl` | `co.group()`、`co.timeout()` |
 | `os` 中的非阻塞线索 | `src/modules/os.c` | Phase 3 的管道与 `os.run` |
 
 ### 2.9 `wsdeque.c`：评审与状态
@@ -512,12 +512,12 @@ typedef struct _TaskObject {
 
 `_mark` 标记 `fn`、`args`、`result`、`exc`、`group`。协程活着时，它的 `ks`（在 `sched.all` 中）标记 `ks->task`，所以运行中的 detached task 绝不会被回收。
 
-### 6.6 Koala API：`libs/std/task` *(新增)*
+### 6.6 Koala API：`libs/std/co` *(新增)*
 
 在薄 `@native` 函数之上的可读 `.kl` 声明，遵循 `libs/std` 其余部分的同一约定。
 
 ```kl
-// task.kl (outline)
+// co.kl (outline)
 pub class Task[T] {
     pub func join() T            // parks until done; re-raises the child's error
     pub func cancel()
@@ -539,7 +539,7 @@ pub class Channel[T] {
     pub func __iter__() ...      // for v in ch { ... } until closed
 }
 
-pub class Group {               // returned by task.group()
+pub class Group {               // returned by co.group()
     pub func spawn[T](fn func(...) T, args ...any) Task[T]
     pub func __enter__() Group
     pub func __exit__(...)       // join all; on a child error cancel the rest, then re-raise the first
@@ -565,7 +565,7 @@ func handle(c socket.Conn) {
 
 func main() {
     let ln = socket.listen(":8080")
-    with task.group() as g {
+    with co.group() as g {
         while true {
             g.spawn(handle, ln.accept())
         }
@@ -589,14 +589,14 @@ func main() {
 - 等待队列：`sendq` 与 `recvq` 是 `WaitRecord` 链表，FIFO，所以等待公平。
 - `close()` 以 `nil` 唤醒所有接收者，以错误唤醒所有发送者。
 - `_mark` 标记缓冲的值以及每个排队发送者等待记录的 `value`。
-- 以后：`task.select([ch1.recv_op(), ch2.send_op(v), task.after(d)])` 返回完成操作的索引。它是建在同一等待记录上的库函数，无新语法。
+- 以后：`co.select([ch1.recv_op(), ch2.send_op(v), co.after(d)])` 返回完成操作的索引。它是建在同一等待记录上的库函数，无新语法。
 
 ### 6.9 Group（结构化并发）
 
 - `Group.__exit__` park 直到每个子任务完成。
 - 若某个子任务失败：取消所有兄弟，等待它们，然后在父任务中重新抛出**第一个**错误（后续错误作为 suppressed error 附于其上，供 traceback）。
 - 若父任务自己在 `__exit__` 等待时被取消，group 取消其子任务并仍等待它们。group 绝不泄漏运行中的子任务。
-- `task.timeout(d)` 是一个 group 加一个在截止时间取消该 group 的定时器。`__exit__` 随后抛出 `Timeout` 而非 `Cancelled`。
+- `co.timeout(d)` 是一个 group 加一个在截止时间取消该 group 的定时器。`__exit__` 随后抛出 `Timeout` 而非 `Cancelled`。
 
 ### 6.10 程序启动与退出
 
@@ -607,7 +607,7 @@ func main() {
 
 ### 6.11 公平性与可选抢占（以后）
 
-v1 是协作式：协程运行直到 park。CPU 密集循环会饿死其他协程。v1 加 `task.yield_now()`，并在文档中注明该限制。
+v1 是协作式：协程运行直到 park。CPU 密集循环会饿死其他协程。v1 加 `co.yield_now()`，并在文档中注明该限制。
 
 以后的选项，对不需要它的代码零代价：
 
@@ -797,7 +797,7 @@ static TValue _os_pipe(TValue *self, TValue *args, int nargs)
 
 有栈协程不改写函数体，所以 `free`、编译器插入的 `free` 和 `noesc` 照常工作。`src/parser/opt/` 中逃逸分析的新规则：
 
-- `task.spawn`、`Group.spawn`、`Channel.send`、`try_send` 的实参，以及传给 `spawn` 的 lambda 所捕获的值，**总是逃逸**。编译器绝不自动 free 它们。
+- `co.spawn`、`Group.spawn`、`Channel.send`、`try_send` 的实参，以及传给 `spawn` 的 lambda 所捕获的值，**总是逃逸**。编译器绝不自动 free 它们。
 - 显式 `free(x)` 一个别的 task 仍能看到的对象是 use-after-free，正如今天单 task 内有别名时一样。并发不创造新种类的 bug，但使其更容易触发。写进文档，并在 debug 构建中给已释放块下毒，使这类读取快速失败。
 
 ### 8.6 终结器
@@ -1015,12 +1015,12 @@ Lua 式：
 
 ### 12.1 每协程 traceback
 
-- `task.dump()` 打印每个存活 task 及其状态与 Koala traceback，像今天 `trace_here` 那样遍历每个 `ks->cf` 链。
+- `co.dump()` 打印每个存活 task 及其状态与 Koala traceback，像今天 `trace_here` 那样遍历每个 `ks->cf` 链。
 - `SIGQUIT`（Ctrl-\）打印同样内容，如 Go。
 
 ### 12.2 死锁检测
 
-当 `kl_park` 发现没有可运行协程、没有注册的 fd、没有定时器、没有待决 offload 时，没有任何东西能唤醒任何人。打印"all tasks are parked"加 `task.dump()` 并以错误码退出（这也使 usage issue #8——出错时退出码 0——更值得修）。
+当 `kl_park` 发现没有可运行协程、没有注册的 fd、没有定时器、没有待决 offload 时，没有任何东西能唤醒任何人。打印"all tasks are parked"加 `co.dump()` 并以错误码退出（这也使 usage issue #8——出错时退出码 0——更值得修）。
 
 ### 12.3 统计
 
@@ -1051,7 +1051,7 @@ Lua 式：
 | `vm.max_map_count` 把协程数限制在约 32k | 每协程一个栈区（§5.3）；`KOALA_CO_GUARD=0`；文档说明该 sysctl |
 | native 跨 park 持有未 rooting 对象（issue #11） | shadow stack（§8.3）；先仅在 park 点 GC（§8.4）；`KOALA_GC_STRESS=park` |
 | 缺失写屏障 → 释放存活对象 | `KOALA_GC_VERIFY`；基于 grep 的审计清单（§9.3）；到处使用屏障 helper `gc_write`/`gc_write_obj` |
-| CPU 密集 task 饿死其他 | `task.yield_now()`；可选抢占（§6.11） |
+| CPU 密集 task 饿死其他 | `co.yield_now()`；可选抢占（§6.11） |
 | 阻塞 native 调用拖停每个 task | offload 池（§7.6）；`@parks` 式文档；`KOALA_CO_STATS` 报告 park 之间的长间隔 |
 | O_NONBLOCK 泄漏到父 shell | 绝不在继承 fd 上设置（§7.5） |
 | 平台差异（kqueue vs epoll、无 `pidfd`） | 轮询器接口（§7.1）；回退到 `SIGCHLD` self-pipe |
@@ -1149,4 +1149,4 @@ Lua 式：
 | 安全点（Safepoint） | GC 可运行且所有活跃引用都在 GC 查找处的点；在 Koala 中是调用点 |
 | SATB | Snapshot-at-the-beginning 标记：周期开始时可达的一切存活；被覆写的引用由写屏障着色 |
 | Isolate | 自己线程上、拥有自己堆的 VM 实例；isolate 之间不共享可变对象 |
-| 结构化并发 | task 绑定到词法作用域（`with task.group()`）；离开作用域等待或取消它们 |
+| 结构化并发 | task 绑定到词法作用域（`with co.group()`）；离开作用域等待或取消它们 |

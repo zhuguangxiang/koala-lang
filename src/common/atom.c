@@ -3,6 +3,7 @@
  * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
  */
 
+#include <pthread.h>
 #include "buffer.h"
 #include "hashmap.h"
 #include "mm.h"
@@ -20,16 +21,21 @@ typedef struct _Atom {
     char *str;
 } Atom;
 
-/* atom string table */
+/* atom string table, shared by every thread */
 static HashMap atom_tbl;
+static pthread_mutex_t atom_lock = PTHREAD_MUTEX_INITIALIZER;
 
 char *atom_nstr(char *s, int len)
 {
     uint64_t hash = mem_hash(s, len);
     Atom key = { .len = len, .str = s };
     hashmap_entry_init(&key, hash);
+    pthread_mutex_lock(&atom_lock);
     Atom *atom = hashmap_get(&atom_tbl, &key);
-    if (atom) return atom->str;
+    if (atom) {
+        pthread_mutex_unlock(&atom_lock);
+        return atom->str;
+    }
 
     atom = mm_alloc(sizeof(*atom) + len + 1);
     hashmap_entry_init(atom, hash);
@@ -39,6 +45,7 @@ char *atom_nstr(char *s, int len)
     memcpy(atom->str, s, len);
     atom->str[len] = '\0';
     hashmap_put_only(&atom_tbl, atom);
+    pthread_mutex_unlock(&atom_lock);
     return atom->str;
 }
 

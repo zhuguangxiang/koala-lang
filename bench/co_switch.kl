@@ -1,0 +1,28 @@
+// Coroutine switch microbenchmark: two tasks ping-pong via yield_now.
+// Run: KOALA_THREADS=1 KOALA_CO_STATS=1 koala bench/co_switch.kl
+// ns/switch = elapsed_ns / total_switches (switches from KOALA_CO_STATS).
+// Single P (KOALA_THREADS=1) matches Go GOMAXPROCS(1) for a fair comparison.
+
+import "std/co"
+import "std/time"
+
+const N = 2_000_000
+
+func partner() {
+    for i in range(0, N) {
+        co.yield_now()
+    }
+}
+
+func main() {
+    let t = co.spawn[any](partner)
+    let start = time.monotonic()
+    for i in range(0, N) {
+        co.yield_now()
+    }
+    let elapsed = time.monotonic().diff(start).to_ns()
+    t.get()
+    print("iters", N)
+    print("elapsed_ns", elapsed)
+    print("ns_per_iter", elapsed / N)
+}

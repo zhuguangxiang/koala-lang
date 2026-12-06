@@ -4,6 +4,7 @@
  */
 
 #include <math.h>
+#include <pthread.h>
 #include "common.h"
 #include "list.h"
 #include "log.h"
@@ -34,7 +35,23 @@ static int64_t used_size = 0;
 
 #endif
 
+/* every block, for free_alloc_mem; several threads allocate */
 static List all_blocks = LIST_INIT(all_blocks);
+static pthread_mutex_t all_blocks_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void blocks_add(List *link)
+{
+    pthread_mutex_lock(&all_blocks_lock);
+    list_push_back(&all_blocks, link);
+    pthread_mutex_unlock(&all_blocks_lock);
+}
+
+static void blocks_remove(List *link)
+{
+    pthread_mutex_lock(&all_blocks_lock);
+    list_remove(link);
+    pthread_mutex_unlock(&all_blocks_lock);
+}
 
 /* memory is cleared to zero. */
 void *mm_alloc(int size)
@@ -53,7 +70,7 @@ void *mm_alloc(int size)
 #endif
 
     init_list(&blk->link);
-    list_push_back(&all_blocks, &blk->link);
+    blocks_add(&blk->link);
 
     return (void *)(blk + 1);
 }
@@ -71,7 +88,7 @@ void *mm_realloc(void *ptr, int new_size)
     }
 #endif
 
-    list_remove(&blk->link);
+    blocks_remove(&blk->link);
 
     new_size = ALIGN(new_size, 16);
 
@@ -92,7 +109,7 @@ void *mm_realloc(void *ptr, int new_size)
 #endif
 
     init_list(&blk->link);
-    list_push_back(&all_blocks, &blk->link);
+    blocks_add(&blk->link);
 
     return (void *)(blk + 1);
 }
@@ -114,7 +131,7 @@ void *mm_alloc_fast(int size)
 #endif
 
     init_list(&blk->link);
-    list_push_back(&all_blocks, &blk->link);
+    blocks_add(&blk->link);
 
     return (void *)(blk + 1);
 }
@@ -136,7 +153,7 @@ void mm_free(void *ptr)
     blk->magic = 0;
 #endif
 
-    list_remove(&blk->link);
+    blocks_remove(&blk->link);
 
     free(blk);
 }
@@ -153,6 +170,7 @@ void mm_stat(void)
 void free_alloc_mem(void)
 {
     Block *blk, *tmp;
+    pthread_mutex_lock(&all_blocks_lock);
     list_foreach_safe(blk, tmp, link, &all_blocks) {
         list_remove(&blk->link);
 #ifndef NDEBUG
@@ -160,6 +178,7 @@ void free_alloc_mem(void)
 #endif
         free(blk);
     }
+    pthread_mutex_unlock(&all_blocks_lock);
 }
 
 char *str_ntrim(char *s, int len)

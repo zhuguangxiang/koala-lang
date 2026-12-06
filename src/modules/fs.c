@@ -15,6 +15,7 @@
 #include "excobj.h"
 #include "gc.h"
 #include "listobj.h"
+#include "safepoint.h"
 #include "tupleobj.h"
 #include "vector.h"
 
@@ -116,7 +117,12 @@ static TValue file_read(TValue *self, TValue *args, int nargs)
 
     Object *_buf = to_obj(&args[0]);
     BytesObject *buf = (BytesObject *)_buf;
-    int r = read(fd, buf->data, buf->size);
+    uint8_t *p = buf->data;
+    uint32_t size = buf->size;
+    /* off the heap while blocked, e.g. on a pipe or a terminal */
+    kl_enter_safepoint();
+    int r = read(fd, p, size);
+    kl_leave_safepoint();
     return int64_value(r);
 }
 
@@ -135,7 +141,12 @@ static TValue file_write(TValue *self, TValue *args, int nargs)
         return error_value;
     }
 
-    int r = write(fd, buf->data + buf->offset, buf->size);
+    uint8_t *p = buf->data + buf->offset;
+    uint32_t size = buf->size;
+    /* off the heap while blocked */
+    kl_enter_safepoint();
+    int r = write(fd, p, size);
+    kl_leave_safepoint();
     return int64_value(r);
 }
 
@@ -154,7 +165,12 @@ static TValue file_write_str(TValue *self, TValue *args, int nargs)
         return error_value;
     }
 
-    int r = write(fd, STR_BUF(sobj), STR_LEN(sobj));
+    char *p = STR_BUF(sobj);
+    size_t size = STR_LEN(sobj);
+    /* off the heap while blocked */
+    kl_enter_safepoint();
+    int r = write(fd, p, size);
+    kl_leave_safepoint();
     return int64_value(r);
 }
 
@@ -276,9 +292,12 @@ static TValue file_sync(TValue *self, TValue *args, int nargs)
     }
 
     int r;
+    /* off the heap while the device syncs */
+    kl_enter_safepoint();
     do {
         r = fsync(fd);
     } while (r < 0 && errno == EINTR);
+    kl_leave_safepoint();
 
     return bool_value(r == 0);
 }

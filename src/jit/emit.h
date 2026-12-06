@@ -54,6 +54,8 @@ enum {
 /* Data movement. base is a GPR; disp is a signed byte displacement. */
 void emit_mov_reg_mem(EmitBuf *b, int reg, int base, int32_t disp);
 void emit_mov_mem_reg(EmitBuf *b, int base, int32_t disp, int reg);
+/* lea reg, [base+disp]: address arithmetic, flags untouched. */
+void emit_lea_reg_mem(EmitBuf *b, int reg, int base, int32_t disp);
 void emit_mov_mem_imm32(EmitBuf *b, int base, int32_t disp, int32_t imm);
 void emit_mov_reg_reg(EmitBuf *b, int dst, int src);
 void emit_mov_reg_imm32(EmitBuf *b, int reg, int32_t imm);

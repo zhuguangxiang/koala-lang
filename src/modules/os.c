@@ -23,6 +23,7 @@
 #include "excobj.h"
 #include "gc.h"
 #include "listobj.h"
+#include "safepoint.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -130,10 +131,12 @@ static TValue os_system(TValue *self, TValue *args, int nargs)
     int status;
     pid_t res;
 
-    /* retry when interrupted by a signal */
+    /* retry when interrupted by a signal; off the heap while waiting */
+    kl_enter_safepoint();
     do {
         res = waitpid(pid, &status, 0);
     } while (res < 0 && errno == EINTR);
+    kl_leave_safepoint();
 
     if (res < 0) return int64_value(-1);
     return int64_value(status);
@@ -256,11 +259,17 @@ static TValue raw_reader_read(TValue *self, TValue *args, int nargs)
         return error_value;
     }
 
-    /* retry when interrupted by a signal */
+    int fd = raw->fd;
+    uint8_t *p = buf->data + buf->offset;
+    uint32_t size = buf->size;
+
+    /* retry when interrupted by a signal; off the heap while blocked */
     ssize_t r;
+    kl_enter_safepoint();
     do {
-        r = read(raw->fd, buf->data + buf->offset, buf->size);
+        r = read(fd, p, size);
     } while (r < 0 && errno == EINTR);
+    kl_leave_safepoint();
 
     return int64_value(r);
 }
@@ -294,9 +303,12 @@ static TValue raw_reader_read_all(TValue *self, TValue *args, int nargs)
 
         /* retry when interrupted by a signal */
         ssize_t r;
+        int fd = raw->fd;
+        kl_enter_safepoint();
         do {
-            r = read(raw->fd, data + len, cap - len);
+            r = read(fd, data + len, cap - len);
         } while (r < 0 && errno == EINTR);
+        kl_leave_safepoint();
 
         if (r < 0) {
             raise_exc_fmt("read failed: %s", strerror(errno));
@@ -388,11 +400,17 @@ static TValue raw_writer_write(TValue *self, TValue *args, int nargs)
         return error_value;
     }
 
-    /* retry when interrupted by a signal */
+    int fd = raw->fd;
+    uint8_t *p = buf->data + buf->offset;
+    uint32_t size = buf->size;
+
+    /* retry when interrupted by a signal; off the heap while blocked */
     ssize_t r;
+    kl_enter_safepoint();
     do {
-        r = write(raw->fd, buf->data + buf->offset, buf->size);
+        r = write(fd, p, size);
     } while (r < 0 && errno == EINTR);
+    kl_leave_safepoint();
 
     return int64_value(r);
 }
@@ -414,11 +432,17 @@ static TValue raw_writer_write_str(TValue *self, TValue *args, int nargs)
         return error_value;
     }
 
-    /* retry when interrupted by a signal */
+    int fd = raw->fd;
+    char *p = STR_BUF(sobj);
+    size_t size = STR_LEN(sobj);
+
+    /* retry when interrupted by a signal; off the heap while blocked */
     ssize_t r;
+    kl_enter_safepoint();
     do {
-        r = write(raw->fd, STR_BUF(sobj), STR_LEN(sobj));
+        r = write(fd, p, size);
     } while (r < 0 && errno == EINTR);
+    kl_leave_safepoint();
 
     return int64_value(r);
 }
@@ -622,10 +646,12 @@ static void wait_process(Process *proc)
         int status;
         pid_t res;
 
-        /* retry when interrupted by a signal */
+        /* retry when interrupted by a signal; off the heap while waiting */
+        kl_enter_safepoint();
         do {
             res = waitpid(proc->pid, &status, 0);
         } while (res < 0 && errno == EINTR);
+        kl_leave_safepoint();
 
         if (res == proc->pid) {
             proc->exited = 1;
@@ -726,7 +752,9 @@ static int wait_until(Process *proc, int64_t deadline)
         if (left == 0) return 0;
         long us = (long)left * 1000 < step_us ? (long)left * 1000 : step_us;
         struct timespec ts = { us / 1000000, (us % 1000000) * 1000 };
+        kl_enter_safepoint();
         nanosleep(&ts, NULL);
+        kl_leave_safepoint();
         if (step_us < 50000) step_us *= 2;
     }
 }
@@ -787,7 +815,10 @@ static TValue do_communicate(Process *proc, TValue *input, int64_t deadline)
         }
         if (n == 0) break;
 
-        int r = poll(fds, n, ms_left(deadline));
+        int ms = ms_left(deadline);
+        kl_enter_safepoint();
+        int r = poll(fds, n, ms);
+        kl_leave_safepoint();
         if (r < 0) {
             if (errno == EINTR) continue;
             raise_exc_fmt("communicate: poll failed: %s", strerror(errno));

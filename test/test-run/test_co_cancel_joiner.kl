@@ -1,0 +1,49 @@
+// RUN: env KOALA_THREADS=1 koala --test %s
+// RUN: env KOALA_THREADS=2 koala --test %s
+// RUN: env KOALA_THREADS=3 koala --test %s
+// RUN: env KOALA_THREADS=4 koala --test %s
+// RUN: env KOALA_THREADS=5 koala --test %s
+// RUN: env KOALA_THREADS=6 koala --test %s
+// RUN: env KOALA_THREADS=7 koala --test %s
+// RUN: env KOALA_THREADS=8 koala --test %s
+// std/co: a task cancelled while it waits in get is not woken; it gets the
+// result when the awaited task ends, then sees it was cancelled. Others
+// calling get on it return nil at once.
+
+import "std/ut"
+import "std/co"
+
+class Box {
+    var got int
+    var cancelled int
+}
+
+func slow() int {
+    for i in range(0, 3) {
+        co.yield_now()
+    }
+    return 5
+}
+
+func waiter(t co.Task[int], b Box) {
+    let r = t.get()
+    while co.current().state() != co.State.CANCELLED {
+        co.yield_now()
+    }
+    b.cancelled = 1
+    b.got = r!
+}
+
+@test
+func test_cancel_waiter() {
+    let b = Box()
+    let t = co.spawn[int](slow)
+    let w = co.spawn[any](waiter, t, b)
+    w.cancel()
+    ut.assert_true(w.get() == nil)
+    ut.assert_eq(t.get()!, 5)
+    while b.got == 0 {
+        co.yield_now()
+    }
+    ut.assert_eq(b.cancelled, 1)
+}

@@ -1,0 +1,68 @@
+// RUN: env KOALA_THREADS=1 koala --test %s
+// RUN: env KOALA_THREADS=2 koala --test %s
+// RUN: env KOALA_THREADS=3 koala --test %s
+// RUN: env KOALA_THREADS=4 koala --test %s
+// RUN: env KOALA_THREADS=5 koala --test %s
+// RUN: env KOALA_THREADS=6 koala --test %s
+// RUN: env KOALA_THREADS=7 koala --test %s
+// RUN: env KOALA_THREADS=8 koala --test %s
+// std/co: cancel only sets a flag. The task runs on and decides itself
+// whether to stop; get returns nil at once; state stays CANCELLED.
+
+import "std/ut"
+import "std/co"
+
+class Box {
+    var done int
+    var cancelled int
+}
+
+func spin() int {
+    var n = 0
+    while co.current().state() != co.State.CANCELLED {
+        n += 1
+        co.yield_now()
+    }
+    return n
+}
+
+func checker(b Box) {
+    while co.current().state() != co.State.CANCELLED {
+        co.yield_now()
+    }
+    b.cancelled = 1
+    b.done = 1
+}
+
+func worker() int {
+    return 7
+}
+
+@test
+func test_cancel_running() {
+    let l = co.spawn[int](spin)
+    ut.assert_true(l.cancel())
+    ut.assert_false(l.cancel())
+    ut.assert_true(l.get() == nil)
+    ut.assert_true(l.state() == co.State.CANCELLED)
+}
+
+@test
+func test_cancel_before_start() {
+    let b = Box()
+    let c = co.spawn[any](checker, b)
+    c.cancel()
+    while b.done == 0 {
+        co.yield_now()
+    }
+    ut.assert_eq(b.cancelled, 1)
+    ut.assert_true(c.state() == co.State.CANCELLED)
+}
+
+@test
+func test_cancel_ended() {
+    let w = co.spawn[int](worker)
+    ut.assert_eq(w.get()!, 7)
+    ut.assert_false(w.cancel())
+    ut.assert_true(w.state() == co.State.DONE)
+}

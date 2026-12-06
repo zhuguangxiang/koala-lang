@@ -7,6 +7,7 @@
 #include "excobj.h"
 #include "gc.h"
 #include "listobj.h"
+#include "shadowstack.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -310,6 +311,7 @@ static TValue _dict_merge(DictObject *dict, TValue *src)
             TValue idx = int64_value((int64_t)i);
             TValue item = kl_call_get_item(src, &idx);
             if (is_error(&item)) return error_value;
+            kl_gc_protect_value(item);
             TValue ur = _dict_update_one(dict, &item);
             if (is_error(&ur)) return ur;
         }
@@ -320,12 +322,14 @@ static TValue _dict_merge(DictObject *dict, TValue *src)
     if (kl_is_iter(src_obj)) {
         TValue it = kl_call_iter(src, 1);
         if (is_error(&it)) return error_value;
+        kl_gc_protect_value(it);
 
         TValue item;
         while (1) {
             item = kl_call_next(&it);
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
+            kl_gc_protect_value(item);
             TValue ur = _dict_update_one(dict, &item);
             if (is_error(&ur)) return ur;
         }
@@ -355,6 +359,7 @@ static TValue _dict_bitor(TValue *self, TValue *args, int nargs)
     ASSERT(nargs == 1);
 
     Object *res = kl_new_dict();
+    kl_gc_protect(&res);
     DictObject *new_dict = (DictObject *)res;
 
     /* Copy self's mappings first; HashMapIter follows insertion order, so the
@@ -391,6 +396,7 @@ static TValue _dict_keys(TValue *self, TValue *args, int nargs)
     DictObject *dict = SELF_AS(dict_type);
     ASSERT(nargs == 0);
     Object *list = kl_new_list();
+    kl_gc_protect(&list);
     HashMapIter it;
     hashmap_iter_init(&dict->map, &it, 0, 1);
     while (hashmap_iter_next(&it)) {
@@ -406,6 +412,7 @@ static TValue _dict_values(TValue *self, TValue *args, int nargs)
     DictObject *dict = SELF_AS(dict_type);
     ASSERT(nargs == 0);
     Object *list = kl_new_list();
+    kl_gc_protect(&list);
     HashMapIter it;
     hashmap_iter_init(&dict->map, &it, 0, 1);
     while (hashmap_iter_next(&it)) {

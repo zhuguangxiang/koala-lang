@@ -1,0 +1,25 @@
+// RUN: env KOALA_THREADS=1 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=2 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=3 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=4 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=5 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=6 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=7 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=8 koala %s 2>&1 | filecheck %s
+// std/co: the process ends once every task ended, not when main returns.
+// The task left running reports itself by an uncaught exception.
+
+import "std/co"
+
+func later() {
+    for i in range(0, 3) {
+        co.yield_now()
+    }
+    panic("later ran")
+}
+
+func main() {
+    co.spawn[any](later)
+}
+
+// CHECK: Error: later ran

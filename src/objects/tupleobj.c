@@ -8,6 +8,7 @@
 #include "excobj.h"
 #include "gc.h"
 #include "listobj.h"
+#include "shadowstack.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -96,6 +97,9 @@ static TValue _tuple_getslice(TValue *self, TValue *args, int nargs)
     for (int64_t i = 0; i < count; i++) {
         values[i] = src[start + i * step];
     }
+
+    kl_gc_protect(&values);
+
     return obj_value(tuple_new_view(values, (size_t)count, 0, (size_t)count));
 }
 
@@ -131,6 +135,9 @@ Object *kl_new_tuple(TValue *items, int count)
         values = gc_alloc_values(count);
         memcpy(values, items, count * sizeof(TValue));
     }
+
+    kl_gc_protect(&values);
+
     return tuple_new_view(values, (size_t)count, 0, (size_t)count);
 }
 

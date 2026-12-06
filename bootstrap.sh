@@ -24,6 +24,7 @@ koala -c -o std/dist/std/time.klc --package-name=std/time std/time
 koala -c -o std/dist/std/ut.klc --package-name=std/ut std/ut
 koala -c -o std/dist/std/socket.klc --package-name=std/socket std/socket
 koala -c -o std/dist/std/math.klc --package-name=std/math std/math
+koala -c -o std/dist/std/co.klc --package-name=std/co std/co
 
 for t in std/*/test/*.kl; do
     koala --test "$t"

@@ -412,6 +412,9 @@ typedef struct _StringObject {
 #define STR_NCHARS(ob) (((StringObject *)(ob))->nchars)
 
 Object *kl_new_nstr(char *s, size_t len);
+
+/* make the shared empty str, at startup before any thread runs */
+void kl_init_empty_str(void);
 /* a str of the constant pool, never freed */
 Object *kl_new_perm_nstr(char *s, size_t len);
 static inline Object *kl_new_str(char *s) { return kl_new_nstr(s, strlen(s)); }

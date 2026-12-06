@@ -7,6 +7,7 @@
 #include "bytesobj.h"
 #include "excobj.h"
 #include "gc.h"
+#include "shadowstack.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -350,6 +351,8 @@ static TValue _bytebuf_extend(TValue *self, TValue *args, int nargs)
         if (is_error(&it)) {
             return error_value;
         }
+
+        kl_gc_protect_value(it);
 
         TValue item = kl_call_next(&it);
         while (!is_error(&item) && !is_nil(&item)) {

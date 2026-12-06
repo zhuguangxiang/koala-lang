@@ -7,6 +7,7 @@
 #include "excobj.h"
 #include "gc.h"
 #include "listobj.h"
+#include "shadowstack.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -224,6 +225,7 @@ static TValue _hashset_update(TValue *self, TValue *args, int nargs)
             TValue idx = int64_value((int64_t)i);
             TValue item = kl_call_get_item(src, &idx);
             if (is_error(&item)) return error_value;
+            kl_gc_protect_value(item);
             HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
@@ -242,10 +244,12 @@ static TValue _hashset_update(TValue *self, TValue *args, int nargs)
     if (kl_is_iter(src_obj)) {
         TValue it = kl_call_iter(src, 1);
         if (is_error(&it)) return error_value;
+        kl_gc_protect_value(it);
         while (1) {
             TValue item = kl_call_next(&it);
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
+            kl_gc_protect_value(item);
             HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
@@ -278,6 +282,7 @@ static TValue _hashset_bitor(TValue *self, TValue *args, int nargs)
     /* Clone self into a fresh hashset. */
     Object *res = kl_new_hashset();
     HashSetObject *out = (HashSetObject *)res;
+    kl_gc_protect(&res);
     HashMapIter clone_it;
     hashmap_iter_init(&set->map, &clone_it, 0, 1);
     while (hashmap_iter_next(&clone_it)) {
@@ -312,6 +317,7 @@ static TValue _hashset_bitor(TValue *self, TValue *args, int nargs)
             TValue idx = int64_value((int64_t)i);
             TValue item = kl_call_get_item(src, &idx);
             if (is_error(&item)) return error_value;
+            kl_gc_protect_value(item);
             HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
@@ -327,10 +333,12 @@ static TValue _hashset_bitor(TValue *self, TValue *args, int nargs)
     } else if (kl_is_iter(src_obj)) {
         TValue it = kl_call_iter(src, 1);
         if (is_error(&it)) return error_value;
+        kl_gc_protect_value(it);
         while (1) {
             TValue item = kl_call_next(&it);
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
+            kl_gc_protect_value(item);
             HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
@@ -364,6 +372,7 @@ static TValue _hashset_bitand(TValue *self, TValue *args, int nargs)
 
     Object *res = kl_new_hashset();
     HashSetObject *out = (HashSetObject *)res;
+    kl_gc_protect(&res);
 
     if (IS_HASHSET(src_obj)) {
         HashSetObject *src_set = (HashSetObject *)src_obj;
@@ -388,6 +397,7 @@ static TValue _hashset_bitand(TValue *self, TValue *args, int nargs)
             TValue idx = int64_value((int64_t)i);
             TValue item = kl_call_get_item(src, &idx);
             if (is_error(&item)) return error_value;
+            kl_gc_protect_value(item);
             HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
@@ -407,10 +417,12 @@ static TValue _hashset_bitand(TValue *self, TValue *args, int nargs)
     } else if (kl_is_iter(src_obj)) {
         TValue it = kl_call_iter(src, 1);
         if (is_error(&it)) return error_value;
+        kl_gc_protect_value(it);
         while (1) {
             TValue item = kl_call_next(&it);
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
+            kl_gc_protect_value(item);
             HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
@@ -448,6 +460,7 @@ static TValue _hashset_sub(TValue *self, TValue *args, int nargs)
     /* Clone self. */
     Object *res = kl_new_hashset();
     HashSetObject *out = (HashSetObject *)res;
+    kl_gc_protect(&res);
     HashMapIter clone_it;
     hashmap_iter_init(&set->map, &clone_it, 0, 1);
     while (hashmap_iter_next(&clone_it)) {
@@ -478,6 +491,7 @@ static TValue _hashset_sub(TValue *self, TValue *args, int nargs)
             TValue idx = int64_value((int64_t)i);
             TValue item = kl_call_get_item(src, &idx);
             if (is_error(&item)) return error_value;
+            kl_gc_protect_value(item);
             HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
@@ -489,10 +503,12 @@ static TValue _hashset_sub(TValue *self, TValue *args, int nargs)
     } else if (kl_is_iter(src_obj)) {
         TValue it = kl_call_iter(src, 1);
         if (is_error(&it)) return error_value;
+        kl_gc_protect_value(it);
         while (1) {
             TValue item = kl_call_next(&it);
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
+            kl_gc_protect_value(item);
             HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
@@ -534,9 +550,12 @@ static TValue _hashset_is_subset(TValue *self, TValue *args, int nargs)
         return bool_value(1);
     }
 
-    /* General path: materialize other into temp hashset. */
-    HashMap temp;
-    hashmap_init(&temp, _hashset_entry_eq_);
+    /* General path: materialize other into a GC-rooted temp hashset so the
+     * accumulated keys stay live across the per-element hash/eq GC points
+     * (a stack-local mm hashmap would not be scanned by the collector). */
+    Object *temp_obj = kl_new_hashset();
+    kl_gc_protect(&temp_obj);
+    HashSetObject *temp = (HashSetObject *)temp_obj;
 
     if (kl_is_seq(src_obj)) {
         TValue len_tv = kl_call_len(src);
@@ -546,35 +565,38 @@ static TValue _hashset_is_subset(TValue *self, TValue *args, int nargs)
             TValue idx = int64_value((int64_t)i);
             TValue item = kl_call_get_item(src, &idx);
             if (is_error(&item)) goto cleanup_err;
+            kl_gc_protect_value(item);
             HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) goto cleanup_err;
             hashmap_entry_init(&tmp, h);
-            if (!hashmap_get(&temp, &tmp)) {
+            if (!hashmap_get(&temp->map, &tmp)) {
                 HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
                 ne->key = item;
                 hashmap_entry_init(ne, h);
-                hashmap_put(&temp, ne);
+                hashmap_put(&temp->map, ne);
             }
         }
     } else if (kl_is_iter(src_obj)) {
         TValue it = kl_call_iter(src, 1);
         if (is_error(&it)) goto cleanup_err;
+        kl_gc_protect_value(it);
         while (1) {
             TValue item = kl_call_next(&it);
             if (is_error(&item)) goto cleanup_err;
             if (is_nil(&item)) break;
+            kl_gc_protect_value(item);
             HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) goto cleanup_err;
             hashmap_entry_init(&tmp, h);
-            if (!hashmap_get(&temp, &tmp)) {
+            if (!hashmap_get(&temp->map, &tmp)) {
                 HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
                 ne->key = item;
                 hashmap_entry_init(ne, h);
-                hashmap_put(&temp, ne);
+                hashmap_put(&temp->map, ne);
             }
         }
     } else {
@@ -590,14 +612,12 @@ static TValue _hashset_is_subset(TValue *self, TValue *args, int nargs)
             HashSetEntry *e = hashmap_iter_entry(&it);
             HashSetEntry tmp = { .key = e->key };
             hashmap_entry_init(&tmp, e->hnode.hash);
-            if (!hashmap_get(&temp, &tmp)) { result = 0; break; }
+            if (!hashmap_get(&temp->map, &tmp)) { result = 0; break; }
         }
-        hashmap_fini(&temp, _hashset_entry_free_, NULL);
         return bool_value(result);
     }
 
 cleanup_err:
-    hashmap_fini(&temp, _hashset_entry_free_, NULL);
     return error_value;
 }
 
@@ -634,6 +654,7 @@ static TValue _hashset_is_superset(TValue *self, TValue *args, int nargs)
             TValue idx = int64_value((int64_t)i);
             TValue item = kl_call_get_item(src, &idx);
             if (is_error(&item)) return error_value;
+            kl_gc_protect_value(item);
             HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
@@ -647,10 +668,12 @@ static TValue _hashset_is_superset(TValue *self, TValue *args, int nargs)
     if (kl_is_iter(src_obj)) {
         TValue it = kl_call_iter(src, 1);
         if (is_error(&it)) return error_value;
+        kl_gc_protect_value(it);
         while (1) {
             TValue item = kl_call_next(&it);
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
+            kl_gc_protect_value(item);
             HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
@@ -682,6 +705,7 @@ static TValue _hashset_sym_diff(TValue *self, TValue *args, int nargs)
     /* Clone self into result. */
     Object *res = kl_new_hashset();
     HashSetObject *out = (HashSetObject *)res;
+    kl_gc_protect(&res);
     HashMapIter clone_it;
     hashmap_iter_init(&set->map, &clone_it, 0, 1);
     while (hashmap_iter_next(&clone_it)) {
@@ -718,6 +742,7 @@ static TValue _hashset_sym_diff(TValue *self, TValue *args, int nargs)
             TValue idx = int64_value((int64_t)i);
             TValue item = kl_call_get_item(src, &idx);
             if (is_error(&item)) return error_value;
+            kl_gc_protect_value(item);
             HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
@@ -736,10 +761,12 @@ static TValue _hashset_sym_diff(TValue *self, TValue *args, int nargs)
     } else if (kl_is_iter(src_obj)) {
         TValue it = kl_call_iter(src, 1);
         if (is_error(&it)) return error_value;
+        kl_gc_protect_value(it);
         while (1) {
             TValue item = kl_call_next(&it);
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
+            kl_gc_protect_value(item);
             HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);

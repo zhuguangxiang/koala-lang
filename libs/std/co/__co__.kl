@@ -1,0 +1,57 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+/// Coroutines: spawn a function as a task, wait for it, cancel it.
+///
+/// A task runs until it parks inside a native call such as `get`; spawning
+/// never switches. Functions that can suspend carry the `@parks` doc tag.
+
+link "koala"
+
+/// The state of a task, returned by `Task.state`.
+pub enum State {
+    /// Not ended and not cancelled.
+    RUNNING,
+    /// Its function ended, normally or by an uncaught exception; neither
+    /// success nor failure.
+    DONE,
+    /// A cancel was requested; it stays so even when the task ends later.
+    CANCELLED,
+}
+
+/// A coroutine started by `spawn`, used like a Future. `T` is the result
+/// type of the spawned function.
+pub class Task[T] {
+
+    /// Wait until the task ends or is cancelled. Return its result, or `nil`
+    /// when it has none (e.g. it ended by an uncaught exception) or was
+    /// cancelled. Never raises. @parks
+    @native
+    pub func get() T? {}
+
+    /// Request cancellation: only a flag, the task checks it with
+    /// `co.current().state()` and decides whether to stop; `get` callers wake
+    /// at once with `nil`. False when it already ended or was cancelled.
+    @native
+    pub func cancel() bool {}
+
+    /// `RUNNING`, `DONE` or `CANCELLED`.
+    @native
+    pub func state() State {}
+}
+
+/// Start `fn(args...)` as a new task and return without switching. `T` is
+/// the result type of `fn`, given explicitly, e.g. `co.spawn[int](f, 41)`;
+/// use `any` for functions without a result.
+@native
+pub func spawn[T](fn any, args ...any) Task[T] {}
+
+/// Give up the CPU so other runnable tasks can run; this task stays runnable.
+@native
+pub func yield_now() {}
+
+/// The current task; the first task (running `main`) is a task like any other.
+@native
+pub func current() Task[any] {}

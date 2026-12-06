@@ -1,0 +1,51 @@
+// RUN: env KOALA_THREADS=1 koala --test %s
+// RUN: env KOALA_THREADS=2 koala --test %s
+// RUN: env KOALA_THREADS=3 koala --test %s
+// RUN: env KOALA_THREADS=4 koala --test %s
+// RUN: env KOALA_THREADS=5 koala --test %s
+// RUN: env KOALA_THREADS=6 koala --test %s
+// RUN: env KOALA_THREADS=7 koala --test %s
+// RUN: env KOALA_THREADS=8 koala --test %s
+// std/co: get returns the result, state goes RUNNING -> DONE, current.
+
+import "std/ut"
+import "std/co"
+
+func worker(n int) int {
+    return n * 2
+}
+
+func noresult() {
+}
+
+@test
+func test_get_result() {
+    let t = co.spawn[int](worker, 21)
+    ut.assert_eq(t.get()!, 42)
+    ut.assert_true(t.state() == co.State.DONE)
+}
+
+@test
+func test_no_result() {
+    let u = co.spawn[any](noresult)
+    ut.assert_true(u.get() == nil)
+    ut.assert_true(u.state() == co.State.DONE)
+}
+
+@test
+func test_current() {
+    ut.assert_true(co.current().state() == co.State.RUNNING)
+}
+
+@test
+func test_many() {
+    var ts = list[co.Task[int]]()
+    for i in range(0, 1000) {
+        ts.append(co.spawn[int](worker, i))
+    }
+    var sum = 0
+    for t in ts {
+        sum += t.get()!
+    }
+    ut.assert_eq(sum, 999000)
+}

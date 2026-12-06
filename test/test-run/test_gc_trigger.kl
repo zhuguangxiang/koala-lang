@@ -1,0 +1,17 @@
+// RUN: koala %s | filecheck %s
+
+import "std/gc"
+
+// No park anywhere: the heap grows to the trigger and the allocating thread
+// collects at its next allocation.
+var total = 0
+for i in range(200000) {
+    let l = [i, i, i]
+    total += l.len()
+}
+print(total)
+let stats = gc.get_stats()
+print(stats)
+// CHECK: 600000
+// CHECK-NEXT: {collections: {{[1-9][0-9]*}}, collected: {{[1-9][0-9]*}}, collected_size: {{[0-9.]+[KMG]?B}}
+// {collections: 4, collected: 374420, collected_size: 31.4MB}

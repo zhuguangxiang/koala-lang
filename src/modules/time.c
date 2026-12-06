@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <time.h>
 #include "object.h"
+#include "safepoint.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -53,7 +54,10 @@ static TValue sys_sleep_nanos(TValue *self, TValue *args, int nargs)
     req.tv_nsec = ns % 1000000000LL;
 
     // 简单版：不处理被信号中断的剩余时间
+    /* off the heap while asleep: the GC does not wait for us */
+    kl_enter_safepoint();
     nanosleep(&req, NULL);
+    kl_leave_safepoint();
 
     return no_value;
 }

@@ -8,6 +8,7 @@
 #include "excobj.h"
 #include "gc.h"
 #include "rangeobj.h"
+#include "shadowstack.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -430,6 +431,7 @@ static TValue _dq_extend(TValue *self, TValue *args, int nargs)
     if (kl_is_iter(ob)) {
         TValue it = kl_call_iter(args, 1);
         if (is_error(&it)) return error_value;
+        kl_gc_protect_value(it);
 
         TValue item = kl_call_next(&it);
         while (!is_error(&item) && !is_nil(&item)) {

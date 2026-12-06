@@ -1,0 +1,50 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+/// A structured-concurrency scope: spawn children that cannot outlive it.
+///
+/// Enter it with `with g = co.group() { ... }`. Leaving the block waits for
+/// every child spawned into `g`. If a child fails, the siblings are cancelled
+/// so none keeps running after the scope ends.
+///
+/// It implements [`Withable`](#withable): `__enter__` opens the scope and
+/// `__exit__` waits for the children. A child is a normal [`Task`](#task), so
+/// `g.spawn` returns one and its result is read with `get`.
+///
+/// Example
+///
+/// ```kl
+/// with g = co.group() {
+///     let a = g.spawn[int](worker, 1)
+///     let b = g.spawn[int](worker, 2)
+///     // leaving the block waits for both a and b
+/// }
+/// ```
+pub class Group : Withable {
+
+    /// Spawn `fn(args...)` as a child of this group and return without
+    /// switching. `T` is the result type of `fn`, given explicitly, e.g.
+    /// `g.spawn[int](worker, 41)`; use `any` for functions without a result.
+    @native
+    pub func spawn[T](fn any, args ...any) Task[T] {}
+
+    /// Open the scope on entering a `with` block.
+    @native
+    pub func __enter__() {}
+
+    /// Wait for every child on leaving a `with` block; if a child failed,
+    /// cancel the siblings first. Raises `Timeout` when the group's deadline
+    /// expired. @parks
+    @native
+    pub func __exit__() {}
+}
+
+/// Create an empty group for `with g = co.group() { ... }`.
+///
+/// `timeout` is a deadline in milliseconds; `-1` (the default) means no
+/// timeout. With a deadline, the group cancels its children when it expires
+/// and `__exit__` raises `Timeout` instead of waiting forever.
+@native
+pub func group(timeout = -1) Group {}

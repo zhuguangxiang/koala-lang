@@ -1,0 +1,50 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+/// A mutual-exclusion lock protecting shared mutable state across tasks.
+///
+/// A `Mutex` is unlocked when created. `lock()` acquires it, blocking the
+/// calling task until it is available; `unlock()` releases it. The same task
+/// must not lock a non-recursive mutex twice without unlocking in between.
+///
+/// It implements [`Withable`](#withable) so a critical section can be written
+/// as `with m { ... }`, which locks on entry and unlocks on normal exit,
+/// `return`, `break` and `continue`.
+///
+/// Example
+///
+/// ```kl
+/// let m = co.Mutex()
+/// with m {
+///     // only one task at a time runs here
+/// }
+/// ```
+pub class Mutex : Withable {
+
+    /// Create an unlocked mutex.
+    @native
+    pub func __init__() {}
+
+    /// Acquire the lock, blocking until it becomes available.
+    @native
+    pub func lock() {}
+
+    /// Release the lock. Must be called by the task that acquired it.
+    @native
+    pub func unlock() {}
+
+    /// Try to acquire the lock without blocking.
+    /// Returns `true` if acquired, `false` if it is already held.
+    @native
+    pub func try_lock() bool {}
+
+    /// Acquire the lock on entering a `with` block.
+    @native
+    pub func __enter__() {}
+
+    /// Release the lock on leaving a `with` block.
+    @native
+    pub func __exit__() {}
+}

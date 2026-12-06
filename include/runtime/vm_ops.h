@@ -191,7 +191,7 @@ TARGET(OP_UINT_SUB_IMM) {
 
 TARGET(OP_JMP) {
     off = I_SVAL(inst, 0, 16);
-    pc += off;
+    JUMP_TO(off);
     DISPATCH();
 }
 
@@ -204,7 +204,7 @@ TARGET(OP_JMP_INT_LE_IMM) {
     ASSERT(is_int(regs + rs) || is_uint(regs + rs));
 
     if (regs[rs].ival <= imm) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -218,7 +218,7 @@ TARGET(OP_JMP_INT_GT_IMM) {
     ASSERT(is_int(regs + rs) || is_uint(regs + rs));
 
     if (regs[rs].ival > imm) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -232,7 +232,7 @@ TARGET(OP_JMP_INT_LT_IMM) {
     ASSERT(is_int(regs + rs) || is_uint(regs + rs));
 
     if (regs[rs].ival < imm) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -246,7 +246,7 @@ TARGET(OP_JMP_INT_GE_IMM) {
     ASSERT(is_int(regs + rs) || is_uint(regs + rs));
 
     if (regs[rs].ival >= imm) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -262,7 +262,7 @@ TARGET(OP_JMP_INT_LE) {
     ASSERT(is_int(regs + rt) || is_uint(regs + rt));
 
     if (regs[rs].ival <= regs[rt].ival) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -278,7 +278,7 @@ TARGET(OP_JMP_INT_GT) {
     ASSERT(is_int(regs + rt) || is_uint(regs + rt));
 
     if (regs[rs].ival > regs[rt].ival) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -294,7 +294,7 @@ TARGET(OP_JMP_INT_LT) {
     ASSERT(is_int(regs + rt) || is_uint(regs + rt));
 
     if (regs[rs].ival < regs[rt].ival) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -310,7 +310,7 @@ TARGET(OP_JMP_INT_GE) {
     ASSERT(is_int(regs + rt) || is_uint(regs + rt));
 
     if (regs[rs].ival >= regs[rt].ival) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -353,7 +353,7 @@ TARGET(OP_JMP_INT_EQ_IMM) {
     ASSERT(is_int(regs + rs) || is_uint(regs + rs) || is_bool(regs + rs));
 
     if (regs[rs].ival == imm) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -367,7 +367,7 @@ TARGET(OP_JMP_INT_NE_IMM) {
     ASSERT(is_int(regs + rs) || is_uint(regs + rs) || is_bool(regs + rs));
 
     if (regs[rs].ival != imm) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -383,7 +383,7 @@ TARGET(OP_JMP_INT_EQ) {
     ASSERT(is_int(regs + rt) || is_uint(regs + rt) || is_bool(regs + rt));
 
     if (regs[rs].ival == regs[rt].ival) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -399,7 +399,7 @@ TARGET(OP_JMP_INT_NE) {
     ASSERT(is_int(regs + rt) || is_uint(regs + rt) || is_bool(regs + rt));
 
     if (regs[rs].ival != regs[rt].ival) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -413,7 +413,7 @@ TARGET(OP_JMP_REF_EQ_NULL) {
     CHECK_REG_ID(rs);
 
     if (is_nil(&regs[rs])) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -425,7 +425,7 @@ TARGET(OP_JMP_REF_NE_NULL) {
     CHECK_REG_ID(rs);
 
     if (!is_nil(&regs[rs])) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -1237,7 +1237,7 @@ TARGET(OP_JMP_TRUE) {
     int v = to_raw_bool(regs + rs);
 
     if (v != 0) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -1250,7 +1250,7 @@ TARGET(OP_JMP_FALSE) {
     int v = to_raw_bool(regs + rs);
 
     if (v == 0) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -2040,7 +2040,7 @@ TARGET(OP_JMP_FLOAT_EQ) {
     ASSERT(is_float(regs + rs) && is_float(regs + rt));
 
     if (regs[rs].fval == regs[rt].fval) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -2055,7 +2055,7 @@ TARGET(OP_JMP_FLOAT_NE) {
     ASSERT(is_float(regs + rs) && is_float(regs + rt));
 
     if (regs[rs].fval != regs[rt].fval) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -2070,7 +2070,7 @@ TARGET(OP_JMP_FLOAT_LT) {
     ASSERT(is_float(regs + rs) && is_float(regs + rt));
 
     if (regs[rs].fval < regs[rt].fval) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -2085,7 +2085,7 @@ TARGET(OP_JMP_FLOAT_LE) {
     ASSERT(is_float(regs + rs) && is_float(regs + rt));
 
     if (regs[rs].fval <= regs[rt].fval) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -2100,7 +2100,7 @@ TARGET(OP_JMP_FLOAT_GT) {
     ASSERT(is_float(regs + rs) && is_float(regs + rt));
 
     if (regs[rs].fval > regs[rt].fval) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -2115,7 +2115,7 @@ TARGET(OP_JMP_FLOAT_GE) {
     ASSERT(is_float(regs + rs) && is_float(regs + rt));
 
     if (regs[rs].fval >= regs[rt].fval) {
-        pc += off;
+        JUMP_TO(off);
     }
     DISPATCH();
 }
@@ -2477,7 +2477,7 @@ TARGET(OP_JMP_UINT_LT) {
     ASSERT(is_uint(regs + rt) || is_int(regs + rt));
 
     if ((uint64_t)regs[rs].ival < (uint64_t)regs[rt].ival) {
-        pc += off;
+        JUMP_TO(off);
     }
 
     DISPATCH();
@@ -2492,7 +2492,7 @@ TARGET(OP_JMP_UINT_LT_IMM) {
     ASSERT(is_uint(regs + rs) || is_int(regs + rs));
 
     if ((uint64_t)regs[rs].ival < (uint64_t)imm) {
-        pc += off;
+        JUMP_TO(off);
     }
 
     DISPATCH();
@@ -2509,7 +2509,7 @@ TARGET(OP_JMP_UINT_LE) {
     ASSERT(is_uint(regs + rt) || is_int(regs + rt));
 
     if ((uint64_t)regs[rs].ival <= (uint64_t)regs[rt].ival) {
-        pc += off;
+        JUMP_TO(off);
     }
 
     DISPATCH();
@@ -2524,7 +2524,7 @@ TARGET(OP_JMP_UINT_LE_IMM) {
     ASSERT(is_uint(regs + rs) || is_int(regs + rs));
 
     if ((uint64_t)regs[rs].ival <= (uint64_t)imm) {
-        pc += off;
+        JUMP_TO(off);
     }
 
     DISPATCH();
@@ -2541,7 +2541,7 @@ TARGET(OP_JMP_UINT_GT) {
     ASSERT(is_uint(regs + rt) || is_int(regs + rt));
 
     if ((uint64_t)regs[rs].ival > (uint64_t)regs[rt].ival) {
-        pc += off;
+        JUMP_TO(off);
     }
 
     DISPATCH();
@@ -2556,7 +2556,7 @@ TARGET(OP_JMP_UINT_GT_IMM) {
     ASSERT(is_uint(regs + rs) || is_int(regs + rs));
 
     if ((uint64_t)regs[rs].ival > (uint64_t)imm) {
-        pc += off;
+        JUMP_TO(off);
     }
 
     DISPATCH();
@@ -2573,7 +2573,7 @@ TARGET(OP_JMP_UINT_GE) {
     ASSERT(is_uint(regs + rt) || is_int(regs + rt));
 
     if ((uint64_t)regs[rs].ival >= (uint64_t)regs[rt].ival) {
-        pc += off;
+        JUMP_TO(off);
     }
 
     DISPATCH();
@@ -2588,7 +2588,7 @@ TARGET(OP_JMP_UINT_GE_IMM) {
     ASSERT(is_uint(regs + rs) || is_int(regs + rs));
 
     if ((uint64_t)regs[rs].ival >= (uint64_t)imm) {
-        pc += off;
+        JUMP_TO(off);
     }
 
     DISPATCH();

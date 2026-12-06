@@ -12,6 +12,7 @@
 #include <sys/time.h>
 #include "bytesobj.h"
 #include "listobj.h"
+#include "safepoint.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -216,7 +217,10 @@ static TValue resolve_dns(TValue *self, TValue *args, int nargs)
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
 
+    /* DNS may block: off the heap meanwhile */
+    kl_enter_safepoint();
     int rc = getaddrinfo(host, NULL, &hints, &res);
+    kl_leave_safepoint();
     if (rc != 0) {
         int status;
         switch (rc) {
@@ -318,7 +322,9 @@ static TValue _sys_connect(TValue *self, TValue *args, int nargs)
     struct sockaddr_storage ss;
     socklen_t sslen = _to_sockaddr(addr, &ss);
 
+    kl_enter_safepoint();
     int r = connect(fd, (struct sockaddr *)&ss, sslen);
+    kl_leave_safepoint();
     return int64_value(r);
 }
 
@@ -369,7 +375,11 @@ static TValue _sys_send(TValue *self, TValue *args, int nargs)
     BytesObject *bs = kl_arg_obj_as(1, bytes_type);
     int flags = (int)kl_arg_int64(2);
 
-    ssize_t n = send(fd, bs->data + bs->offset, bs->size, flags);
+    uint8_t *p = bs->data + bs->offset;
+    uint32_t size = bs->size;
+    kl_enter_safepoint();
+    ssize_t n = send(fd, p, size, flags);
+    kl_leave_safepoint();
     return int64_value((int)n);
 }
 
@@ -382,7 +392,11 @@ static TValue _sys_recv(TValue *self, TValue *args, int nargs)
     BytesObject *bs = kl_arg_obj_as(1, bytes_type);
     int flags = (int)kl_arg_int64(2);
 
-    ssize_t n = recv(fd, bs->data + bs->offset, bs->size, flags);
+    uint8_t *p = bs->data + bs->offset;
+    uint32_t size = bs->size;
+    kl_enter_safepoint();
+    ssize_t n = recv(fd, p, size, flags);
+    kl_leave_safepoint();
     return int64_value((int)n);
 }
 
@@ -548,7 +562,9 @@ static TValue _sys_accept(TValue *self, TValue *args, int nargs)
     struct sockaddr_storage ss;
     socklen_t sslen = sizeof(ss);
 
+    kl_enter_safepoint();
     int newfd = accept(fd, (struct sockaddr *)&ss, &sslen);
+    kl_leave_safepoint();
 
     TValue peer;
     if (newfd < 0) {
@@ -580,8 +596,11 @@ static TValue _sys_sendto(TValue *self, TValue *args, int nargs)
 
     // BYTES_SIZE is the view's length, already accounting for the
     // slice's offset; only the pointer needs the offset added.
-    ssize_t n = sendto(fd, BYTES_DATA(bs) + BYTES_OFFSET(bs), BYTES_SIZE(bs), flags,
-                       (struct sockaddr *)&ss, sslen);
+    uint8_t *p = BYTES_DATA(bs) + BYTES_OFFSET(bs);
+    uint32_t size = BYTES_SIZE(bs);
+    kl_enter_safepoint();
+    ssize_t n = sendto(fd, p, size, flags, (struct sockaddr *)&ss, sslen);
+    kl_leave_safepoint();
     return int64_value((int)n);
 }
 
@@ -600,8 +619,11 @@ static TValue _sys_recvfrom(TValue *self, TValue *args, int nargs)
     // Receive straight into the caller's fixed-length array. bytes is
     // not growable, so the caller is responsible for sizing it; a
     // buffer smaller than the datagram truncates the receive.
-    ssize_t n = recvfrom(fd, BYTES_DATA(bs) + BYTES_OFFSET(bs), BYTES_SIZE(bs), flags,
-                         (struct sockaddr *)&ss, &sslen);
+    uint8_t *p = BYTES_DATA(bs) + BYTES_OFFSET(bs);
+    uint32_t size = BYTES_SIZE(bs);
+    kl_enter_safepoint();
+    ssize_t n = recvfrom(fd, p, size, flags, (struct sockaddr *)&ss, &sslen);
+    kl_leave_safepoint();
 
     TValue peer;
     if (n < 0) {
@@ -662,8 +684,11 @@ static TValue _send_to_ip_from(TValue *self, TValue *args, int nargs)
     struct sockaddr_storage ss;
     socklen_t sslen = _ip_to_sockaddr(ip, &ss);
 
-    ssize_t n = sendto(fd, BYTES_DATA(bs) + BYTES_OFFSET(bs), BYTES_SIZE(bs), 0,
-                       (struct sockaddr *)&ss, sslen);
+    uint8_t *p = BYTES_DATA(bs) + BYTES_OFFSET(bs);
+    uint32_t size = BYTES_SIZE(bs);
+    kl_enter_safepoint();
+    ssize_t n = sendto(fd, p, size, 0, (struct sockaddr *)&ss, sslen);
+    kl_leave_safepoint();
     return int64_value((int)n);
 }
 
@@ -679,8 +704,11 @@ static TValue _recv_payload_into(TValue *self, TValue *args, int nargs)
     struct sockaddr_storage ss;
     socklen_t sslen = sizeof(ss);
 
-    ssize_t n = recvfrom(fd, BYTES_DATA(bs) + BYTES_OFFSET(bs), BYTES_SIZE(bs), 0,
-                         (struct sockaddr *)&ss, &sslen);
+    uint8_t *p = BYTES_DATA(bs) + BYTES_OFFSET(bs);
+    uint32_t size = BYTES_SIZE(bs);
+    kl_enter_safepoint();
+    ssize_t n = recvfrom(fd, p, size, 0, (struct sockaddr *)&ss, &sslen);
+    kl_leave_safepoint();
 
     TValue from;
     int result_n;

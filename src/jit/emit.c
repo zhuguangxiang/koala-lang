@@ -105,6 +105,14 @@ void emit_mov_reg_mem(EmitBuf *b, int reg, int base, int32_t disp)
     emit_modrm_mem(b, reg, base, disp);
 }
 
+/* lea reg, [base+disp]: REX.W 8D /r, modrm(reg,base) + disp8|disp32; flags untouched. */
+void emit_lea_reg_mem(EmitBuf *b, int reg, int base, int32_t disp)
+{
+    emit_rex(b, 1, reg >> 3, 0, base >> 3);
+    emit_u8(b, 0x8D);
+    emit_modrm_mem(b, reg, base, disp);
+}
+
 /* mov [base+disp], reg  (mem64 = reg): REX.W 89 /r, modrm(reg,base) + disp8|disp32. */
 void emit_mov_mem_reg(EmitBuf *b, int base, int32_t disp, int reg)
 {

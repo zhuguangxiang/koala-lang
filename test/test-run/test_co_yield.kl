@@ -1,0 +1,40 @@
+// RUN: env KOALA_THREADS=1 koala --test %s
+// RUN: env KOALA_THREADS=2 koala --test %s
+// RUN: env KOALA_THREADS=3 koala --test %s
+// RUN: env KOALA_THREADS=4 koala --test %s
+// RUN: env KOALA_THREADS=5 koala --test %s
+// RUN: env KOALA_THREADS=6 koala --test %s
+// RUN: env KOALA_THREADS=7 koala --test %s
+// RUN: env KOALA_THREADS=8 koala --test %s
+// std/co: yield_now puts the task back into the runq; a yielding worker must
+// still complete all n of its appends. Each worker owns its own list (no shared
+// mutable state), so the result is deterministic for any thread count. Only the
+// cross-task interleaving order is single-thread-specific, so it is not asserted.
+
+import "std/ut"
+import "std/co"
+
+func worker(id int, n int) list[int] {
+    let seq = list[int]()
+    for i in range(0, n) {
+        seq.append(id)
+        co.yield_now()
+    }
+    return seq
+}
+
+@test
+func test_yield() {
+    let a = co.spawn[list[int]](worker, 1, 3)
+    let b = co.spawn[list[int]](worker, 2, 3)
+    let sa = a.get()!
+    let sb = b.get()!
+    ut.assert_eq(sa.len(), 3)
+    ut.assert_eq(sb.len(), 3)
+    for v in sa {
+        ut.assert_eq(v, 1)
+    }
+    for v in sb {
+        ut.assert_eq(v, 2)
+    }
+}

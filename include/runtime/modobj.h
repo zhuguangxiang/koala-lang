@@ -160,6 +160,13 @@ Object *kl_find_module(char *path);
 Object *kl_load_module(char *path);
 /* non-zero when a 'link' library failed to load: the launcher must not run the module */
 int kl_has_load_error(void);
+
+/* Spawn the first G, a G like any other: it loads std/builtin and path, then
+ * runs body on the module ("run" or "test" in messages); the calling pthread
+ * schedules until no G is alive. Returns the status of body, -1 if loading
+ * failed
+ */
+int kl_run_first_g(char *path, char *verb, int (*body)(Object *m));
 void kl_dump_module(Object *m);
 
 /* global mock registry ("pkg::name" or "pkg::Class::method" -> stub object),

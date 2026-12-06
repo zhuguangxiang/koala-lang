@@ -9,6 +9,7 @@
 #include "jit/jit.h"
 #include "modobj.h"
 #include "opcode_only.h"
+#include "safepoint.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -44,15 +45,27 @@ static int vm_frame_fits(KoalaState *ks, TValue *base, CodeObject *code)
     return (size_t)code->cs.nlocals + (size_t)code->cs.max_call_args <= available;
 }
 
-/* baseline JIT: count a call and compile the code once when hot */
+/* one compilation at a time: the code arena and the stats are shared */
+static pthread_mutex_t jit_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* baseline JIT: count a call and compile the code once when hot. The hotness
+ * count is an atomic relaxed increment: a lock-free, race-free fast path that
+ * only decides when to compile. Compiling exactly once is guaranteed by jit_tried
+ * and the double-check under jit_lock below, not by the counter.
+ */
 static inline void jit_count_call(CodeObject *co)
 {
-    if (!co->jit && !co->jit_tried) {
-        if (++co->jit_hotness >= kl_jit_threshold()) {
-            co->jit = kl_jit_compile(co);
-            co->jit_tried = 1;
-        }
+    if (__atomic_load_n(&co->jit_tried, __ATOMIC_ACQUIRE)) return;
+    if (__atomic_add_fetch(&co->jit_hotness, 1, __ATOMIC_RELAXED) < kl_jit_threshold()) return;
+    pthread_mutex_lock(&jit_lock);
+    /* another thread may have compiled it meanwhile */
+    if (!co->jit_tried) {
+        JitEntry *e = kl_jit_compile(co);
+        /* co->jit first: a reader seeing jit_tried sees it */
+        __atomic_store_n(&co->jit, e, __ATOMIC_RELEASE);
+        __atomic_store_n(&co->jit_tried, 1, __ATOMIC_RELEASE);
     }
+    pthread_mutex_unlock(&jit_lock);
 }
 
 TValue do_print(TValue *args, int nargs);
@@ -119,6 +132,13 @@ TValue do_print(TValue *args, int nargs);
 
 #endif
 
+/* a backward jump is a loop back edge: a safepoint */
+#define JUMP_TO(off) \
+    do { \
+        pc += (off); \
+        if ((off) < 0) kl_safepoint_poll(); \
+    } while (0)
+
 // clang-format off
 __attribute__((always_inline, aligned(64)))
 static inline TValue _eval_frame(KoalaState *ks, CallFrame *cf)
@@ -163,6 +183,9 @@ local_tailcall:
 #endif
 
 main_loop:
+    /* function entry and tail calls: a safepoint */
+    kl_safepoint_poll();
+
     for (;;) {
     dispatch:
         inst = *pc++;

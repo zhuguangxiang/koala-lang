@@ -22,6 +22,9 @@ typedef struct _BytesObject {
 extern TypeObject bytes_type;
 #define IS_BYTES(ob) IS_TYPE((ob), &bytes_type)
 Object *kl_new_bytes(uint32_t size);
+
+/* make the shared empty bytes, at startup before any thread runs */
+void kl_init_empty_bytes(void);
 Object *kl_bytes_from_data(uint8_t *data, uint32_t size);
 Object *kl_bytes_from_data_perm(uint8_t *data, uint32_t size);
 

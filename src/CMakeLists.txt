@@ -69,6 +69,7 @@ set(COMMON_SOURCES
     common/wsdeque.c
     common/vector.c
     common/ring.c
+    common/heap.c
     common/hashmap.c
     common/buffer.c
     common/bitset.c
@@ -80,6 +81,14 @@ set(COMMON_SOURCES
 
 add_library(koala_common STATIC ${COMMON_SOURCES})
 set_target_properties(koala_common PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# fiber context switch: one C file (initial frame) + one asm file (switch)
+# per CPU architecture, runtime/fiber_<arch>.{c,S}
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    set(KOALA_FIBER_ARCH x86_64)
+else()
+    message(FATAL_ERROR "fiber: unsupported CPU architecture '${CMAKE_SYSTEM_PROCESSOR}'")
+endif()
 
 set(KOALA_SHARED_SOURCES
     # native packages resolve the utf8_* rune API from libkoala.so
@@ -106,6 +115,10 @@ set(KOALA_SHARED_SOURCES
     runtime/slice_adjust.c
     runtime/symtbl.c
     runtime/gc.c
+    runtime/fiber.c
+    runtime/fiber_${KOALA_FIBER_ARCH}.c
+    runtime/fiber_${KOALA_FIBER_ARCH}.S
+    runtime/proc.c
     runtime/native_libs.c
     runtime/args.c
     runtime/do_cast.c
@@ -116,6 +129,8 @@ set(KOALA_SHARED_SOURCES
     modules/sys.c
     modules/gc.c
     modules/math.c
+    modules/co/co.c
+    modules/co/mutex.c
     modules/collections.c
     objects/collections/bitsetobj.c
     objects/collections/stackobj.c

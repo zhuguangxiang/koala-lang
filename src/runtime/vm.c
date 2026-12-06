@@ -9,6 +9,7 @@
 #include "vm.h"
 #include <pthread.h>
 #include "atom.h"
+#include "bytesobj.h"
 #include "excobj.h"
 #include "gc.h"
 #include "gcmodule.h"
@@ -16,101 +17,140 @@
 #include "log.h"
 #include "mm.h"
 #include "modobj.h"
+#include "proc.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* max stack size */
-#define MAX_STACK_SIZE (2 * 64 * 1024)
-
-/* native stack kept free below c_stack_limit for C helpers and the runtime */
-#define C_STACK_MARGIN (256 * 1024)
-
 /* pthread */
-__thread ThreadState *__ts;
+static thread_local ThreadState *__ts;
 
-/* The calling thread's native stack floor plus a margin for error handling. */
-static char *c_stack_limit(void)
+/* out of line on purpose: see vm.h, a G may resume on another pthread */
+__attribute__((noinline)) ThreadState *kl_ts(void) { return __ts; }
+
+__attribute__((noinline)) void kl_set_ts(ThreadState *ts) { __ts = ts; }
+
+/* Mark what a G refers to; its stack until it is released */
+static void kl_co_mark(Object *obj)
 {
-    pthread_attr_t attr;
-    void *addr = NULL;
-    size_t size = 0;
-    if (pthread_getattr_np(pthread_self(), &attr) != 0) return NULL;
-    int status = pthread_attr_getstack(&attr, &addr, &size);
-    pthread_attr_destroy(&attr);
-    if (status != 0 || !addr) return NULL;
-    if (size <= C_STACK_MARGIN) return (char *)addr + size;
-    return (char *)addr + C_STACK_MARGIN;
+    KoalaState *ks = (KoalaState *)obj;
+    TaskStruct *t = &ks->task;
+    gc_mark(t->fn);
+    for (int i = 0; i < t->nargs; i++) gc_mark_value(&t->args[i]);
+    gc_mark_value(&t->result);
+    gc_mark(t->group);
+    /* ks->exc is mm-allocated, not a GC block */
+    if (ks->stack_base) gc_mark_stack(ks);
 }
 
-KoalaState *kl_new_ks(void)
+/* Release what a collected G still holds; the GC frees the object itself */
+static void kl_co_free(Object *obj)
 {
-    KoalaState *ks = mm_alloc_obj(ks);
-    ks->ts = __ts;
-    void *stack = aligned_alloc(16, sizeof(TValue) * MAX_STACK_SIZE);
-    ASSERT(stack != NULL);
-    memset(stack, 0, sizeof(TValue) * MAX_STACK_SIZE);
-    ks->stack_base = stack;
-    ks->stack_top = ks->stack_base;
-    ks->stack_size = MAX_STACK_SIZE;
-    ks->stack_limit = ks->stack_base + MAX_STACK_SIZE;
-    ks->c_stack_limit = c_stack_limit();
-    return ks;
+    KoalaState *ks = (KoalaState *)obj;
+    /* unfinished and dead G are GC roots: only released G are collected */
+    ASSERT(!ks->task.region);
+    list_remove(&ks->task.group_link);
+    kl_free_exc(ks->exc);
+    ks->exc = NULL;
 }
 
-void kl_free_ks(KoalaState *ks)
-{
-    if (!ks) return;
-    ASSERT(!ks->cf);
-    free(ks->stack_base);
+/* pub class Task: a G seen by Koala code */
+TypeObject task_type = {
+    ._type = &type_type,
+    .name = "Task",
+    .flags = TP_FLAGS_CLASS,
+    .objsize = sizeof(KoalaState),
+    ._mark = kl_co_mark,
+    ._free = kl_co_free,
+};
 
-    CallFrame *cf = ks->cf_cache;
-    while (cf) {
-        CallFrame *prev = cf->back;
-        mm_free(cf);
-        cf = prev;
+/* number of P and M, KOALA_THREADS */
+static int nthreads;
+
+/* what the first G runs */
+static struct {
+    char *path;
+    char *verb;
+    int (*body)(Object *m);
+    int status;
+} first;
+
+/* Entry of the first G, a G like any other: load the modules, run body */
+static TValue first_main(TValue *self, TValue *args, int nargs)
+{
+    (void)self;
+    (void)args;
+    (void)nargs;
+    kl_load_module("std/builtin");
+    Object *m = kl_load_module(first.path);
+    if (!m) {
+        fprintf(stderr, "koala: failed to load module '%s'\n", first.path);
+        first.status = -1;
+        return nil_value;
     }
-
-    mm_free(ks);
+    if (kl_has_load_error()) {
+        fprintf(stderr, "koala: cannot %s '%s': native library failed to load\n", first.verb,
+                first.path);
+        first.status = -1;
+        return nil_value;
+    }
+    first.status = first.body(m);
+    return nil_value;
 }
 
-static void kl_run_main(Object *_m)
+int kl_run_first_g(char *path, char *verb, int (*body)(Object *m))
+{
+    first.path = path;
+    first.verb = verb;
+    first.body = body;
+    first.status = 0;
+    kl_spawn(kl_new_cfunc("main", first_main, NULL), NULL, 0);
+    /* after the first G: a worker with no G alive would leave at once */
+    kl_threads_start(nthreads);
+    kl_schedule();
+    return first.status;
+}
+
+/* main(): an uncaught exception ends this G only, printed */
+static int run_main(Object *_m)
 {
     ModuleObject *m = (ModuleObject *)_m;
-
-    if (!m->main) return;
-
+    if (!m->main) return 0;
     TValue val = kl_call_code(m->main, NULL, 0);
     if (is_error(&val)) {
         Object *exc = pop_exc();
-        ASSERT(exc);
+        flockfile(stdout);
         print_exc_and_free(exc);
+        funlockfile(stdout);
     }
-}
-
-int koala_run_file(char *path)
-{
-    Object *m = kl_load_module(path);
-    if (!m) {
-        fprintf(stderr, "koala: failed to load module '%s'\n", path);
-        return -1;
-    }
-
-    if (kl_has_load_error()) {
-        fprintf(stderr, "koala: cannot run '%s': native library failed to load\n", path);
-        return -1;
-    }
-
-    kl_run_main(m);
     return 0;
 }
 
-static void load_modules(void)
+int koala_run_file(char *path) { return kl_run_first_g(path, "run", run_main); }
+
+/* M of the main pthread */
+static ThreadState m0;
+
+/* n M and P; the main pthread is m0, an M like the others; the workers
+ * start with the first G (kl_run_first_g)
+ */
+static void init_threads(int n)
 {
-    // It's not necessary to load standard builtin module here.
-    // because it will be loaded automatically when needed.
-    kl_load_module("std/builtin");
+    nthreads = n;
+    kl_procs_init(n);
+    m0.id = 0;
+    m0.p = kl_proc_at(0);
+    kl_set_ts(&m0);
+}
+
+/* KOALA_THREADS: number of P, 1 by default */
+static int nthreads_config(void)
+{
+    const char *s = getenv("KOALA_THREADS");
+    int n = s ? atoi(s) : 1;
+    if (n < 1 || n > KL_MAX_PROCS) panic("koala: KOALA_THREADS=%s, must be 1..%d", s, KL_MAX_PROCS);
+    return n;
 }
 
 void koala_initialize(void)
@@ -133,12 +173,12 @@ void koala_initialize(void)
     /* init global mock registry (consulted only in test mode) */
     kl_init_mock_stbl();
 
-    /* initialize main thread as koala thread */
-    ThreadState *ts = mm_alloc_obj(ts);
-    ts->current = kl_new_ks();
-    __ts = ts;
+    /* the main pthread is m0 */
+    init_threads(nthreads_config());
 
-    load_modules();
+    /* shared objects, before any other M can ask for them */
+    kl_init_empty_str();
+    kl_init_empty_bytes();
 }
 
 void koala_finalize(void)
@@ -149,6 +189,10 @@ void koala_finalize(void)
     /* clean static types before gc_fini frees the dynamic ones */
     kl_fini_static_types();
 
+    /* no G is alive: join the workers, release what the dead G held */
+    kl_threads_stop();
+    kl_procs_abandon();
+
     /* finalize garbage collector */
     gc_fini();
 
@@ -158,8 +202,10 @@ void koala_finalize(void)
     /* finalize global mock registry */
     kl_fini_mock_stbl();
 
-    kl_free_ks(__ts->current);
-    mm_free(__ts);
+    kl_procs_destroy();
+
+    m0.p = NULL;
+    kl_set_ts(NULL);
 
     /* finalize atom string table */
     fini_atom();

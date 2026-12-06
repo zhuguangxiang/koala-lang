@@ -6,15 +6,14 @@
 #ifndef _KOALA_VM_H_
 #define _KOALA_VM_H_
 
+#include <pthread.h>
+#include "fiber.h"
+#include "list.h"
 #include "object.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* forward declaration */
-struct _KoalaState;
-struct _ThreadState;
 
 /* call stack frame information */
 typedef struct _CallFrame {
@@ -43,8 +42,78 @@ typedef struct _CallFrame {
     int tailcalls;
 } CallFrame;
 
-/* per koala thread */
+/*
+ * M-P-G model, as Go's scheduler:
+ *
+ *   M  ThreadState  one pthread
+ *   P  Processor    run queue and region pool (proc.h)
+ *   G  KoalaState   one coroutine, also the Task object
+ */
+
+struct _ThreadState;
+struct _ShadowStack;
+struct _GroupObject;
+struct _Processor;
+
+/* KoalaState.task.state, dead from KS_DONE on */
+#define KS_RUNNING   0 /* running on an M, or in a run queue */
+#define KS_PARKED    1 /* in kl_park, on one wait queue */
+#define KS_DONE      2 /* its function ended; task.result, nil after an exception */
+
+/* Parking of a G (Go's sudog), see kl_park */
+typedef struct _WaitStruct {
+    /* on the wait queue of the object waited for */
+    List link;
+    /* WAIT_* */
+    int reason;
+    /* KL_PARK_* */
+    int result;
+    /* lock of the wait queue, held from kl_park until the scheduler has
+     * switched away from this G; NULL if none
+     */
+    pthread_mutex_t *lock;
+} WaitStruct;
+
+/* Task of a G: kept until the G is collected; region and args freed when it finishes */
+typedef struct _TaskStruct {
+    /* on the global runq while queued there */
+    List link;
+    /* on Processor.all while alive */
+    List all_link;
+    /* KS_* */
+    uint32_t state;
+    /* 1 once a cancel was requested; the G itself decides whether to stop */
+    uint32_t cancel;
+
+    /* saved context */
+    FiberContext ctx;
+
+    /* C stack + VM stack, NULL once finished */
+    Region *region;
+
+    /* fn(args), args are mm-allocated */
+    Object *fn;
+    TValue *args;
+    int nargs;
+
+    /* when KS_DONE */
+    TValue result;
+
+    /* guards waiters and the end/cancel of this G (state DONE, cancel) */
+    pthread_mutex_t lock;
+    /* G waiting for this one to end or be cancelled, KoalaState.wait.link */
+    List waiters;
+
+    /* owning group, NULL when none */
+    struct _GroupObject *group;
+    /* on group->children */
+    List group_link;
+} TaskStruct;
+
+/* G: one coroutine, also the Task object (OBJECT_HEAD first) */
 typedef struct _KoalaState {
+    OBJECT_HEAD
+
     /* top call stack frame */
     CallFrame *cf;
     /* depth of call frames */
@@ -65,32 +134,51 @@ typedef struct _KoalaState {
     /* call frame cache */
     CallFrame *cf_cache;
 
-    /* builtin module */
-    Object *builtin;
-    /* sys module */
-    Object *sys;
-
-    /* exception */
+    /* exception being raised */
     Object *exc;
 
-    /* point to _ThreadState */
+    /* the M running (or last ran) this G */
     struct _ThreadState *ts;
+
+    /* native temporary roots (shadowstack.h) */
+    struct _ShadowStack *shadow;
+
+    /* task, see proc.c */
+    TaskStruct task;
+
+    /* parking, see kl_park */
+    WaitStruct wait;
 } KoalaState;
 
-/* per pthread, thread local storage */
+/* M: one pthread */
 typedef struct _ThreadState {
-    /* current running KoalaState in this thread */
+    /* G running on this M, NULL while in the scheduler loop */
     KoalaState *current;
+    /* P held by this M, see proc.h */
+    struct _Processor *p;
+    /* dedicated scheduler stack: a G leaving its stack (mcall) lands at its top
+     * (sched_sp) and the scheduler runs there, isolated from the pthread stack
+     */
+    void *sched_sp;
+    void *sched_stack_lo;
+    size_t sched_stack_size;
+    /* where the scheduler returns once no G is alive, see proc.c */
+    FiberContext *exit_ctx;
+    /* index in the M array, 0 is the main pthread */
+    int id;
 } ThreadState;
 
-/* get current thread */
-extern __thread ThreadState *__ts;
+/* Task type of a G, see vm.c */
+extern TypeObject task_type;
 
-/* get current koala state  */
-static inline KoalaState *__ks(void) { return __ts->current; }
+/* Current M; out-of-line, a G may resume on another pthread */
+ThreadState *kl_ts(void);
 
-KoalaState *kl_new_ks(void);
-void kl_free_ks(KoalaState *ks);
+/* Bind the calling pthread to its M */
+void kl_set_ts(ThreadState *ts);
+
+/* current G */
+static inline KoalaState *__ks(void) { return kl_ts()->current; }
 
 #ifdef __cplusplus
 }

@@ -1,0 +1,15 @@
+// RUN: koala %s | filecheck %s
+// A generic function instantiated with `any` compiles (typespec.c names the
+// instance) and passes values of any type through.
+
+func wrap[T](v T) T {
+    return v
+}
+
+func main() {
+    let a any = wrap[any](42)
+    let b any = wrap[any]("hi")
+    print(a, b)
+}
+
+// CHECK: 42 hi

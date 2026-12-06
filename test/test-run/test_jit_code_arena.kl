@@ -5,7 +5,7 @@
 // RUN: env KOALA_JIT_STATS=1 KOALA_JIT_THRESHOLD=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=PACK
 // RUN: env KOALA_JIT_STATS=1 KOALA_JIT_CODE_CHUNK=4096 KOALA_JIT_THRESHOLD=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=SPLIT
 // JIT code arena (DESIGN §16): compiled functions are packed into shared
-// chunks instead of one mapping each. Small functions share pages (PACK), and
+// chunks instead of one mapping each. Each function starts on its own page (PACK), and
 // with 4KB chunks (SPLIT) the code spans many chunks, `big` needs a chunk of
 // its own, and functions compiled earlier must stay executable after later
 // code is written next to them.
@@ -285,8 +285,8 @@ func main() {
 // CHECK-NEXT:   File "{{.*}}test_jit_code_arena.kl", line 16, in fdiv
 // CHECK: Error: division by zero
 // CHECK-NOT: not reached
-// 40+ functions in fewer than 40 pages (one mapping each would need >= 1 page each)
+// 40+ functions, one page or more each, all in one 1MB chunk
 // PACK: [jit stats] compiled {{[4-9][0-9]}}, not compiled 0
-// PACK: [jit stats] code {{[0-9]+}} bytes, {{[1-3]?[0-9]}} pages, 1 chunks
+// PACK: [jit stats] code {{[0-9]+}} bytes, {{[4-9][0-9]|[1-2][0-9][0-9]}} pages, 1 chunks
 // SPLIT: [jit stats] compiled {{[4-9][0-9]}}, not compiled 0
 // SPLIT: [jit stats] code {{[0-9]+}} bytes, {{[0-9]+}} pages, {{[2-9]|[1-9][0-9]+}} chunks

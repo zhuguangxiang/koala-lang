@@ -8,6 +8,7 @@
 #include "excobj.h"
 #include "gc.h"
 #include "rangeobj.h"
+#include "shadowstack.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -31,11 +32,13 @@ static void expand_capacity(ListObject *list, size_t extra)
 
     size_t count = list->end - list->start;
     size_t need = count + extra;
-    size_t capacity = list->capacity > LIST_MINIMUM_CAPACITY ? list->capacity
-                                                             : LIST_MINIMUM_CAPACITY;
+    size_t capacity =
+        list->capacity > LIST_MINIMUM_CAPACITY ? list->capacity : LIST_MINIMUM_CAPACITY;
     while (capacity < need) {
         capacity *= 2;
     }
+
+    kl_gc_protect(&list);
 
     TValue *array = gc_alloc_values((int)capacity);
     if (count > 0) memcpy(array, list->array + list->start, sizeof(TValue) * count);
@@ -49,6 +52,9 @@ void kl_list_append(Object *ob, TValue item)
 {
     ASSERT(IS_LIST(ob));
     ListObject *list = (ListObject *)ob;
+
+    kl_gc_protect_value(item);
+
     expand_capacity(list, 1);
     list->array[list->end++] = item;
 }
@@ -57,6 +63,8 @@ void kl_list_prepend(Object *ob, TValue item)
 {
     ASSERT(IS_LIST(ob));
     ListObject *list = (ListObject *)ob;
+
+    kl_gc_protect_value(item);
 
     expand_capacity(list, 1);
     TValue *base = list->array + list->start;
@@ -298,12 +306,14 @@ static TValue _list_extend(TValue *self, TValue *args, int nargs)
         TValue len = kl_call_len(args);
         if (is_error(&len)) return error_value;
         int64_t m = to_int64(&len);
-        /* the user's __getitem__ may change the list, so grow per item */
+
+        ASSERT(m >= 0);
+        expand_capacity(list, m);
+
         for (int64_t i = 0; i < m; ++i) {
             TValue idx = int64_value(i);
             TValue item = kl_call_get_item(args, &idx);
             if (is_error(&item)) return error_value;
-            expand_capacity(list, 1);
             list->array[list->end++] = item;
         }
         return no_value;
@@ -313,14 +323,16 @@ static TValue _list_extend(TValue *self, TValue *args, int nargs)
         TValue it = kl_call_iter(args, 1);
         if (is_error(&it)) return error_value;
 
-        /* append each item at once: the list keeps it alive if __next__ triggers a collection */
+        kl_gc_protect_value(it);
+
         while (1) {
+            expand_capacity(list, 1);
             TValue item = kl_call_next(&it);
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
-            expand_capacity(list, 1);
             list->array[list->end++] = item;
         }
+
         return no_value;
     }
 
@@ -418,6 +430,8 @@ static Object *list_slice(ListObject *list, SliceObject *slice)
             arr[j++] = list->array[list->start + (size_t)i];
         }
     }
+
+    kl_gc_protect(&arr);
 
     Object *obj = kl_new_list();
     ListObject *sub = (ListObject *)obj;
@@ -536,7 +550,8 @@ static TValue _list_set_slice(TValue *self, TValue *args, int nargs)
         TValue it = kl_call_iter(args + 1, 1);
         if (is_error(&it)) return error_value;
 
-        /* the user's __next__ may change the list: re-read the window per item */
+        kl_gc_protect_value(it);
+
         int64_t i = start;
         for (int64_t j = 0; j < slots; ++j, i += step) {
             TValue item = kl_call_next(&it);

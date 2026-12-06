@@ -7,6 +7,7 @@
 #include "bytesobj.h"
 #include "excobj.h"
 #include "gc.h"
+#include "shadowstack.h"
 #include "listobj.h"
 #include "object.h"
 #include "tupleobj.h"
@@ -51,6 +52,9 @@ static TValue _str_split(TValue *self, TValue *args, int nargs)
     ASSERT(sep_len > 0);
 
     Object *list = kl_new_list();
+
+    /* the substring allocations below may collect: the list is held only here */
+    kl_gc_protect(&list);
 
     // FAST PATH: single-byte separator
     if (sep_len == 1) {
@@ -142,6 +146,9 @@ static TValue _str_rsplit(TValue *self, TValue *args, int nargs)
 
     Object *list = kl_new_list();
 
+    /* the substring allocations below may collect: the list is held only here */
+    kl_gc_protect(&list);
+
     //
     // FAST PATH: single-byte separator
     //
@@ -214,6 +221,9 @@ static TValue _str_splitlines(TValue *self, TValue *args, int nargs)
     size_t size = STR_LEN(s);
 
     Object *list = kl_new_list();
+
+    /* the substring allocations below may collect: the list is held only here */
+    kl_gc_protect(&list);
 
     size_t line_start = 0;
 
@@ -1492,18 +1502,21 @@ TypeObject str_type = {
     ._free = str_free,
 };
 
-/* The shared empty str, a perm object made when first needed. Its data is a static "" (not a
+/* The shared empty str, a perm object made at startup (kl_init_empty_str). Its data is a static "" (not a
    GC block): a perm object is never scanned, so str_mark never sees it. */
 static StringObject *empty_str;
 
+void kl_init_empty_str(void)
+{
+    empty_str = gc_alloc_perm_obj(empty_str, 0);
+    INIT_OBJECT_HEAD(empty_str, &str_type, 0);
+    empty_str->data = "";
+    empty_str->ascii = 1;
+}
+
 static Object *get_empty_str(void)
 {
-    if (!empty_str) {
-        empty_str = gc_alloc_perm_obj(empty_str, 0);
-        INIT_OBJECT_HEAD(empty_str, &str_type, 0);
-        empty_str->data = "";
-        empty_str->ascii = 1;
-    }
+    ASSERT(empty_str);
     return (Object *)empty_str;
 }
 
@@ -1684,6 +1697,9 @@ static Object *new_nstr(char *s, size_t len, int perm)
         repaired = repair_utf8(s, len, &len);
         s = repaired;
     }
+
+    /* the allocation may collect: x is held only here */
+    kl_gc_protect(&x);
 
     /* TEMP: one more byte for a '\0', until no C caller relies on it */
     char *data = perm ? gc_alloc_perm_bytes((int)len + 1) : gc_alloc_bytes((int)len + 1);

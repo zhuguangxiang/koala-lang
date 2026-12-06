@@ -36,9 +36,9 @@
 |---|---|
 | Unit of concurrency | **Stackful coroutine (fiber)**: one `KoalaState` plus one private stack region |
 | Threads in v1 | **One** pthread runs all Koala code (N:1). A small pthread pool runs blocking C calls and never touches the GC heap |
-| Syntax | **No new keywords.** No `async`, `await` or `yield`. Everything is library API in `std/task` |
+| Syntax | **No new keywords.** No `async`, `await` or `yield`. Everything is library API in `std/co` |
 | Suspension | Only inside native (C) functions: socket I/O, channel ops, sleep, join, blocking-pool calls |
-| Structured concurrency | `with task.group() as g { ... }`, using the existing `__enter__`/`__exit__` protocol |
+| Structured concurrency | `with co.group() as g { ... }`, using the existing `__enter__`/`__exit__` protocol |
 | Cancellation | A pending park returns "cancelled". The native raises a `Cancelled` error that unwinds through the existing error path |
 | GC, v1 | Current stop-the-world mark & sweep. Roots come from **every** coroutine's VM stack |
 | GC, v2 | **Incremental SATB marking** on the mutator thread (paced by allocation and run when the event loop is idle) plus **background sweep** on a helper thread |
@@ -65,7 +65,7 @@
 - Running Koala bytecode on several threads that share one heap.
 - Preemptive scheduling (an optional time-slice check comes later, see §6.11).
 - Async regular-file I/O (`io_uring` is a later option, see §7.6).
-- A `select` statement in the language. A library `task.select` comes later, see §6.8.
+- A `select` statement in the language. A library `co.select` comes later, see §6.8.
 
 ---
 
@@ -162,7 +162,7 @@ From `koala_usage_issues.md`:
 | Per-`ks` shadow stack for native roots (`kl_gc_protect`) | `include/backup/shadowstack.h` | Bring back for issue #11 (§8.3) |
 | Old multi-thread scheduler skeleton | `src/backup/run.c` | Reference only; v1 is single-threaded |
 | Old concurrent GC (GC thread, STW through a guard-page trap, spinlocked allocation) | `src/backup/gc.c` | Reference only; Phase 5 uses a different design (§9.1) |
-| `with` protocol | language manual, `test/test-kl/test_with_*.kl` | `task.group()`, `task.timeout()` |
+| `with` protocol | language manual, `test/test-kl/test_with_*.kl` | `co.group()`, `co.timeout()` |
 | Non-blocking hints in `os` | `src/modules/os.c` | Pipes and `os.run` in Phase 3 |
 
 ### 2.9 `wsdeque.c`: review and status
@@ -584,13 +584,13 @@ typedef struct _TaskObject {
 `_mark` marks `fn`, `args`, `result`, `exc`, `group`. While the coroutine is alive, its `ks` (in
 `sched.all`) marks `ks->task`, so a running detached task is never collected.
 
-### 6.6 Koala API: `libs/std/task` *(new)*
+### 6.6 Koala API: `libs/std/co` *(new)*
 
 Readable `.kl` declarations over thin `@native` functions, following the same convention as the
 rest of `libs/std`.
 
 ```kl
-// task.kl (outline)
+// co.kl (outline)
 pub class Task[T] {
     pub func join() T            // parks until done; re-raises the child's error
     pub func cancel()
@@ -612,7 +612,7 @@ pub class Channel[T] {
     pub func __iter__() ...      // for v in ch { ... } until closed
 }
 
-pub class Group {               // returned by task.group()
+pub class Group {               // returned by co.group()
     pub func spawn[T](fn func(...) T, args ...any) Task[T]
     pub func __enter__() Group
     pub func __exit__(...)       // join all; on a child error cancel the rest, then re-raise the first
@@ -638,7 +638,7 @@ func handle(c socket.Conn) {
 
 func main() {
     let ln = socket.listen(":8080")
-    with task.group() as g {
+    with co.group() as g {
         while true {
             g.spawn(handle, ln.accept())
         }
@@ -671,7 +671,7 @@ it parks. This makes ordering deterministic and spawning cheap.
 - Wait queues: `sendq` and `recvq` lists of `WaitRecord`, FIFO, so waiting is fair.
 - `close()` wakes all receivers with `nil` and all senders with an error.
 - `_mark` marks buffered values and the `value` of every queued sender's wait record.
-- Later: `task.select([ch1.recv_op(), ch2.send_op(v), task.after(d)])` returns the index of the
+- Later: `co.select([ch1.recv_op(), ch2.send_op(v), co.after(d)])` returns the index of the
   operation that completed. It's a library function built on the same wait records, with no new syntax.
 
 ### 6.9 Groups (structured concurrency)
@@ -681,7 +681,7 @@ it parks. This makes ordering deterministic and spawning cheap.
   parent (later errors are attached to it as suppressed errors, for the traceback).
 - If the parent itself is cancelled while waiting in `__exit__`, the group cancels its children and
   still waits for them. A group never leaks running children.
-- `task.timeout(d)` is a group plus a timer that cancels the group at the deadline. `__exit__`
+- `co.timeout(d)` is a group plus a timer that cancels the group at the deadline. `__exit__`
   then raises `Timeout` instead of `Cancelled`.
 
 ### 6.10 Program start and exit
@@ -699,7 +699,7 @@ it parks. This makes ordering deterministic and spawning cheap.
 ### 6.11 Fairness and optional preemption (later)
 
 v1 is cooperative: a coroutine runs until it parks. A CPU-bound loop starves the others. Add
-`task.yield_now()` for v1, and note the limit in the docs.
+`co.yield_now()` for v1, and note the limit in the docs.
 
 Later option, with no cost for code that doesn't need it:
 
@@ -930,7 +930,7 @@ the previous collection, with a minimum (e.g. 4 MB). Make it configurable (`KOAL
 Stackful coroutines don't transform function bodies, so `free`, compiler-inserted `free` and
 `noesc` keep working as before. New rules for the escape analysis in `src/parser/opt/`:
 
-- Arguments to `task.spawn`, `Group.spawn`, `Channel.send`, `try_send`, and values captured by a
+- Arguments to `co.spawn`, `Group.spawn`, `Channel.send`, `try_send`, and values captured by a
   lambda passed to `spawn`, **always escape**. The compiler never auto-frees them.
 - An explicit `free(x)` of an object another task can still see is a use-after-free, as it is
   today with aliases in one task. Concurrency doesn't create a new kind of bug, but makes it easier
@@ -1207,14 +1207,14 @@ isolates prove too limiting.
 
 ### 12.1 Tracebacks per coroutine
 
-- `task.dump()` prints every live task with its state and Koala traceback, walking each `ks->cf`
+- `co.dump()` prints every live task with its state and Koala traceback, walking each `ks->cf`
   chain as `trace_here` does today.
 - `SIGQUIT` (Ctrl-\\) prints the same, like Go.
 
 ### 12.2 Deadlock detection
 
 When `kl_park` finds no runnable coroutine, no registered fds, no timers and no pending offloads,
-nothing can ever wake anyone. Print "all tasks are parked" plus `task.dump()` and exit with an
+nothing can ever wake anyone. Print "all tasks are parked" plus `co.dump()` and exit with an
 error code (this also makes usage issue #8, exit code 0 on errors, more important to fix).
 
 ### 12.3 Statistics
@@ -1249,7 +1249,7 @@ blocking pool and the sweeper thread, modeled on `tsan_wsdeque.sh`.
 | `vm.max_map_count` caps coroutine count at ~32k | One region per coroutine (§5.3); `KOALA_CO_GUARD=0`; document the sysctl |
 | Natives hold unrooted objects across parks (issue #11) | Shadow stack (§8.3); GC only at park points first (§8.4); `KOALA_GC_STRESS=park` |
 | Missing write barrier → freed live object | `KOALA_GC_VERIFY`; grep-based audit list (§9.3); barrier helpers `gc_write`/`gc_write_obj` used everywhere |
-| CPU-bound task starves others | `task.yield_now()`; optional preemption (§6.11) |
+| CPU-bound task starves others | `co.yield_now()`; optional preemption (§6.11) |
 | Blocking native call stalls every task | Offload pool (§7.6); `@parks`-style docs; `KOALA_CO_STATS` reports long gaps between parks |
 | O_NONBLOCK leaking to parent shell | Never set it on inherited fds (§7.5) |
 | Platform differences (kqueue vs epoll, no `pidfd`) | Poller interface (§7.1); fall back to a `SIGCHLD` self-pipe |
@@ -1362,4 +1362,4 @@ Tests: parallel CPU benchmark scales with cores; message copy correctness; TSan 
 | Safepoint | A point where the GC may run and all live references are where the GC looks for them; in Koala, call sites |
 | SATB | Snapshot-at-the-beginning marking: everything reachable when the cycle starts survives; overwritten references are shaded by a write barrier |
 | Isolate | A VM instance on its own thread with its own heap; isolates share no mutable objects |
-| Structured concurrency | Tasks are tied to a lexical scope (`with task.group()`); leaving the scope waits for or cancels them |
+| Structured concurrency | Tasks are tied to a lexical scope (`with co.group()`); leaving the scope waits for or cancels them |

@@ -1,0 +1,110 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+#ifndef _KOALA_FIBER_H_
+#define _KOALA_FIBER_H_
+
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * Stackful coroutine primitives.
+ *
+ * Each coroutine owns one mmap Region holding both stacks:
+ *
+ *  low address                                                        high address
+ *  ┌───────┬──────────────────────────────┬──────────────────────────────────────┐
+ *  │ guard │   C stack (grows down) <──── │ ────> VM TValue stack (grows up)     │
+ *  │ page  │ c_stack_limit = lo+G+margin  │ stack_base = mid    stack_limit = hi │
+ *  └───────┴──────────────────────────────┴──────────────────────────────────────┘
+ *
+ * A switch saves only the callee-saved state of the platform ABI and happens
+ * only inside a native C call, which is a GC safepoint.
+ *
+ * Architecture-specific parts live in src/runtime/fiber_<arch>.c (initial
+ * frame, kl_fiber_init) and fiber_<arch>.S (kl_fiber_switch,
+ * kl_fiber_trampoline); CMake picks them by CMAKE_SYSTEM_PROCESSOR.
+ * Supported: x86_64 (System V).
+ */
+
+/* saved stack pointer of a suspended coroutine; first field read by the asm */
+typedef struct _FiberContext {
+    void *stack_pointer;
+} FiberContext;
+
+typedef struct _Region {
+    /* mapping start (guard page when enabled) */
+    char *lo;
+    /* mapping end, VM stack limit */
+    char *hi;
+    /* C stack top / VM stack base */
+    char *mid;
+    /* total mapping bytes */
+    size_t size;
+    /* guard bytes, 0 or one page */
+    size_t guard;
+    /* C stack bytes, mid - lo - guard */
+    size_t c_size;
+    /* VM stack bytes, hi - mid */
+    size_t vm_size;
+    /* valgrind stack id, -1 when not registered */
+    int vg_id;
+    /* pool free list */
+    struct _Region *next;
+} Region;
+
+/* Free regions kept for reuse, one pool per Processor (no locking). */
+typedef struct _RegionPool {
+    /* free list, linked by Region.next */
+    Region *free;
+    /* regions on the free list, at most KOALA_CO_POOL */
+    int count;
+} RegionPool;
+
+/* Read the region sizes from the environment, at startup before any thread
+ * runs; the region functions call it too, it runs once
+ */
+void kl_co_config(void);
+
+/* Allocate a fresh region (mmap, guard page, lazy commitment). */
+Region *kl_region_new(void);
+
+/* Return a region to the pool (madvise DONTNEED) or munmap it when the pool is full. */
+void kl_region_recycle(RegionPool *pool, Region *r);
+
+/* Get a region from the pool, or allocate a fresh one. */
+Region *kl_region_get(RegionPool *pool);
+
+/* Free every pooled region. */
+void kl_region_pool_fini(RegionPool *pool);
+
+/* The C-stack margin kept free below c_stack_limit (KOALA_CO_CMARGIN). */
+size_t kl_co_c_margin(void);
+
+/* Build the initial frame of a fiber so that kl_fiber_switch "returns" into
+ * fn(arg) via kl_fiber_trampoline. `top` is the 16-byte-aligned C stack top
+ * (region->mid). The entry function must never return.
+ */
+void kl_fiber_init(FiberContext *ctx, void *top, void (*fn)(void *), void *arg);
+
+/* Save the current context into `from` and resume `to`. Only callee-saved
+ * registers are preserved; the caller's C frame stays on its own stack.
+ * Defined in fiber_x86_64.S.
+ */
+void kl_fiber_switch(FiberContext *from, FiberContext *to);
+
+/* First entry of a new fiber: calls fn(arg) saved by kl_fiber_init in
+ * callee-saved registers of the architecture.
+ */
+void kl_fiber_trampoline(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* _KOALA_FIBER_H_ */

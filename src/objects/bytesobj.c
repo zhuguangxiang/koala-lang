@@ -11,6 +11,7 @@
 #include "gc.h"
 #include "hashmap.h"
 #include "listobj.h"
+#include "shadowstack.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -932,6 +933,8 @@ static TValue _bytes_split(TValue *self, TValue *args, int nargs)
 
     Object *list = kl_new_list();
 
+    kl_gc_protect(&list);
+
     if (sep_size == 0) {
         Object *res = kl_bytes_from_data(base, (uint32_t)size);
         kl_list_append(list, obj_value(res));
@@ -973,6 +976,8 @@ static TValue _bytes_rsplit(TValue *self, TValue *args, int nargs)
 
     Object *list = kl_new_list();
 
+    kl_gc_protect(&list);
+
     if (sep_size == 0) {
         Object *res = kl_bytes_from_data(base, (uint32_t)size);
         kl_list_prepend(list, obj_value(res));
@@ -1008,6 +1013,9 @@ static TValue _bytes_splitlines(TValue *self, TValue *args, int nargs)
     int64_t size = bytes->size;
 
     Object *list = kl_new_list();
+
+    kl_gc_protect(&list);
+
     int64_t line_start = 0;
 
     for (int64_t i = 0; i < size; i++) {
@@ -1134,19 +1142,24 @@ static MethodDef bytes_methods[] = {
  * a zero-length `memcpy` is never handed one. */
 static uint8_t empty_bytes_data[1];
 
-/* The shared empty bytes, a perm object made when first needed. Its data is a static "" (not a
-   GC block): a perm object is never scanned, so str_mark never sees it. */
+/* The shared empty bytes, a perm object made at startup (kl_init_empty_bytes).
+ * Its data is a static "" (not a GC block): a perm object is never scanned,
+ * so str_mark never sees it.
+ */
 static BytesObject *empty_bytes;
+
+void kl_init_empty_bytes(void)
+{
+    empty_bytes = gc_alloc_perm_obj(empty_bytes, 0);
+    INIT_OBJECT_HEAD(empty_bytes, &bytes_type, 0);
+    empty_bytes->offset = 0;
+    empty_bytes->size = 0;
+    empty_bytes->data = empty_bytes_data;
+}
 
 static Object *get_empty_bytes(void)
 {
-    if (!empty_bytes) {
-        empty_bytes = gc_alloc_perm_obj(empty_bytes, 0);
-        INIT_OBJECT_HEAD(empty_bytes, &bytes_type, 0);
-        empty_bytes->offset = 0;
-        empty_bytes->size = 0;
-        empty_bytes->data = empty_bytes_data;
-    }
+    ASSERT(empty_bytes);
     return (Object *)empty_bytes;
 }
 
@@ -1176,6 +1189,7 @@ Object *kl_new_bytes(uint32_t size)
 
     BytesObject *bytes = gc_alloc_obj(bytes);
     INIT_OBJECT_HEAD(bytes, &bytes_type, 0);
+    kl_gc_protect(&bytes);
     bytes->offset = 0;
     bytes->size = size;
     bytes->data = gc_alloc_bytes(size);
@@ -1190,6 +1204,7 @@ Object *kl_bytes_from_data(uint8_t *data, uint32_t size)
 
     BytesObject *bytes = gc_alloc_obj(bytes);
     INIT_OBJECT_HEAD(bytes, &bytes_type, 0);
+    kl_gc_protect(&bytes);
     bytes->offset = 0;
     bytes->size = size;
     bytes->data = gc_alloc_bytes(size);

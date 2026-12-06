@@ -1,5 +1,5 @@
-// RUN: sh -c 'ulimit -s 32768 || exit 1; exec env KOALA_JIT=0 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
-// RUN: sh -c 'ulimit -s 32768 || exit 1; exec env KOALA_JIT_THRESHOLD=1 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
+// RUN: sh -c 'exec env KOALA_CO_CSTACK=32M KOALA_JIT=0 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
+// RUN: sh -c 'exec env KOALA_CO_CSTACK=32M KOALA_JIT_THRESHOLD=1 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
 // RUN: koalac %s --cgen --fusion --tail-call --dump=code | filecheck %s --check-prefix=CODE
 // The final descend frame fits, but replacing it with large exceeds the VM stack.
 

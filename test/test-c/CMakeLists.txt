@@ -10,6 +10,20 @@
 # is still missing, so linking it here gives the test its dependencies (mm,
 # log, ...) without duplicating the source under test.
 
+# runtime sources compiled into the tests below
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    set(KOALA_FIBER_ARCH x86_64)
+else()
+    message(FATAL_ERROR "fiber: unsupported CPU architecture '${CMAKE_SYSTEM_PROCESSOR}'")
+endif()
+set(KOALA_FIBER_SOURCES
+    ${PROJECT_SOURCE_DIR}/src/runtime/fiber.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/fiber_${KOALA_FIBER_ARCH}.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/fiber_${KOALA_FIBER_ARCH}.S)
+set(KOALA_PROC_SOURCES
+    ${KOALA_FIBER_SOURCES}
+    ${PROJECT_SOURCE_DIR}/src/runtime/proc.c)
+
 function(common_utest name)
     add_executable(test_${name} test_${name}.c)
     target_link_libraries(test_${name} koala_common m)
@@ -20,6 +34,7 @@ function(common_utest name)
 endfunction()
 
 common_utest(ring)
+common_utest(heap)
 common_utest(utf8)
 common_utest(dominance)
 common_utest(gvn)
@@ -48,9 +63,46 @@ endif()
 
 # gc.c is compiled into the test: libkoala needs symbols of the koala binary.
 add_executable(test_gc test_gc.c ${PROJECT_SOURCE_DIR}/src/runtime/gc.c)
-target_link_libraries(test_gc koala_common m)
+target_link_libraries(test_gc koala_common pthread m)
 add_test(NAME c_gc COMMAND test_gc)
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_gc)
+
+# shadow stack: native temporary roots, gc.c compiled into the test.
+add_executable(test_gc_shadowstack test_gc_shadowstack.c ${PROJECT_SOURCE_DIR}/src/runtime/gc.c)
+target_link_libraries(test_gc_shadowstack koala_common pthread m)
+add_test(NAME c_gc_shadowstack COMMAND test_gc_shadowstack)
+set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_gc_shadowstack)
+
+# fiber primitives: compiled into the test with the arch-specific sources.
+add_executable(test_fiber test_fiber.c ${KOALA_FIBER_SOURCES})
+target_link_libraries(test_fiber koala_common m)
+add_test(NAME c_fiber COMMAND test_fiber)
+set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_fiber)
+
+# scheduler: proc.c, gc.c and the fiber sources are compiled into the test,
+# which provides its own M (kl_ts) instead of linking the VM.
+add_executable(test_proc test_proc.c ${KOALA_PROC_SOURCES}
+    ${PROJECT_SOURCE_DIR}/src/runtime/gc.c)
+target_link_libraries(test_proc koala_common pthread m)
+add_test(NAME c_proc COMMAND test_proc)
+set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_proc)
+
+# scheduler under AddressSanitizer: the same sources as test_proc, instrumented
+# so heap/stack/global overflows in proc.c, gc.c and the fiber code are caught.
+# ASan cannot be combined with TSan, so this is separate from test_wsdeque_tsan.
+# -O0 (as in DebugASAN): at -O1 GCC infers schedule() noreturn and emits
+# __asan_handle_no_return on the mmap'd scheduler stack, which ASan misreads as a
+# stack-buffer-overflow (sanitizers issue #189). -O0 avoids that inference.
+add_executable(test_proc_asan test_proc.c ${KOALA_PROC_SOURCES}
+    ${PROJECT_SOURCE_DIR}/src/runtime/gc.c)
+target_compile_options(test_proc_asan PRIVATE
+    -fsanitize=address -fno-omit-frame-pointer -O0)
+target_link_options(test_proc_asan PRIVATE -fsanitize=address)
+target_link_libraries(test_proc_asan koala_common pthread m)
+add_test(NAME c_proc_asan COMMAND test_proc_asan)
+set_tests_properties(c_proc_asan PROPERTIES
+    ENVIRONMENT "ASAN_OPTIONS=halt_on_error=1")
+set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_proc_asan)
 
 add_executable(test_inline_cost test_inline_cost.c)
 target_link_libraries(test_inline_cost parser)

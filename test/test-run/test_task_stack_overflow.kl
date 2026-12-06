@@ -1,0 +1,35 @@
+// RUN: env KOALA_THREADS=1 koala --test %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=2 koala --test %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=3 koala --test %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=4 koala --test %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=5 koala --test %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=6 koala --test %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=7 koala --test %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=8 koala --test %s 2>&1 | filecheck %s
+// std/co: unbounded recursion inside a task hits that task's own stack limit and
+// fails with "stack overflow". The failure stays in that task: the runtime
+// reports it, get() yields nil and state is DONE; other tasks are unaffected.
+// (std/co get() waits for the task but does not re-raise its error.)
+
+import "std/ut"
+import "std/co"
+
+func deep(n int) int {
+    return deep(n + 1) + 1
+}
+
+func good() int {
+    return 42
+}
+
+@test
+func test_stack_overflow_contained() {
+    let b = co.spawn[int](deep, 0)
+    let g = co.spawn[int](good)
+    co.yield_now()
+    ut.assert_true(b.get() == nil)
+    ut.assert_true(b.state() == co.State.DONE)
+    ut.assert_eq(g.get()!, 42)
+}
+
+// CHECK: Error: stack overflow

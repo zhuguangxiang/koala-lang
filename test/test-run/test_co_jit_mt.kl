@@ -1,0 +1,53 @@
+// RUN: env KOALA_THREADS=1 KOALA_JIT_THRESHOLD=1 koala --test %s
+// RUN: env KOALA_THREADS=2 KOALA_JIT_THRESHOLD=1 koala --test %s
+// RUN: env KOALA_THREADS=3 KOALA_JIT_THRESHOLD=1 koala --test %s
+// RUN: env KOALA_THREADS=4 KOALA_JIT_THRESHOLD=1 koala --test %s
+// RUN: env KOALA_THREADS=5 KOALA_JIT_THRESHOLD=1 koala --test %s
+// RUN: env KOALA_THREADS=6 KOALA_JIT_THRESHOLD=1 koala --test %s
+// RUN: env KOALA_THREADS=7 KOALA_JIT_THRESHOLD=1 koala --test %s
+// RUN: env KOALA_THREADS=8 KOALA_JIT_THRESHOLD=1 koala --test %s
+// RUN: env KOALA_THREADS=4 KOALA_JIT_THRESHOLD=1 KOALA_JIT_CODE_CHUNK=4096 koala --test %s
+// std/co + JIT: tasks keep running compiled code on several threads while
+// main compiles new functions; writing new code must never make a page of
+// running code unexecutable.
+
+import "std/ut"
+import "std/co"
+
+func spin(n int) int {
+    var s = 0
+    for i in range(0, n) {
+        s += i % 7
+        co.yield_now()
+    }
+    return s
+}
+
+func f0(x int) int { return x + 1 }
+func f1(x int) int { return x * 2 + 1 }
+func f2(x int) int { return x - 3 }
+func f3(x int) int { return x * x }
+func f4(x int) int { return x / 2 + 5 }
+func f5(x int) int { return x % 11 + x }
+func f6(x int) int { return x * 3 - 1 }
+func f7(x int) int { return x + x + x + x }
+func f8(x int) int { return x - x / 3 }
+func f9(x int) int { return x * 5 + 7 }
+
+@test
+func test_compile_while_running() {
+    var ts = list[co.Task[int]]()
+    for i in range(0, 8) {
+        ts.append(co.spawn[int](spin, 2000))
+    }
+    var s = 0
+    for r in range(0, 200) {
+        s += f0(r) + f1(r) + f2(r) + f3(r) + f4(r) + f5(r) + f6(r) + f7(r) + f8(r) + f9(r)
+    }
+    var total = 0
+    for t in ts {
+        total += t.get()!
+    }
+    ut.assert_eq(s, 3011224)
+    ut.assert_eq(total, 47960)
+}

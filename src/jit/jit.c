@@ -27,6 +27,7 @@
 #include "modobj.h"
 #include "opcode_only.h"
 #include "printer.h"
+#include "safepoint.h"
 #include "vm.h"
 
 #ifdef __cplusplus
@@ -214,11 +215,11 @@ void kl_jit_fini(void)
     }
 }
 
-/* Code arena (DESIGN §16): functions are bump-allocated, 16-byte aligned, into
- * chunks reserved PROT_NONE. Each allocation flips only the pages it touches to
- * RW, copies the code and flips them back to RX, so no page is ever W+X. Code is
+/* Code arena (DESIGN §16): functions are bump-allocated into chunks reserved
+ * PROT_NONE. Each function starts on a fresh page: its pages are flipped to RW,
+ * the code copied, then flipped to RX, so no page is ever W+X. A page already
+ * RX is never touched again: other M may be running the code on it. Code is
  * never freed (process lifetime, like v1's per-function mappings). */
-#define JIT_CODE_ALIGN 16
 
 static struct {
     uint8_t *base;
@@ -238,7 +239,8 @@ static void *jit_code_alloc(const uint8_t *code, size_t sz)
         jit_arena.chunk = (jit_arena.chunk + jit_arena.page - 1) & ~(jit_arena.page - 1);
     }
     size_t page = jit_arena.page;
-    size_t off = (jit_arena.used + JIT_CODE_ALIGN - 1) & ~(size_t)(JIT_CODE_ALIGN - 1);
+    /* a fresh page: the last one may hold code running on another M */
+    size_t off = (jit_arena.used + page - 1) & ~(page - 1);
     if (!jit_arena.base || off + sz > jit_arena.size) {
         size_t csz = (sz + page - 1) & ~(page - 1);
         if (csz < jit_arena.chunk) csz = jit_arena.chunk;
@@ -251,17 +253,13 @@ static void *jit_code_alloc(const uint8_t *code, size_t sz)
         off = 0;
         jit_stats_data.chunks++;
     }
-    /* Pages [lo, hi) hold the new code; page lo may also hold earlier code, which
-     * is not executing now (compilation is synchronous on this thread and
-     * finishes before any native frame resumes). The alignment gap is left as
-     * is (zero from the fresh mapping, never executed). */
-    size_t lo = off & ~(page - 1);
+    /* Pages [off, hi) are all new, PROT_NONE until now: no earlier code shares
+     * them. The tail of the last page is left as is (zero, never executed). */
     size_t hi = (off + sz + page - 1) & ~(page - 1);
-    size_t fresh = hi - ((jit_arena.used + page - 1) & ~(page - 1));
-    if (mprotect(jit_arena.base + lo, hi - lo, PROT_READ | PROT_WRITE) != 0) return NULL;
+    size_t fresh = hi - off;
+    if (mprotect(jit_arena.base + off, fresh, PROT_READ | PROT_WRITE) != 0) return NULL;
     memcpy(jit_arena.base + off, code, sz);
-    if (mprotect(jit_arena.base + lo, hi - lo, PROT_READ | PROT_EXEC) != 0) {
-        /* Earlier code on page lo would no longer be executable. */
+    if (mprotect(jit_arena.base + off, fresh, PROT_READ | PROT_EXEC) != 0) {
         fprintf(stderr, "jit: mprotect(RX) failed\n");
         abort();
     }
@@ -749,6 +747,22 @@ static void rc_emit_preload(JitCtx *j)
     for (int s = 0; s < j->rc_n; s++) rc_get(j, s);
 }
 
+/* ---- safepoint poll ---- */
+
+/* Safepoint at function entry and loop back edges: publish ks->stack_top,
+ * then poll. Only rax/r11 are clobbered (never cache registers) and flags
+ * survive, so it may sit between a cmp and its jcc.
+ */
+static void emit_poll(JitCtx *j)
+{
+    EmitBuf *b = &j->buf;
+    emit_mov_reg_mem(b, RAX, RBP, FRAME_KS);
+    emit_lea_reg_mem(b, R11, RBX, j->nlocals * 16);
+    emit_mov_mem_reg(b, RAX, (int32_t)offsetof(KoalaState, stack_top), R11);
+    emit_mov_reg_imm64(b, RAX, (uint64_t)(uintptr_t)&kl_poll_page);
+    emit_mov_reg_mem(b, RAX, RAX, 0);
+}
+
 /* ---- jump emission with fixups ---- */
 
 /* cc < 0 => unconditional JMP. target_pc is an absolute bytecode pc. */
@@ -757,6 +771,7 @@ static void emit_jump(JitCtx *j, int cc, int target_pc)
     EmitBuf *b = &j->buf;
     int local = target_pc >= 0 && target_pc < j->num_insns;
     if (local) rc_edge_flush(j, target_pc);
+    if (local && target_pc <= j->cur_pc) emit_poll(j);
     if (cc < 0)
         emit_jmp_rel32(b, 0);
     else
@@ -2838,6 +2853,8 @@ static void jit_emit_body(JitCtx *j, ModuleObject *m, CodeObject *code, uint32_t
         j->rc_jt_new[pc] = 0;
     }
     emit_prologue(j);
+    /* function entry: a safepoint, as the interpreter's main_loop */
+    emit_poll(j);
     rc_emit_preload(j);
     rc_edge(j, 0); /* entry */
     int prev_term = 0;

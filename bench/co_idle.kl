@@ -1,0 +1,36 @@
+// Idle-task memory/count stress: spawn N tasks all parked in get() on one
+// blocker task that is itself parked, hold them parked (peak RSS), then cancel
+// the blocker to wake all N at once so they finish and the process exits.
+// The M:N runtime does NOT abandon parked tasks at main exit (it waits for every
+// G), so unlike the M1 bench we must release them rather than just exit.
+// Run: KOALA_THREADS=1 /usr/bin/time -v koala bench/co_idle.kl  (scale N via sed)
+// KOALA_CO_STATS=1 reports spawned / peak live / switches (peak live == N+2).
+
+import "std/co"
+import "std/time"
+
+const N = 100000
+
+func idle(t co.Task[any]) {
+    t.get()
+}
+
+func hold(m co.Mutex) {
+    m.lock()
+    m.unlock()
+}
+
+func main() {
+    let m = co.Mutex()
+    m.lock()
+    let blocker = co.spawn[any](hold, m)
+    for i in range(0, N) {
+        co.spawn[any](idle, blocker)
+    }
+    print("spawned", N)
+    // let every task run and park so peak RSS reflects N idle parked tasks
+    time.sleep(time.Duration.from_millis(200 + N / 100))
+    print("parked", N)
+    blocker.cancel()
+    m.unlock()
+}
