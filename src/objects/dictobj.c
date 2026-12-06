@@ -7,6 +7,7 @@
 #include "excobj.h"
 #include "gc.h"
 #include "listobj.h"
+#include "log.h"
 #include "shadowstack.h"
 #include "tupleobj.h"
 
@@ -21,6 +22,16 @@ typedef struct _DictEntry {
     TValue key;
     TValue value;
 } DictEntry;
+
+static inline DictEntry *dict_entry_alloc(void)
+{
+    DictEntry *entry = malloc(sizeof(DictEntry));
+    if (!entry) {
+        log_fatal("dict entry alloc failed.");
+        abort();
+    }
+    return entry;
+}
 
 static int _dict_entry_eq_(void *a, void *b)
 {
@@ -75,7 +86,7 @@ static TValue _dict_insert(DictObject *dict, TValue *key, TValue *value)
     if (entry) {
         entry->value = *value;
     } else {
-        entry = mm_alloc(sizeof(DictEntry));
+        entry = dict_entry_alloc();
         entry->key = *key;
         entry->value = *value;
         hashmap_entry_init(entry, hash);
@@ -179,7 +190,7 @@ static TValue _dict_contains(TValue *self, TValue *args, int nargs)
 /* Visitor passed to hashmap_fini() to release each DictEntry. The entry
  * pointer is the HashMapEntry* which is also the DictEntry* because
  * HashMapEntry is the first member. */
-static void _dict_entry_free_(void *entry, void *arg) { mm_free(entry); }
+static void _dict_entry_free_(void *entry, void *arg) { free(entry); }
 
 static TValue _dict_clear(TValue *self, TValue *args, int nargs)
 {
@@ -209,7 +220,7 @@ static TValue _dict_remove(TValue *self, TValue *args, int nargs)
         return error_value;
     }
     TValue value = entry->value;
-    mm_free(entry);
+    free(entry);
     return value;
 }
 
@@ -228,7 +239,7 @@ static TValue _dict_remove_or(TValue *self, TValue *args, int nargs)
     DictEntry *entry = hashmap_remove(&dict->map, &key_entry);
     if (!entry) return *default_value;
     TValue value = entry->value;
-    mm_free(entry);
+    free(entry);
     return value;
 }
 
@@ -440,7 +451,7 @@ static TValue _dict_setdefault(TValue *self, TValue *args, int nargs)
     if (entry) return entry->value;
 
     /* Key absent: insert (key, default_value) and return default_value. */
-    entry = mm_alloc(sizeof(DictEntry));
+    entry = dict_entry_alloc();
     entry->key = *key;
     entry->value = *default_value;
     hashmap_entry_init(entry, hash);

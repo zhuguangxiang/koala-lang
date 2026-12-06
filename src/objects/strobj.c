@@ -7,9 +7,9 @@
 #include "bytesobj.h"
 #include "excobj.h"
 #include "gc.h"
-#include "shadowstack.h"
 #include "listobj.h"
 #include "object.h"
+#include "shadowstack.h"
 #include "tupleobj.h"
 #include "utf8.h"
 
@@ -338,10 +338,28 @@ static TValue _str_add(TValue *self, TValue *args, int nargs)
     ASSERT(IS_STR(ob));
     StringObject *o = (StringObject *)ob;
 
-    BUF(buf);
-    buf_write_nstr(&buf, STR_BUF(s), STR_LEN(s));
-    buf_write_nstr(&buf, STR_BUF(o), STR_LEN(o));
-    return kl_val_str_from_buf(buf);
+    size_t ls = STR_LEN(s);
+    size_t lo = STR_LEN(o);
+    size_t size = ls + lo;
+    if (size == 0) return kl_val_nstr("", 0);
+
+    kl_gc_protect(&ob);
+    StringObject *x = gc_alloc_obj(x);
+    INIT_OBJECT_HEAD(x, &str_type, 0);
+    kl_gc_protect(&x);
+
+    char *data = gc_alloc_bytes((int)(size + 1));
+    memcpy(data, STR_BUF(s), ls);
+    memcpy(data + ls, STR_BUF(o), lo);
+    data[size] = '\0';
+    x->data = data;
+    x->size = size;
+    x->start = 0;
+    x->end = size;
+    x->nchars = s->nchars + o->nchars;
+    x->ascii = s->ascii && o->ascii;
+
+    return obj_value(x);
 }
 
 static TValue _str_mul(TValue *self, TValue *args, int nargs)
@@ -1502,8 +1520,10 @@ TypeObject str_type = {
     ._free = str_free,
 };
 
-/* The shared empty str, a perm object made at startup (kl_init_empty_str). Its data is a static "" (not a
-   GC block): a perm object is never scanned, so str_mark never sees it. */
+/* The shared empty str, a perm object made at startup (kl_init_empty_str).
+ * Its data is a static "" (not a GC block): a perm object is never scanned,
+ * so str_mark never sees it.
+ */
 static StringObject *empty_str;
 
 void kl_init_empty_str(void)

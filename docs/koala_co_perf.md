@@ -5,6 +5,7 @@
 > 测试环境：Linux x86_64，22 核，31 GB RAM，`vm.max_map_count=1048576`
 > Koala 口径：**仅 release 构建 + JIT**；计算基准开 `--domtree --unroll --recursive-self-inline` 全优化。不再列 debug / 解释器。
 > 关联文档：[`concurrency_design.md`](./concurrency_design.md)
+> 优化进展：S1（str_concat 零拷贝）/ M1（DictEntry malloc）已提交，见 §13。
 
 ---
 
@@ -18,7 +19,7 @@
 | **创建吞吐** | ≈ 10–12 万/s | ≈ 50–62 万/s | Go 约 5× |
 | **递归/分支计算** | fib/ack 胜 Go | tak 胜 Koala | 互有胜负 |
 | **纯循环** | ≈ 平手 | ≈ 平手 | 相当 |
-| **原生/runtime 负载** | 慢 2.6–4.2× | 胜 | Go 明显领先 |
+| **原生/runtime 负载** | 慢 2.6–3.3×（str_concat 经 S1 ≈ 平手） | 胜 | Go 领先（差距收敛中，见 §13） |
 
 **一句话**：切到 M:N 后 Koala 切换不再领先 Go（≈ 平手）；内存/数量/创建仍逊于 Go；JIT 全优化在递归/分支计算（fib/ack）胜 Go，纯循环平手，tak 与原生/runtime 负载 Go 胜。
 
@@ -119,7 +120,7 @@
 1. **切换 ≈ 平手**：M:N 调度器使 Koala 切换 ≈ 70 ns，与 Go ≈ 66 ns 相当，旧「2.5× 快」不再成立。
 2. **内存/数量/创建 Go 领先**：Go 栈可增长（2.68 KB/g）+ 轻量创建，内存省 1.7×、创建快 5×、数量上限高。
 3. **计算互有胜负**：JIT 全优化下 fib/ack（递归/分支）Koala 胜，tak Go 胜，纯循环平手。
-4. **原生/runtime 负载 Go 明显领先**：alloc/map/str 等受 runtime 与 GC 主导，Go 快 2.6–4.2×。
+4. **原生/runtime 负载 Go 领先（差距收敛中）**：alloc/map/str 受 runtime 与 GC 主导；S1 使 str_concat ≈ 平手、M1 使 map_ops 由 3.33× 收至 ≈ 2.9×（见 §13），alloc 仍 Go 快 ~2.6×。
 5. **取舍**：Koala 固定栈 + M:N 利于确定性切换与简单实现；Go 可增长栈 + 成熟 runtime 利于海量轻量协程。
 
 ---
@@ -208,6 +209,8 @@ go build -o /tmp/fib_go bench/go/fib.go && /tmp/fib_go
 
 ### 12.2 结果（纯计算，ms）
 
+> 本表为 **S1/M1 优化前基线**；优化后进展与受控 A/B 见 §13。
+
 | 基准 | Koala release JIT | Go AOT | 对比 |
 |---|---|---|---|
 | alloc_list 2M | 63.2 | 23.9 | **Go 2.65×** |
@@ -228,8 +231,34 @@ go build -o /tmp/fib_go bench/go/fib.go && /tmp/fib_go
 ### 12.4 分析
 - 分配/哈希/字符串由 **runtime 与 GC** 主导，JIT 几乎不增益（≈ 解释器）；Go 成熟 runtime 领先 **2.6–4.2×**。
 - `alloc_obj` Koala ≈ 166 ms（旧 co 报告 ≈ 88 ms）：当前 GC 对象分配路径更重，差距拉大。
-- `str_concat` O(N²) 拷贝 + 大量临时串，Go 并发 GC 自动回收，Koala 分配开销更高。
+- `str_concat` O(N²) 拷贝 + 大量临时串；**S1 已去掉 scratch 二次拷贝（4.42×，≈ 平手 Go，见 §13.1）**，剩余 O(N²) 需可变缓冲/rope。
 
 ### 12.5 GC 行为（更新）
 - `str_concat` N=50000（≈ 1.25 GB churn）：**Koala release JIT 成功**（rc=0，输出 50000），无 GC-max panic。
 - 旧报告「Koala 触 GC 上限 panic、Go 自动回收」的缺口在**当前 koala-lang 不成立**（已具备分配触发 GC / 更高默认上限）。该节由「缺口」改为「已对齐」。
+
+---
+
+## 13. Runtime 热点优化（S1 / M1，已提交）
+
+> §12.2 为优化前基线。本节记录两项经 callgrind 定位、受控 A/B 验证的 runtime 热点优化（仅改 `src/objects/`，零编译器影响）。
+
+### 13.1 S1 — str_concat 零拷贝（`strobj.c::_str_add`）
+- **改动**：拼接结果直接写入 `gc_alloc_bytes` 缓冲，去掉临时 `Buffer` scratch 与 `kl_val_str_from_buf` 的二次 memcpy；`nchars`/`ascii` 由两操作数继承（拼接不改变字符数与 ASCII 性）。
+- **效果**：受控 A/B **118.7 → 26.9 ms（4.42×）**；本次复测纯计算 ≈ **17.0 ms**（§12 口径，noop 基线 6.5 ms）。Go 优势由 **4.17× 收敛至 ≈ 平手**。
+- 仍是 O(N²) 拷贝（不可变串语义），但常数大幅下降；进一步需可变缓冲/rope（见 §13.4）。
+
+### 13.2 M1 — DictEntry 改 malloc（`dictobj.c`）
+- **改动**：`DictEntry` 用裸 `malloc`/`free` 替代 `mm_alloc`/`mm_free`。每字段均显式初始化（`key`/`value` + `hashmap_entry_init`），无需清零；entry 生命周期完全限于 dictobj.c（hashmap 仅经回调释放），故运行时-only。
+- **效果**：callgrind map_ops **1,682,170,635 → 1,453,180,377 Ir（−13.61%，−229M）**；hyperfine 25 次交错 A/B **407.55 → 355.76 ms（1.146×，min 1.137×）**。`pthread_mutex_lock/unlock`（110.5M）、`mm_alloc/mm_free`（61.2M）、`__libc_calloc2` 热点消失，memset 22.7M → 3.67M。Go 优势由 3.33× 收敛至 ≈ 2.9×。
+- 单会话墙钟受负载/热漂移影响，modest 增益须交错 A/B 才稳定可见（本次复测 map_ops 墙钟 ≈ 416 ms，与基线会话不可直接比绝对值）。
+
+### 13.3 方法论与正确性
+- **度量**：callgrind Ir（确定性，不受漂移影响）+ hyperfine 交错 A/B（同会话交替 before/after `libkoala.so`，控制机器漂移）；perf 不可用。
+- **正确性**：map_ops `499999500000`、str_concat `20000` 逐位一致；release+debug 构建 exit 0；lit **689/689**、ctest **13/13**（两模式）。
+
+### 13.4 后续杠杆（未实施）
+- **Level 2 单态槽 IC**（alloc_list）：`JitEntry` 增 `SlotIC{tp,fn}` 数组，按相对 pc 索引，`emit_slot3` 内嵌 `&ic[pc]`，命中直调 `fn`、miss 回填（仅写数据，无代码补丁）。预期 dispatch 144 → ~53 Ir，alloc_list ~2×。
+- **A1/A2**：GC 单 P 快路径、`gc_used_total` 一次计算。
+- **L4**：DictEntry arena + 内联 int hash；**S2**：bytes 用 malloc 替代 calloc。
+- **src/objects 其余 mm_alloc 分类**（暂缓）：hashset/linkedlist/listobj scratch 可改 malloc；strobj/bytesobj scratch 可复用 GC 缓冲；typeobj slots 须保持清零；modobj/funcobj 跨模块不动。
