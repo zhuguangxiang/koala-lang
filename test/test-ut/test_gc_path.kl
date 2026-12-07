@@ -1,0 +1,69 @@
+// RUN: koala --no-jit --test %s
+
+import "std/fs"
+import "std/gc"
+import "std/ut"
+
+// Regression: path_type had no _mark, so a collection swept the str held
+// by a live Path; to_str() then returned a dangling pointer and fs.open
+// aborted on its IS_STR assert (seen in koala/http test_server_stream.kl).
+
+// The small warm-up loop runs IN the test frame (as in the original
+// koala/http crash): it overwrites stale temporaries that would otherwise
+// conservatively keep the path string alive, without triggering a natural
+// collection. The string is then swept by the explicit gc.collect(), and
+// the reuse loop hands its block out again as a same-size string, making a
+// dangling path fail loudly instead of reading intact-but-freed memory.
+
+@test
+func test_temp_file_path_survives_gc() {
+    var s = ""
+    var i = 0
+    // dead strings allocated before the Path: swept first, they fill the
+    // GC thread's malloc tcache so the path string block lands in the
+    // shared fastbin and is handed out again by the reuse loop below
+    while i < 50 {
+        s = "warm-" + str(i)
+        i += 1
+    }
+    let p = fs.make_temp_file("gc_path", ".txt")!
+    i = 0
+    while i < 100 {
+        s += "file-content-" + str(i) + "\n"
+        i += 1
+    }
+    fs.write_str(p, s)
+    gc.collect()
+    i = 0
+    while i < 1000 {
+        s = "reuse-" + str(i)
+        i += 1
+    }
+    ut.assert(fs.exists(p))
+    // the original crash site: fs.open on the string read back from the Path
+    let f = fs.open(p.to_str(), "r")!
+    f.close()
+    ut.assert(fs.remove(p))
+}
+
+@test
+func test_koala_path_survives_gc() {
+    // a Path built on the Koala side binds to the same C type; the name is
+    // built at runtime so it is a heap string, not a folded literal
+    let p = fs.Path("/tmp/kl_gc_" + str(98765) + ".txt")
+    var s = ""
+    var i = 0
+    while i < 100 {
+        s += "file-content-" + str(i) + "\n"
+        i += 1
+    }
+    fs.write_str(p, s)
+    gc.collect()
+    i = 0
+    while i < 1000 {
+        s = "reuse-" + str(i)
+        i += 1
+    }
+    ut.assert_eq(p.to_str(), "/tmp/kl_gc_" + str(98765) + ".txt")
+    ut.assert(fs.remove(p))
+}

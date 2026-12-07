@@ -207,11 +207,14 @@ static int fd_check_access(int fd, int want)
     return mode == want ? 0 : -1;
 }
 
-/* Close the fd once; later calls are no-ops */
+/* Close the fd once; later calls are no-ops.
+ * The standard streams (fd 0/1/2) are never closed.
+ */
 static void raw_close(RawObject *raw)
 {
     if (!raw->closed) {
-        close(raw->fd);
+        ASSERT(raw->fd >= 0);
+        if (raw->fd > 2) close(raw->fd);
         raw->closed = 1;
     }
 }
@@ -1242,8 +1245,11 @@ static TValue os_expand_vars(TValue *self, TValue *args, int nargs)
         }
         size_t next = end;
         if (braced) {
-            if (end == start || end >= len || str[end] != '}') end = start; /* not ${NAME} */
-            else next = end + 1;
+            if (end == start || end >= len || str[end] != '}') {
+                end = start; /* not ${NAME} */
+            } else {
+                next = end + 1;
+            }
         }
         if (end == start) {
             buf_write_char(&buf, str[i++]); /* a plain '$' */

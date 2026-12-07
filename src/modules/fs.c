@@ -35,13 +35,23 @@ typedef struct _PathObject {
     TValue path;
 } PathObject;
 
+static void path_mark(Object *obj);
+
 static TypeObject path_type = {
     ._type = &type_type,
     ._nfields = 1,
     .name = "Path",
     .flags = TP_FLAGS_CLASS,
     .objsize = sizeof(PathObject),
+    ._mark = path_mark,
 };
+
+static void path_mark(Object *obj)
+{
+    ASSERT(OB_TYPE(obj) == &path_type);
+    PathObject *pobj = (PathObject *)obj;
+    gc_mark_value(&pobj->path);
+}
 
 /* Create a `Path` holding the string `path` */
 static Object *_new_path(TValue path)
@@ -314,7 +324,13 @@ static void file_free(Object *obj)
 {
     FileObject *fobj = (FileObject *)obj;
     if (to_bool(&fobj->closed)) return;
-    close(to_int64(&fobj->fd));
+
+    int fd = (int)to_int64(&fobj->fd);
+    ASSERT(fd >= 0);
+
+    /* Never close the standard streams. */
+    if (fd > 2) close(fd);
+
     fobj->closed = bool_value(1);
     fobj->fd = int64_value(-1);
 }
