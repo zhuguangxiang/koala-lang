@@ -61,7 +61,7 @@ func port_plus_one(url str) int {
     return 0
 }
 
-print(connect("example.com"))
+print(connect("baidu.com"))
 print(connect(""))
 print(next_port("a"))
 print(next_port(""))
@@ -88,7 +88,7 @@ print(port_plus_one(""))
 // CHECK-NEXT: %4 = seq.get %2 std/builtin.tuple[str, int64], 1 int64
 // CHECK-NEXT: move %port int64, %4 int64
 
-// CHECK: {{^}}example.com:80{{$}}
+// CHECK: {{^}}baidu.com:80{{$}}
 // CHECK-NEXT: {{^}}nil{{$}}
 // CHECK-NEXT: {{^}}81{{$}}
 // CHECK-NEXT: {{^}}-1{{$}}

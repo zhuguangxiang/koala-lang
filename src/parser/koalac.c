@@ -684,8 +684,13 @@ int main(int argc, char *argv[])
 
     init_const_placeholder();
 
-    init_parser(&module);
-    int rc = compile(&module);
+    int rc;
+    if (init_parser(&module)) {
+        rc = -1;
+    } else {
+        rc = compile(&module);
+    }
+
     fini_parser(&module);
     fini_const_placeholder();
 

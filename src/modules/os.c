@@ -296,12 +296,12 @@ static TValue raw_reader_read_all(TValue *self, TValue *args, int nargs)
 
     int cap = 8192;
     int len = 0;
-    uint8_t *data = mm_alloc(cap);
+    uint8_t *data = malloc(cap);
 
     for (;;) {
         if (len == cap) {
             cap *= 2;
-            data = mm_realloc(data, cap);
+            data = realloc(data, cap);
         }
 
         /* retry when interrupted by a signal */
@@ -315,7 +315,7 @@ static TValue raw_reader_read_all(TValue *self, TValue *args, int nargs)
 
         if (r < 0) {
             raise_exc_fmt("read failed: %s", strerror(errno));
-            mm_free(data);
+            free(data);
             return error_value;
         }
 
@@ -324,7 +324,7 @@ static TValue raw_reader_read_all(TValue *self, TValue *args, int nargs)
     }
 
     Object *bs = kl_bytes_from_data(data, (uint32_t)len);
-    mm_free(data);
+    free(data);
     return obj_value(bs);
 }
 
@@ -688,7 +688,7 @@ static ssize_t outbuf_read(OutBuf *buf, int fd)
 {
     if (buf->len == buf->cap) {
         buf->cap *= 2;
-        buf->data = mm_realloc(buf->data, buf->cap);
+        buf->data = realloc(buf->data, buf->cap);
     }
 
     ssize_t r = read(fd, buf->data + buf->len, buf->cap - buf->len);
@@ -795,8 +795,8 @@ static TValue do_communicate(Process *proc, TValue *input, int64_t deadline)
         fcntl(in->fd, F_SETFL, fcntl(in->fd, F_GETFL) | O_NONBLOCK);
     }
 
-    OutBuf obuf = { mm_alloc(8192), 0, 8192 };
-    OutBuf ebuf = { mm_alloc(8192), 0, 8192 };
+    OutBuf obuf = { malloc(8192), 0, 8192 };
+    OutBuf ebuf = { malloc(8192), 0, 8192 };
     int written = 0;
 
     for (;;) {
@@ -852,18 +852,18 @@ static TValue do_communicate(Process *proc, TValue *input, int64_t deadline)
         obj_value(kl_bytes_from_data(obuf.data, (uint32_t)obuf.len)),
         obj_value(kl_bytes_from_data(ebuf.data, (uint32_t)ebuf.len)),
     };
-    mm_free(obuf.data);
-    mm_free(ebuf.data);
+    free(obuf.data);
+    free(ebuf.data);
     return obj_value(kl_new_tuple(items, 2));
 
 timeout:
-    mm_free(obuf.data);
-    mm_free(ebuf.data);
+    free(obuf.data);
+    free(ebuf.data);
     return nil_value;
 
 fail:
-    mm_free(obuf.data);
-    mm_free(ebuf.data);
+    free(obuf.data);
+    free(ebuf.data);
     return error_value;
 }
 
@@ -1007,7 +1007,7 @@ static void env_entry_visit(TValue *key, TValue *value, void *arg)
     buf_write_nstr(&buf, STR_BUF(k), STR_LEN(k));
     buf_write_char(&buf, '=');
     buf_write_nstr(&buf, STR_BUF(v), STR_LEN(v));
-    char *entry = str_ndup(BUF_STR(buf), BUF_LEN(buf));
+    char *entry = strndup(BUF_STR(buf), BUF_LEN(buf));
     FINI_BUF(buf);
     vector_push_back(envs, &entry);
 }
@@ -1017,7 +1017,7 @@ static void free_env_entries(Vector *envs)
 {
     char *entry;
     vector_foreach(entry, envs) {
-        mm_free(entry);
+        free(entry);
     }
     vector_fini(envs);
 }
@@ -1081,8 +1081,8 @@ static TValue os_run(TValue *self, TValue *args, int nargs)
         char *end = NULL;
         vector_push_back(&envs, &end);
     }
-    int arg_count;
 
+    int arg_count;
     Object *arg_list = NULL;
 
     if (is_nil(&args[1])) {
@@ -1553,21 +1553,21 @@ static TValue os_urandom(TValue *self, TValue *args, int nargs)
         return error_value;
     }
 
-    uint8_t *data = mm_alloc(n > 0 ? (int)n : 1);
+    uint8_t *data = malloc(n > 0 ? (int)n : 1);
     int64_t got = 0;
     while (got < n) {
         ssize_t r = getrandom(data + got, (size_t)(n - got), 0);
         if (r < 0) {
             if (errno == EINTR) continue;
             raise_exc_fmt("urandom failed: %s", strerror(errno));
-            mm_free(data);
+            free(data);
             return error_value;
         }
         got += r;
     }
 
     Object *bs = kl_bytes_from_data(data, (uint32_t)n);
-    mm_free(data);
+    free(data);
     return obj_value(bs);
 }
 

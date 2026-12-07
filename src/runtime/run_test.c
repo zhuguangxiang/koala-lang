@@ -170,7 +170,7 @@ static int kl_run_tests(Object *_m)
 
         if (_case->expect_panic) {
             char *exc_str = kl_exc_get_msg(exc);
-            if (!_case->msg || (exc_str && str_equal(exc_str, _case->msg))) {
+            if (!_case->msg || (exc_str && !strcmp(exc_str, _case->msg))) {
                 // eat this exception as it matches the expected panic
                 kl_free_exc(exc);
                 _case->exc = NULL;

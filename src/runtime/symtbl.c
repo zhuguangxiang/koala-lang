@@ -36,7 +36,7 @@ static int __stbl_equal__(void *e1, void *e2)
 
 void stbl_add_obj(HashMap *map, char *name, Object *obj)
 {
-    SymbolEntry *e = mm_alloc_obj(e);
+    SymbolEntry *e = malloc(sizeof(*e));
     uint64_t hash = str_hash(name);
     hashmap_entry_init(e, hash);
     int len = strlen(name);
@@ -57,7 +57,7 @@ Object *stbl_find_obj(HashMap *map, char *name)
     return found ? found->obj : NULL;
 }
 
-static void __stbl_entry_free__(void *ptr, void *arg) { mm_free(ptr); }
+static void __stbl_entry_free__(void *ptr, void *arg) { free(ptr); }
 
 void stbl_init(HashMap *map) { hashmap_init(map, __stbl_equal__); }
 void stbl_fini(HashMap *map) { hashmap_fini(map, __stbl_entry_free__, NULL); }

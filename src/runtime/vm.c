@@ -15,7 +15,6 @@
 #include "gcmodule.h"
 #include "jit/jit.h"
 #include "log.h"
-#include "mm.h"
 #include "modobj.h"
 #include "proc.h"
 

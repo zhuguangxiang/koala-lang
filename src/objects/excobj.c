@@ -51,10 +51,11 @@ TypeObject exc_type = {
 
 static Object *_new_exc(CodeObject *co, char *msg)
 {
-    Exception *exc = mm_alloc_obj(exc);
+    Exception *exc = malloc(sizeof(*exc));
     INIT_OBJECT_HEAD(exc, &exc_type, 0);
     exc->msg = strdup(msg);
     exc->co = co;
+    exc->inlined_func = NULL;
     vector_init(&exc->tracebacks, sizeof(TraceBack));
     return (Object *)exc;
 }
@@ -65,7 +66,7 @@ void kl_free_exc(Object *ob)
     Exception *exc = (Exception *)ob;
     vector_fini(&exc->tracebacks);
     free(exc->msg);
-    mm_free(exc);
+    free(exc);
 }
 
 void _raise_exc_fmt(KoalaState *ks, char *fmt, ...)

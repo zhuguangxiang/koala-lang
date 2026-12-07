@@ -65,8 +65,8 @@ static void module_free_hook(Object *ob)
 {
     ModuleObject *mobj = (ModuleObject *)ob;
 
-    mm_free(mobj->codes);
-    mm_free(mobj->values);
+    free(mobj->codes);
+    free(mobj->values);
     stbl_fini(&mobj->symbols);
 
     vector_fini(&mobj->lineinfos);
@@ -81,14 +81,14 @@ static void module_free_hook(Object *ob)
     TestCase *tc;
     vector_foreach_ptr(tc, &mobj->tests) {
         vector_fini(&tc->bench_times);
-        mm_free(tc->bench_config);
+        free(tc->bench_config);
     }
     vector_fini(&mobj->tests);
 
     NativeLib *lib;
     vector_foreach(lib, &mobj->libs) {
         stbl_fini(&lib->symbols);
-        mm_free(lib);
+        free(lib);
     }
     vector_fini(&mobj->libs);
 }
@@ -117,9 +117,9 @@ int kl_mo_add_func(Object *_m, char *name, Object *obj)
         stbl_add_obj(&m->symbols, name, obj);
     }
 
-    if (str_equal(name, "__init__")) {
+    if (!strcmp(name, "__init__")) {
         m->__init__ = obj;
-    } else if (str_equal(name, "main")) {
+    } else if (!strcmp(name, "main")) {
         m->main = obj;
     } else {
         // do nothing

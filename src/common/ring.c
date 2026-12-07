@@ -17,7 +17,7 @@ extern "C" {
  */
 static int __ring_grow(Ring *ring, int capacity)
 {
-    char *objs = mm_alloc(capacity * ring->obj_size);
+    char *objs = malloc(capacity * ring->obj_size);
 
     if (ring->objs && ring->size > 0) {
         int nbytes = ring->obj_size;
@@ -29,7 +29,7 @@ static int __ring_grow(Ring *ring, int capacity)
         }
     }
 
-    mm_free(ring->objs);
+    free(ring->objs);
 
     ring->objs = objs;
     ring->capacity = capacity;
@@ -79,18 +79,18 @@ static void __ring_flatten(Ring *ring)
 
     if (second > first) {
         /* park the front piece, the wrapped piece then lands behind it */
-        char *tmp = mm_alloc(first * nbytes);
+        char *tmp = malloc(first * nbytes);
         memcpy(tmp, ring->objs + ring->head * nbytes, first * nbytes);
         memmove(ring->objs + first * nbytes, ring->objs, second * nbytes);
         memcpy(ring->objs, tmp, first * nbytes);
-        mm_free(tmp);
+        free(tmp);
     } else {
         /* park the wrapped piece, the front piece then slides down */
-        char *tmp = mm_alloc(second * nbytes);
+        char *tmp = malloc(second * nbytes);
         memcpy(tmp, ring->objs, second * nbytes);
         memmove(ring->objs, ring->objs + ring->head * nbytes, first * nbytes);
         memcpy(ring->objs + first * nbytes, tmp, second * nbytes);
-        mm_free(tmp);
+        free(tmp);
     }
 
     ring->head = 0;

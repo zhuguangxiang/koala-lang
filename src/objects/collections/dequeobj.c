@@ -46,7 +46,7 @@ static TValue dq_item_equal(TValue *a, TValue *b)
     return kl_call_cmp(a, b, SLOT_EQ);
 }
 
-/* Append one element at the back. `mm_alloc` aborts when out of memory, so the
+/* Append one element at the back. `malloc` aborts when out of memory, so the
  * push cannot fail. */
 static void dq_push_back(DequeObject *dq, TValue value)
 {
@@ -306,7 +306,7 @@ static TValue _dq_insert(TValue *self, TValue *args, int nargs)
     }
 
     /* O(n): the ring is flattened first, so the tail moves with one memmove.
-     * Only OOM can fail, and `mm_alloc` aborts on OOM. */
+     * Only OOM can fail, and `malloc` aborts on OOM. */
     ring_insert(&dq->ring, (int)index, &args[1]);
     ++dq->mod_count;
     return no_value;

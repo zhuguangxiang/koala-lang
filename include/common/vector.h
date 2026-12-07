@@ -7,7 +7,6 @@
 #define _KOALA_VECTOR_H_
 
 #include "common.h"
-#include "mm.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -50,7 +49,7 @@ static inline void vector_fini(Vector *vec)
     vec->size = 0;
     vec->obj_size = 0;
     vec->_padding = 0;
-    mm_free(vec->objs);
+    free(vec->objs);
     vec->objs = NULL;
 }
 
@@ -66,7 +65,7 @@ static inline void vector_clear_to_end(Vector *vec, int index)
 /* Create a vector */
 static inline Vector *vector_create(int obj_size)
 {
-    Vector *vec = mm_alloc_obj_fast(vec);
+    Vector *vec = malloc(sizeof(*vec));
     vector_init(vec, obj_size);
     return vec;
 }
@@ -79,7 +78,7 @@ static inline void vector_destroy(Vector *vec)
 {
     if (!vec) return;
     vector_fini(vec);
-    mm_free(vec);
+    free(vec);
 }
 
 /* Get a vector size */

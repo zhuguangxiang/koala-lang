@@ -5,6 +5,7 @@
 
 #include "domtree.h"
 #include "cmd.h"
+#include "mm.h"
 
 #ifdef __cplusplus
 extern "C" {

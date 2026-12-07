@@ -14,6 +14,7 @@
 #include "log.h"
 #include "modobj.h"
 #include "not_impl.h"
+#include "str.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -242,7 +243,7 @@ static void _load_native(ModuleObject *mo, char *name, char *pkg_name)
     snprintf(libname, sizeof(libname), "lib%s%s", name, native_suffix());
 
     char *filename = NULL;
-    if (!str_equal(name, "koala")) filename = libname;
+    if (strcmp(name, "koala")) filename = libname;
 
     void *handle = dlopen(filename, RTLD_LAZY | RTLD_LOCAL);
     if (!handle) {
@@ -265,14 +266,14 @@ static void _load_native(ModuleObject *mo, char *name, char *pkg_name)
         if (!err) err = "unknown error";
         const char *libdesc = libname;
         if (!filename) libdesc = "the main program";
-        fprintf(stderr, "error: native library '%s' has no init function '%s': %s\n",
-                libdesc, buf, err);
+        fprintf(stderr, "error: native library '%s' has no init function '%s': %s\n", libdesc, buf,
+                err);
         _load_failed = 1;
         dlclose(handle);
         return;
     }
 
-    NativeLib *lib = mm_alloc_obj(lib);
+    NativeLib *lib = malloc(sizeof(*lib));
     lib->name = name;
     lib->handle = handle;
     stbl_init(&lib->symbols);
@@ -498,8 +499,8 @@ static Object *_load_module(char *path)
             itable.name = atom(kc->sval);
             itable.num_funcs = vector_size(&intf_entry->methods);
             itable.num_parents = vector_size(&intf_entry->parents);
-            itable.methods = mm_alloc(sizeof(Object *) * itable.num_funcs);
-            itable.parents = mm_alloc(sizeof(IntfTable *) * itable.num_parents);
+            itable.methods = malloc(sizeof(Object *) * itable.num_funcs);
+            itable.parents = malloc(sizeof(IntfTable *) * itable.num_parents);
             itable.tp = tp;
 
             uint16_t _idx = 0;
@@ -562,7 +563,7 @@ static Object *_load_module(char *path)
             if (!ann) continue;
             char *_name = klc_get_str(klc, ann->name_index);
 
-            if (str_equal(_name, "mock")) {
+            if (!strcmp(_name, "mock")) {
                 // Register the stub into the global mock registry. Like test/skip/bench,
                 // collection is unconditional; the stub is only *activated* in test mode
                 // when a module under test is loaded (definition-side substitution). This
@@ -574,8 +575,8 @@ static Object *_load_module(char *path)
                 continue;
             }
 
-            if (!str_equal(_name, "test") && !str_equal(_name, "should_panic") &&
-                !str_equal(_name, "skip") && !str_equal(_name, "bench"))
+            if (strcmp(_name, "test") && strcmp(_name, "should_panic") && strcmp(_name, "skip") &&
+                strcmp(_name, "bench"))
                 continue;
             Object *_co = vector_get(&mo->funcs, fn_item->code_index);
             ASSERT(_co && IS_CODE(_co));
@@ -584,24 +585,24 @@ static Object *_load_module(char *path)
             test_case.name = klc_get_str(klc, fn_item->name_index);
             test_case.co = _co;
 
-            if (str_equal(_name, "should_panic")) {
+            if (!strcmp(_name, "should_panic")) {
                 test_case.expect_panic = 1;
                 log_info("test '%s' expects panic", _name);
                 test_case.msg = klc_get_str(klc, ann->value_index);
-            } else if (str_equal(_name, "skip")) {
+            } else if (!strcmp(_name, "skip")) {
                 test_case.skipped = 1;
-            } else if (str_equal(_name, "bench")) {
+            } else if (!strcmp(_name, "bench")) {
                 test_case.is_bench = 1;
-                test_case.bench_config = mm_alloc_obj(test_case.bench_config);
+                test_case.bench_config = malloc(sizeof(BenchConfig));
                 test_case.bench_config->warmup = 0;
                 test_case.bench_config->runs = 1;
                 // parse params from ann->params
                 KlcAnnotParam *param;
                 vector_foreach(param, &ann->params) {
                     char *key = klc_get_str(klc, param->key_index);
-                    if (str_equal(key, "warmup") && param->which == 1) {
+                    if (!strcmp(key, "warmup") && param->which == 1) {
                         test_case.bench_config->warmup = (int)param->ival;
-                    } else if (str_equal(key, "runs") && param->which == 1) {
+                    } else if (!strcmp(key, "runs") && param->which == 1) {
                         test_case.bench_config->runs = (int)param->ival;
                     }
                 }
@@ -664,7 +665,7 @@ static Object *_load_module(char *path)
     // allocate global variables space
 
     if (mo->num_values > 0) {
-        mo->values = mm_alloc(sizeof(TValue) * mo->num_values);
+        mo->values = malloc(sizeof(TValue) * mo->num_values);
         for (uint32_t i = 0; i < mo->num_values; i++) {
             mo->values[i] = nil_value;
         }

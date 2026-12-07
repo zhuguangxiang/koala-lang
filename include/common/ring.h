@@ -7,7 +7,6 @@
 #define _KOALA_RING_H_
 
 #include "common.h"
-#include "mm.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -60,7 +59,7 @@ static inline void ring_fini(Ring *ring)
     ring->head = 0;
     ring->obj_size = 0;
     ring->_padding = 0;
-    mm_free(ring->objs);
+    free(ring->objs);
     ring->objs = NULL;
 }
 
@@ -74,7 +73,7 @@ static inline void ring_clear(Ring *ring)
 /* Create a ring */
 static inline Ring *ring_create(int obj_size)
 {
-    Ring *ring = mm_alloc_obj_fast(ring);
+    Ring *ring = malloc(sizeof(*ring));
     ring_init(ring, obj_size);
     return ring;
 }
@@ -84,7 +83,7 @@ static inline void ring_destroy(Ring *ring)
 {
     if (!ring) return;
     ring_fini(ring);
-    mm_free(ring);
+    free(ring);
 }
 
 /* Get a ring size */

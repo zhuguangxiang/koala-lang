@@ -114,7 +114,7 @@ void kl_init_type(TypeObject *tp)
     stbl_init(&tp->members);
 
     /* slots: allocate SLOT_MAX entries */
-    tp->slots = mm_alloc(sizeof(Object *) * SLOT_MAX);
+    tp->slots = calloc(1, sizeof(Object *) * SLOT_MAX);
     ASSERT(tp->slots);
 
     if (!(tp->flags & TP_FLAGS_HEAP)) {
@@ -158,14 +158,6 @@ Object *kl_new_instance(struct _TypeObject *tp)
     return obj;
 }
 
-void kl_free_instance(Object *obj)
-{
-    /* run the finalizer first: it releases native resources (fds, child processes) */
-    FreeFunc fini = OB_TYPE(obj)->_free;
-    if (fini) fini(obj);
-    mm_free(obj);
-}
-
 int kl_tp_add_field(TypeObject *tp, char *name, Object *field)
 {
     vector_push_back(&tp->fields, &field);
@@ -202,7 +194,7 @@ static TValue _type_fmt(TValue *self, TValue *args, int nargs)
 
     const char *s = kl_mo_path(tp->module);
 
-    if (str_equal(s, "std/builtin")) {
+    if (!strcmp(s, "std/builtin")) {
         buf_write_str(&fmt->buf, "<class '");
         buf_write_str(&fmt->buf, tp->name);
         buf_write_str(&fmt->buf, "'>");
@@ -222,7 +214,7 @@ static TValue _type_to_str(TValue *self, TValue *args, int nargs)
     TypeObject *tp = SELF_AS(type_type);
     const char *s = kl_mo_path(tp->module);
     Object *ret;
-    if (str_equal(s, "std/builtin")) {
+    if (!strcmp(s, "std/builtin")) {
         ret = kl_new_fmt_str("<class '%s'>", tp->name);
     } else {
         ret = kl_new_fmt_str("<class '%s.%s'>", s, tp->name);
@@ -235,7 +227,7 @@ static TValue _type_name(TValue *self, TValue *args, int nargs)
     TypeObject *tp = SELF_AS(type_type);
     const char *s = kl_mo_path(tp->module);
     Object *ret;
-    if (str_equal(s, "std/builtin")) {
+    if (!strcmp(s, "std/builtin")) {
         ret = kl_new_fmt_str("%s", tp->name);
     } else {
         ret = kl_new_fmt_str("%s.%s", s, tp->name);
@@ -307,15 +299,15 @@ static void type_clear(TypeObject *tp)
 {
     IntfTable *itab;
     vector_foreach_ptr(itab, &tp->itables) {
-        mm_free(itab->methods);
-        mm_free(itab->parents);
+        free(itab->methods);
+        free(itab->parents);
     }
     vector_fini(&tp->itables);
     vector_fini(&tp->fields);
     vector_fini(&tp->methods);
     stbl_fini(&tp->members);
     memset(&tp->members, 0, sizeof(tp->members));
-    mm_free(tp->slots);
+    free(tp->slots);
     tp->slots = NULL;
 }
 

@@ -7,6 +7,7 @@
 #include "atom.h"
 #include "cmd.h"
 #include "log.h"
+#include "mm.h"
 #include "opcode.h"
 
 #ifdef __cplusplus

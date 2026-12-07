@@ -236,7 +236,7 @@ Expr *call_arg_for_param(Vector *call_args, int index, const char *name);
 FuncSymbol *get_current_function(ParserState *ps);
 void check_mock_reference(ParserState *ps, FuncSymbol *callee, Loc loc);
 
-void init_parser(ParserModule *module);
+int init_parser(ParserModule *module);
 void fini_parser(ParserModule *module);
 
 void parse_stmt(ParserState *ps, Stmt *stmt);

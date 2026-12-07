@@ -4,6 +4,7 @@
  */
 
 #include "modobj.h"
+#include "str.h"
 
 #ifdef __cplusplus
 extern "C" {

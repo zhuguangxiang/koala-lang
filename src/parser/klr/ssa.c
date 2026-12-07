@@ -7,6 +7,7 @@
 #include "cmd.h"
 #include "ir.h"
 #include "log.h"
+#include "mm.h"
 #include "opt.h"
 
 /**

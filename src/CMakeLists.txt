@@ -65,6 +65,7 @@ set(COMMON_SOURCES
     common/atom.c
     common/log.c
     common/mm.c
+    common/str.c
     common/lldq.c
     common/wsdeque.c
     common/vector.c

@@ -28,7 +28,7 @@ typedef struct _Buffer {
 #define BUF(name) Buffer name = { 0, 0, NULL }
 
 /* Free a buffer. */
-#define FINI_BUF(name) mm_free((name).buf)
+#define FINI_BUF(name) free((name).buf)
 
 /* Init a buffer */
 #define INIT_BUF(name) memset(&(name), 0, sizeof(Buffer))

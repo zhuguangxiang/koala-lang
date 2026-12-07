@@ -7,7 +7,6 @@
 #define _KOALA_QUEUE_H_
 
 #include "list.h"
-#include "mm.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,7 +38,7 @@ static inline int queue_empty(Queue *que) { return list_empty(&que->head); }
 
 static inline void queue_push(Queue *que, void *data)
 {
-    QNode *node = mm_alloc_obj(node);
+    QNode *node = malloc(sizeof(*node));
     init_list(&node->entry);
     node->data = data;
     list_push_back(&que->head, &node->entry);
@@ -53,7 +52,7 @@ static inline void *queue_pop(Queue *que)
     list_remove(&node->entry);
     --que->count;
     void *data = node->data;
-    mm_free(node);
+    free(node);
     return data;
 }
 

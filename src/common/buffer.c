@@ -6,8 +6,8 @@
 #include "buffer.h"
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-#include "mm.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -40,7 +40,7 @@ static int expand(Buffer *self, int min)
     int newsize = grow_size(self->size, self->len + min);
 
     /* may grow in place; the new tail is not cleared */
-    char *newbuf = mm_realloc(self->buf, newsize);
+    char *newbuf = realloc(self->buf, newsize);
     if (!newbuf) return -1;
 
     self->buf = newbuf;
@@ -174,10 +174,7 @@ void escape_nstr(const char *s, int len, Buffer *buf)
     }
 }
 
-void escape_str(const char *s, Buffer *buf)
-{
-    escape_nstr(s, (int)strlen(s), buf);
-}
+void escape_str(const char *s, Buffer *buf) { escape_nstr(s, (int)strlen(s), buf); }
 
 /* Stack buffer size for fast path: avoids heap allocation for short formats */
 #define BUF_FMT_STACK_SIZE 256

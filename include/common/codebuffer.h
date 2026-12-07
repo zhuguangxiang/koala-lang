@@ -22,7 +22,7 @@ static inline void codebuf_init(CodeBuffer *cb)
 {
     cb->capacity = 128;
     cb->size = 0;
-    cb->data = (uint8_t *)mm_alloc(cb->capacity);
+    cb->data = mm_alloc(cb->capacity);
 }
 
 static inline void codebuf_fini(CodeBuffer *cb)
@@ -39,7 +39,7 @@ static inline void codebuf_reserve(CodeBuffer *cb, uint32_t more)
 
     while (cb->capacity < need) cb->capacity *= 2;
 
-    cb->data = (uint8_t *)mm_realloc(cb->data, cb->capacity);
+    cb->data = mm_realloc(cb->data, cb->capacity);
 }
 
 static inline void codebuf_put_u8(CodeBuffer *cb, uint8_t v)

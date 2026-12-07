@@ -77,6 +77,3 @@ func unwrap_early(a int?) int {
 func doubled(a int) = a * 2
 
 func main() {}
-
-// CHECK-NEXT: koala: compilation failed
-// CHECK-NOT: {{.}}

@@ -58,7 +58,6 @@ static TValue _queue_push(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 1);
     QueueObject *q = SELF_AS(queue_type);
-    /* `mm_alloc` aborts when out of memory, so the push cannot fail. */
     ring_push_back(&q->ring, &args[0]);
     return no_value;
 }

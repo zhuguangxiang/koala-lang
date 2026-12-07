@@ -773,7 +773,6 @@ static TValue _list_sort(TValue *self, TValue *args, int nargs)
     size_t n = list->end - list->start;
     if (n < 2) return no_value; /* empty / single: already sorted */
 
-    /* mm_alloc() takes an int, so this is the hard cap on the scratch buffer */
     if (n > (size_t)INT_MAX / sizeof(TValue)) {
         raise_exc_str("list is too large to sort");
         return error_value;
@@ -781,7 +780,7 @@ static TValue _list_sort(TValue *self, TValue *args, int nargs)
 
     bool reverse = kl_arg_bool(0);
     TValue *base = list->array + list->start;
-    TValue *tmp = mm_alloc((int)(n * sizeof(TValue)));
+    TValue *tmp = malloc((n * sizeof(TValue)));
     TValue ret = no_value;
 
     /* Bottom-up merge sort: O(n log n), stable, and no recursion to overflow. */
@@ -792,14 +791,14 @@ static TValue _list_sort(TValue *self, TValue *args, int nargs)
             ret = merge_runs(base + i, n1, n2, tmp + i, reverse);
             if (is_error(&ret)) {
                 /* a user __lt__ raised: the list is left partly reordered */
-                mm_free(tmp);
+                free(tmp);
                 return ret;
             }
         }
         memcpy(base, tmp, n * sizeof(TValue));
     }
 
-    mm_free(tmp);
+    free(tmp);
     return no_value;
 }
 

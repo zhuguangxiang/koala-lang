@@ -5,6 +5,7 @@
 
 #include "atom.h"
 #include "log.h"
+#include "mm.h"
 #include "opt.h"
 
 #ifdef __cplusplus
@@ -669,8 +670,7 @@ static KlrBasicBlock *_split_edge(KlrBasicBlock *pred, KlrBasicBlock *succ)
         }
     }
 
-    log_info("[COALESCE] Split critical edge %s -> %s", klr_block_name(pred),
-             klr_block_name(succ));
+    log_info("[COALESCE] Split critical edge %s -> %s", klr_block_name(pred), klr_block_name(succ));
     return mid;
 }
 
@@ -925,8 +925,7 @@ static void klr_coalesce_rewrite(KlrFunc *fn, KlrCoalesceContext *ctx)
         cls->lc = klr_build_local_var(&bldr, leader_val->ts, atom(lc_name));
 
         log_info("[COALESCE] Created local %s for class led by %s (%d members)",
-                 klr_value_name(cls->lc), klr_value_name(leader_val),
-                 vector_size(&cls->members));
+                 klr_value_name(cls->lc), klr_value_name(leader_val), vector_size(&cls->members));
     }
 
     /*

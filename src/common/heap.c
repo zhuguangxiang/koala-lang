@@ -4,6 +4,7 @@
  */
 
 #include "heap.h"
+#include <string.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -12,17 +13,14 @@ extern "C" {
 #define HEAP_INIT_CAPACITY 16
 
 /* Does value `a` belong above value `b` */
-static inline int heap_before(Heap *heap, int a, int b)
-{
-    return heap->cmp(a, b, heap->arg) < 0;
-}
+static inline int heap_before(Heap *heap, int a, int b) { return heap->cmp(a, b, heap->arg) < 0; }
 
 static void heap_grow(Heap *heap)
 {
     int capacity = heap->capacity ? heap->capacity * 2 : HEAP_INIT_CAPACITY;
-    int *data = mm_alloc(capacity * (int)sizeof(int));
+    int *data = malloc(capacity * (int)sizeof(int));
     if (heap->size > 0) memcpy(data, heap->data, heap->size * sizeof(int));
-    mm_free(heap->data);
+    free(heap->data);
     heap->data = data;
     heap->capacity = capacity;
 }

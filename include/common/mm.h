@@ -74,46 +74,12 @@ char *str_trim(char *s);
 /* find ch in reverse order */
 int mem_nrchr(char *s, int len, char ch);
 
-/* string split */
-int str_sep(char **str, char ch, char **out);
-
 /* string equal */
 static inline int str_equal(const char *s1, const char *s2)
 {
     // if (!s1 || !s2) return 0;
     if (s1 == s2) return 1;
     return !strcmp(s1, s2);
-}
-
-/* string to int64 */
-int64_t str_to_int(const char *buf, size_t len, int *ok);
-
-/* string to float64 */
-double str_to_float(const char *buf, size_t len, int *ok);
-
-static inline bool match_suffix(const char *name, const char *suffix)
-{
-    if (!name || !suffix) return false;
-
-    size_t name_len = strlen(name);
-    size_t suf_len = strlen(suffix);
-
-    // name is shorter, return false directly
-    if (name_len < suf_len) return false;
-
-    return !memcmp(name + (name_len - suf_len), suffix, suf_len);
-}
-
-static inline bool match_prefix(const char *name, const char *prefix)
-{
-    if (!name || !prefix) return false;
-
-    size_t pre_len = strlen(prefix);
-
-    // name is shorter, return false directly
-    if (strlen(name) < pre_len) return false;
-
-    return !memcmp(name, prefix, pre_len);
 }
 
 #ifdef __cplusplus

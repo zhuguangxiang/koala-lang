@@ -88,7 +88,7 @@ static int __item_entry_equal(void *n1, void *n2)
     return __const_equal(e1->data, e2->data);
 }
 
-static void __item_entry_free(void *obj, void *arg) { mm_free(obj); }
+static void __item_entry_free(void *obj, void *arg) { free(obj); }
 
 static unsigned int init_item_entry(ItemEntry *item, int type, KlcConst *data)
 {
@@ -124,7 +124,7 @@ static uint16_t __append(KlcFile *klc, int type, KlcConst *data)
     uint16_t index = vector_size(objs) - 1;
     ASSERT(index > 0);
 
-    ItemEntry *e = mm_alloc_obj(e);
+    ItemEntry *e = malloc(sizeof(*e));
     init_item_entry(e, type, data);
     e->index = index;
     int res = hashmap_put_absent(&klc->map, e);
@@ -141,8 +141,8 @@ static uint16_t __add_none(KlcFile *klc, int type)
     KlcConst k = { .type = KLC_CONST_NONE };
     uint16_t idx = __index(klc, type, &k);
     if (idx == 0) {
-        KlcConst *item = mm_alloc_obj(item);
-        item->type = KLC_CONST_NONE;
+        KlcConst *item = malloc(sizeof(*item));
+        *item = k;
         idx = __append(klc, type, item);
     }
     return idx;
@@ -153,9 +153,8 @@ static uint16_t __add_bool(KlcFile *klc, int val, int type)
     KlcConst k = { .type = KLC_CONST_BOOL, .ival = val };
     uint16_t idx = __index(klc, type, &k);
     if (idx == 0) {
-        KlcConst *item = mm_alloc_obj(item);
-        item->type = KLC_CONST_BOOL;
-        item->ival = val;
+        KlcConst *item = malloc(sizeof(*item));
+        *item = k;
         idx = __append(klc, type, item);
     }
     return idx;
@@ -179,12 +178,8 @@ static uint16_t __add_int(KlcFile *klc, uint64_t val, int sign, int width, int t
 
     uint16_t idx = __index(klc, type, &k);
     if (idx == 0) {
-        KlcConst *item = mm_alloc_obj(item);
-        item->type = KLC_CONST_INT;
-        item->sign = sign;
-        item->len = width;
-        item->ival = val;
-        item->type_info = ti;
+        KlcConst *item = malloc(sizeof(*item));
+        *item = k;
         idx = __append(klc, type, item);
     }
     return idx;
@@ -201,11 +196,8 @@ static uint16_t __add_float(KlcFile *klc, double val, int width, int ti, int cty
 
     uint16_t idx = __index(klc, pool, &k);
     if (idx == 0) {
-        KlcConst *item = mm_alloc_obj(item);
-        item->type = ctype;
-        item->len = width;
-        item->fval = val;
-        item->type_info = ti;
+        KlcConst *item = malloc(sizeof(*item));
+        *item = k;
         idx = __append(klc, pool, item);
     }
     return idx;
@@ -219,10 +211,8 @@ static uint16_t __add_str(KlcFile *klc, char *s, int len, int type)
     KlcConst k = { .type = _type, .len = len, .sval = _s };
     uint16_t idx = __index(klc, type, &k);
     if (idx == 0) {
-        KlcConst *item = mm_alloc_obj(item);
-        item->type = _type;
-        item->len = len;
-        item->sval = _s;
+        KlcConst *item = malloc(sizeof(*item));
+        *item = k;
         idx = __append(klc, type, item);
     }
     return idx;
@@ -233,11 +223,12 @@ static uint16_t __add_bytes(KlcFile *klc, char *s, int len, int type)
     KlcConst k = { .type = KLC_CONST_BYTES, .len = len, .sval = s };
     uint16_t idx = __index(klc, type, &k);
     if (idx == 0) {
-        KlcConst *item = mm_alloc_obj(item);
-        item->type = KLC_CONST_BYTES;
-        item->len = len;
+        KlcConst *item = malloc(sizeof(*item));
+        *item = k;
         /* callers borrow the string (AST literal / mach pool); the const owns a copy */
-        item->sval = str_ndup(s, len);
+        item->sval = malloc(len + 1);
+        memcpy(item->sval, s, len);
+        item->sval[len] = '\0';
         idx = __append(klc, type, item);
     }
     return idx;
@@ -273,10 +264,8 @@ uint16_t klc_add_utf8(KlcFile *klc, char *s, int len)
     KlcConst k = { .type = type, .len = len, .sval = _s };
     uint16_t idx = __index(klc, ITEM_CONST, &k);
     if (idx == 0) {
-        KlcConst *item = mm_alloc_obj(item);
-        item->type = type;
-        item->len = len;
-        item->sval = _s;
+        KlcConst *item = malloc(sizeof(*item));
+        *item = k;
         idx = __append(klc, ITEM_CONST, item);
     }
     return idx;
@@ -290,7 +279,7 @@ uint16_t klc_add_bytes(KlcFile *klc, char *s, int len)
 uint16_t klc_add_code(KlcFile *klc, char *name, int flags, uint16_t num_locals,
                       uint16_t max_call_args, uint32_t start_pc, uint32_t num_insns)
 {
-    KlcCode *code = mm_alloc_obj(code);
+    KlcCode *code = malloc(sizeof(*code));
     uint32_t name_index = klc_add_rt_str(klc, name, strlen(name));
     code->name_index = name_index;
     code->flags = (uint16_t)flags;
@@ -342,15 +331,13 @@ uint16_t klc_add_rt_bytes(KlcFile *klc, char *s, int len)
 
 uint16_t klc_add_rt_tuple(KlcFile *klc, Vector *list)
 {
-    KlcConst *item = mm_alloc_obj(item);
     int size = vector_size(list);
+    int type = KLC_CONST_TUPLE;
     if (size <= 255) {
-        item->type = KLC_CONST_SHORT_TUPLE;
-    } else {
-        item->type = KLC_CONST_TUPLE;
+        type = KLC_CONST_SHORT_TUPLE;
     }
-    item->len = size;
-    item->val = list;
+    KlcConst *item = malloc(sizeof(*item));
+    *item = (KlcConst){ .type = type, .len = size, .val = list };
 
     Vector *objs = klc->objs + ITEM_RT_CONST;
     vector_push_back(objs, &item);
@@ -367,10 +354,8 @@ uint16_t klc_add_rt_range(KlcFile *klc, Vector *list)
 
     uint16_t idx = __index(klc, ITEM_RT_CONST, &key);
     if (idx == 0) {
-        KlcConst *item = mm_alloc_obj(item);
-        item->type = KLC_CONST_RANGE;
-        item->len = len;
-        item->val = list;
+        KlcConst *item = malloc(sizeof(*item));
+        *item = key;
         idx = __append(klc, ITEM_RT_CONST, item);
     }
     return idx;
@@ -383,10 +368,8 @@ uint16_t klc_add_rt_slice(KlcFile *klc, Vector *list)
 
     uint16_t idx = __index(klc, ITEM_RT_CONST, &key);
     if (idx == 0) {
-        KlcConst *item = mm_alloc_obj(item);
-        item->type = KLC_CONST_SLICE;
-        item->len = len;
-        item->val = list;
+        KlcConst *item = malloc(sizeof(*item));
+        *item = key;
         idx = __append(klc, ITEM_RT_CONST, item);
     }
     return idx;
@@ -394,15 +377,13 @@ uint16_t klc_add_rt_slice(KlcFile *klc, Vector *list)
 
 uint16_t klc_add_rt_list(KlcFile *klc, Vector *list)
 {
-    KlcConst *item = mm_alloc_obj(item);
     int size = vector_size(list);
+    int type = KLC_CONST_LIST;
     if (size <= 255) {
-        item->type = KLC_CONST_SHORT_LIST;
-    } else {
-        item->type = KLC_CONST_LIST;
+        type = KLC_CONST_SHORT_LIST;
     }
-    item->len = size;
-    item->val = list;
+    KlcConst *item = malloc(sizeof(*item));
+    *item = (KlcConst){ .type = type, .len = size, .val = list };
 
     Vector *objs = klc->objs + ITEM_RT_CONST;
     vector_push_back(objs, &item);
@@ -419,11 +400,8 @@ uint16_t klc_add_rt_dict(KlcFile *klc, Vector *list)
      * into one const entry: every loadk site needs its own template object.
      * `list` holds pairwise uint16_t const indices (k0, v0, k1, v1, ...).
      */
-    KlcConst *item = mm_alloc_obj(item);
-    int size = vector_size(list);
-    item->type = KLC_CONST_DICT;
-    item->len = size;
-    item->val = list;
+    KlcConst *item = malloc(sizeof(*item));
+    *item = (KlcConst){ .type = KLC_CONST_DICT, .len = vector_size(list), .val = list };
 
     Vector *objs = klc->objs + ITEM_RT_CONST;
     vector_push_back(objs, &item);
@@ -435,7 +413,7 @@ uint16_t klc_add_rt_dict(KlcFile *klc, Vector *list)
 
 void klc_add_import(KlcFile *klc, int kind, char *ns, char *kls, char *sym, int slot_index)
 {
-    KlcImport *imp = mm_alloc_obj(imp);
+    KlcImport *imp = malloc(sizeof(*imp));
     imp->kind = kind;
     imp->ns_index = klc_add_rt_str(klc, ns, strlen(ns));
     if (kls) {
@@ -456,9 +434,10 @@ void klc_add_link(KlcFile *klc, char *path)
 
 void klc_add_bytecodes(KlcFile *klc, uint32_t size, uint8_t *codes)
 {
-    KlcByteCode *bc = mm_alloc_obj(bc);
+    KlcByteCode *bc = malloc(sizeof(*bc));
     bc->size = size;
-    bc->codes = codes;
+    bc->codes = malloc(size);
+    memcpy(bc->codes, codes, size);
     vector_push_back(klc->objs + ITEM_BYTECODE, &bc);
 }
 
@@ -468,7 +447,7 @@ KlcVar *klc_add_var(KlcFile *klc, char *name, char *type, uint16_t index, int fl
     uint16_t name_index = klc_add_str(klc, name, len);
     len = strlen(type);
     uint16_t type_index = klc_add_str(klc, type, len);
-    KlcVar *var = mm_alloc_obj(var);
+    KlcVar *var = malloc(sizeof(*var));
     var->flags = flags;
     var->name_index = name_index;
     var->type_index = type_index;
@@ -551,7 +530,7 @@ static KlcFunc *new_func(KlcFile *klc, char *name, char *ret_type, int flags)
     uint16_t name_index = klc_add_str(klc, name, len);
     len = ret_type ? strlen(ret_type) : 0;
     uint16_t ret_index = klc_add_str(klc, ret_type, len);
-    KlcFunc *fn = mm_alloc_obj(fn);
+    KlcFunc *fn = malloc(sizeof(*fn));
     fn->filp = klc;
     fn->flags = flags;
     fn->name_index = name_index;
@@ -582,7 +561,7 @@ int klc_func_add_arg(KlcFunc *fn, char *name, char *type, uint16_t index)
     uint16_t name_index = klc_add_str(klc, name, len);
     len = strlen(type);
     uint16_t type_index = klc_add_str(klc, type, len);
-    KlcArgument *arg = mm_alloc_obj(arg);
+    KlcArgument *arg = malloc(sizeof(*arg));
     arg->name_index = name_index;
     arg->type_index = type_index;
     arg->const_index = index;
@@ -595,8 +574,10 @@ KlcTypeParam *klc_func_add_tp(KlcFunc *fn, char *name)
     KlcFile *klc = fn->filp;
     int len = strlen(name);
     uint16_t name_index = klc_add_str(klc, name, len);
-    KlcTypeParam *tp = mm_alloc_obj(tp);
+    KlcTypeParam *tp = malloc(sizeof(*tp));
     tp->name_index = name_index;
+    tp->which = 0;
+    tp->dfl_index = 0;
 
     vector_init(&tp->bounds, sizeof(uint16_t));
     uint16_t empty_index = 0;
@@ -621,7 +602,7 @@ int klc_func_add_ann(KlcFunc *fn, char *name, char *key, char *value)
     len = value ? strlen(value) : 0;
     uint16_t value_index = value ? klc_add_str(klc, value, len) : 0;
 
-    KlcAnnot *ann = mm_alloc_obj(ann);
+    KlcAnnot *ann = malloc(sizeof(*ann));
     ann->name_index = name_index;
     ann->key_index = key_index;
     ann->value_index = value_index;
@@ -644,7 +625,7 @@ int klc_func_add_ann_param(KlcFunc *fn, KlcAnnot *ann, char *key, int which, int
         sval_index = klc_add_str(klc, sval, len);
     }
 
-    KlcAnnotParam *param = mm_alloc_obj(param);
+    KlcAnnotParam *param = malloc(sizeof(*param));
     param->key_index = key_index;
     param->which = which;
     param->ival = ival;
@@ -657,7 +638,7 @@ KlcKlass *klc_add_klass(KlcFile *klc, char *name, int flags)
 {
     int len = strlen(name);
     uint16_t name_index = klc_add_str(klc, name, len);
-    KlcKlass *kls = mm_alloc_obj(kls);
+    KlcKlass *kls = malloc(sizeof(*kls));
     kls->filp = klc;
     kls->flags = flags;
     kls->name_index = name_index;
@@ -690,9 +671,11 @@ KlcKlass *klc_add_klass(KlcFile *klc, char *name, int flags)
 KlcTypeParam *klc_klass_add_tp(KlcKlass *kls, char *name)
 {
     KlcFile *klc = kls->filp;
-    KlcTypeParam *tp = mm_alloc_obj(tp);
+    KlcTypeParam *tp = malloc(sizeof(*tp));
     int len = strlen(name);
     tp->name_index = klc_add_str(klc, name, len);
+    tp->which = 0;
+    tp->dfl_index = 0;
 
     vector_init(&tp->bounds, sizeof(uint16_t));
     uint16_t empty_index = 0;
@@ -717,7 +700,7 @@ KlcVar *klc_klass_add_field(KlcKlass *kls, char *name, char *type, int flags)
     uint16_t name_index = klc_add_str(klc, name, len);
     len = strlen(type);
     uint16_t type_index = klc_add_str(klc, type, len);
-    KlcVar *var = mm_alloc_obj(var);
+    KlcVar *var = malloc(sizeof(*var));
     var->flags = flags;
     var->name_index = name_index;
     var->type_index = type_index;
@@ -729,7 +712,7 @@ KlcVar *klc_klass_add_field(KlcKlass *kls, char *name, char *type, int flags)
 KlcIntfEntry *klc_klass_add_intf_entry(KlcKlass *kls)
 {
     KlcFile *klc = kls->filp;
-    KlcIntfEntry *entry = mm_alloc_obj(entry);
+    KlcIntfEntry *entry = malloc(sizeof(*entry));
     entry->name_index = 0;
     vector_init(&entry->methods, sizeof(uint16_t));
     vector_init(&entry->parents, sizeof(uint16_t));
@@ -739,7 +722,7 @@ KlcIntfEntry *klc_klass_add_intf_entry(KlcKlass *kls)
 
 KlcEnum *klc_add_enum(KlcFile *klc, char *name)
 {
-    KlcEnum *enm = mm_alloc_obj(enm);
+    KlcEnum *enm = malloc(sizeof(*enm));
     enm->name_index = klc_add_str(klc, name, strlen(name));
     vector_init_ptr(&enm->mbrs);
     vector_push_back(klc->objs + ITEM_ENUM, &enm);
@@ -748,7 +731,7 @@ KlcEnum *klc_add_enum(KlcFile *klc, char *name)
 
 void klc_enum_add_value(KlcEnum *enm, uint16_t name_index, int64_t value)
 {
-    KlcEnumValue *member = mm_alloc_obj(member);
+    KlcEnumValue *member = malloc(sizeof(*member));
     member->name_index = name_index;
     member->value = value;
     vector_push_back(&enm->mbrs, &member);
@@ -1257,8 +1240,9 @@ static void read_const(KlcFile *klc, Vector *vec)
 
     type = 0;
     read_uint8(klc, (uint8_t *)&type);
-    item = mm_alloc_obj(item);
-    item->type = type;
+    item = malloc(sizeof(*item));
+    /* the switch below only fills the fields of the active case */
+    *item = (KlcConst){ .type = type };
     vector_push_back(vec, &item);
 
     switch (type) {
@@ -1338,12 +1322,12 @@ static void read_const(KlcFile *klc, Vector *vec)
         case KLC_CONST_UTF8: {
             len = 0;
             read_uint32(klc, (uint32_t *)&len);
-            sval = mm_alloc_fast(len + 1);
+            sval = malloc(len + 1);
             read_bytes(klc, (uint8_t *)sval, len);
             sval[len] = 0;
             item->len = len;
             item->sval = (len <= 0 ? "" : atom_nstr(sval, len));
-            mm_free(sval);
+            free(sval);
             break;
         }
         case KLC_CONST_SHORT_TUPLE:
@@ -1393,7 +1377,7 @@ static void read_const(KlcFile *klc, Vector *vec)
         case KLC_CONST_BYTES: {
             len = 0;
             read_uint32(klc, (uint32_t *)&len);
-            char *sval = mm_alloc_fast(len + 1);
+            char *sval = malloc(len + 1);
             read_bytes(klc, (uint8_t *)sval, len);
             sval[len] = 0;
             item->len = len;
@@ -1423,7 +1407,7 @@ static void read_vars(KlcFile *klc, Vector *vec)
 
     KlcVar *var;
     for (int i = 0; i < size; i++) {
-        var = mm_alloc_obj(var);
+        var = malloc(sizeof(*var));
         vector_push_back(vec, &var);
         read_uint16(klc, &var->flags);
         read_uint16(klc, &var->name_index);
@@ -1439,7 +1423,7 @@ static void read_args(KlcFile *klc, Vector *vec)
 
     KlcArgument *arg;
     for (int i = 0; i < size; i++) {
-        arg = mm_alloc_obj(arg);
+        arg = malloc(sizeof(*arg));
         vector_push_back(vec, &arg);
         read_uint16(klc, &arg->name_index);
         read_uint16(klc, &arg->type_index);
@@ -1455,7 +1439,7 @@ static void read_tps(KlcFile *klc, Vector *vec)
     int bsize = 0;
     KlcTypeParam *tp;
     for (int i = 0; i < size; i++) {
-        tp = mm_alloc_obj(tp);
+        tp = malloc(sizeof(*tp));
         vector_init(&tp->bounds, sizeof(uint16_t));
         uint16_t empty_index = 0;
         vector_push_back(&tp->bounds, &empty_index);
@@ -1480,7 +1464,7 @@ static void read_anns(KlcFile *klc, Vector *vec)
 
     KlcAnnot *ann;
     for (int i = 0; i < size; i++) {
-        ann = mm_alloc_obj(ann);
+        ann = malloc(sizeof(*ann));
         vector_init_ptr(&ann->params);
         vector_push_back(vec, &ann);
         read_uint16(klc, &ann->name_index);
@@ -1490,7 +1474,9 @@ static void read_anns(KlcFile *klc, Vector *vec)
         int param_size = 0;
         read_uint8(klc, (uint8_t *)&param_size);
         for (int j = 0; j < param_size; j++) {
-            KlcAnnotParam *param = mm_alloc_obj(param);
+            KlcAnnotParam *param = malloc(sizeof(*param));
+            param->ival = 0;
+            param->sval_index = 0;
             read_uint16(klc, &param->key_index);
             read_uint8(klc, &param->which);
             if (param->which == 1) {
@@ -1550,7 +1536,7 @@ static void read_intf_table(KlcFile *klc, Vector *vec)
 
     KlcIntfEntry *entry;
     for (int i = 0; i < size; i++) {
-        entry = mm_alloc_obj(entry);
+        entry = malloc(sizeof(*entry));
         vector_init(&entry->methods, sizeof(uint16_t));
         vector_init(&entry->parents, sizeof(uint16_t));
         vector_push_back(vec, &entry);
@@ -1582,7 +1568,8 @@ static void read_funcs(KlcFile *klc, Vector *vec)
 
     KlcFunc *fn;
     for (int i = 0; i < size; i++) {
-        fn = mm_alloc_obj(fn);
+        fn = malloc(sizeof(*fn));
+        fn->filp = klc;
         vector_init_ptr(&fn->args);
         vector_init_ptr(&fn->tps);
         vector_init_ptr(&fn->anns);
@@ -1609,7 +1596,8 @@ static void read_classes(KlcFile *klc, Vector *vec)
 
     KlcKlass *kls;
     for (int i = 0; i < size; i++) {
-        kls = mm_alloc_obj(kls);
+        kls = malloc(sizeof(*kls));
+        kls->filp = klc;
         vector_init_ptr(&kls->tps);
         vector_init_ptr(&kls->anns);
         vector_init(&kls->bases, sizeof(uint16_t));
@@ -1654,7 +1642,7 @@ static void read_imports(KlcFile *klc, Vector *vec)
 
     KlcImport *imp;
     for (int i = 0; i < size; i++) {
-        imp = mm_alloc_obj(imp);
+        imp = malloc(sizeof(*imp));
         vector_push_back(vec, &imp);
         read_uint8(klc, &imp->kind);
         read_uint16(klc, &imp->ns_index);
@@ -1683,7 +1671,7 @@ static void read_codes(KlcFile *klc, Vector *vec)
 
     KlcCode *code;
     for (int i = 0; i < size; i++) {
-        code = mm_alloc_obj(code);
+        code = malloc(sizeof(*code));
         vector_push_back(vec, &code);
         read_uint16(klc, &code->name_index);
         read_uint16(klc, &code->flags);
@@ -1701,10 +1689,10 @@ static void read_bytecodes(KlcFile *klc, Vector *vec)
 
     KlcByteCode *bc;
     for (int i = 0; i < size; i++) {
-        bc = mm_alloc_obj(bc);
+        bc = malloc(sizeof(*bc));
         vector_push_back(vec, &bc);
         read_uint32(klc, &bc->size);
-        uint8_t *data = mm_alloc(bc->size);
+        uint8_t *data = malloc(bc->size);
         fread(data, 1, bc->size, klc->filp);
         bc->codes = data;
     }
@@ -1734,7 +1722,7 @@ static void read_lineinfos(KlcFile *klc, Vector *vec)
 
     KlcLineInfo *info;
     for (int i = 0; i < size; i++) {
-        info = mm_alloc_obj(info);
+        info = malloc(sizeof(*info));
         vector_push_back(vec, &info);
         read_uint32(klc, &info->pc);
         read_uint32(klc, &info->line);
@@ -1750,7 +1738,7 @@ static void read_inline_sites(KlcFile *klc, Vector *vec)
     read_uint32(klc, &size);
 
     for (uint32_t i = 0; i < size; i++) {
-        KlcInlineSite *item = mm_alloc_obj(item);
+        KlcInlineSite *item = malloc(sizeof(*item));
         vector_push_back(vec, &item);
         read_uint16(klc, &item->func_index);
         read_uint16(klc, &item->file_index);
@@ -1765,7 +1753,7 @@ static void read_inline_pcs(KlcFile *klc, Vector *vec)
     read_uint32(klc, &size);
 
     for (uint32_t i = 0; i < size; i++) {
-        KlcInlinePc *item = mm_alloc_obj(item);
+        KlcInlinePc *item = malloc(sizeof(*item));
         vector_push_back(vec, &item);
         read_uint32(klc, &item->pc);
         read_uint32(klc, &item->site);
@@ -1778,7 +1766,7 @@ static void read_enum_mbrs(KlcFile *klc, Vector *vec)
     read_uint16(klc, &member_count);
 
     for (uint16_t j = 0; j < member_count; j++) {
-        KlcEnumValue *member = mm_alloc_obj(member);
+        KlcEnumValue *member = malloc(sizeof(*member));
         vector_push_back(vec, &member);
         uint16_t name_index = 0;
         read_uint16(klc, &name_index);
@@ -1795,7 +1783,7 @@ static void read_enums(KlcFile *klc, Vector *vec)
     read_uint16(klc, &size);
 
     for (uint16_t i = 0; i < size; i++) {
-        KlcEnum *enm = mm_alloc_obj(enm);
+        KlcEnum *enm = malloc(sizeof(*enm));
         vector_push_back(vec, &enm);
         read_uint16(klc, &enm->name_index);
         vector_init_ptr(&enm->mbrs);
@@ -1825,7 +1813,8 @@ KlcFile *read_klc_file(char *path, int rt)
     FILE *fp = fopen(path, "r");
     if (!fp) return NULL;
 
-    KlcFile *klc = mm_alloc_obj(klc);
+    KlcFile *klc = malloc(sizeof(*klc));
+    klc->path = path;
     klc->filp = fp;
     hashmap_init(&klc->map, __item_entry_equal);
     void *empty = NULL;
@@ -1918,7 +1907,7 @@ static void fini_consts(Vector *vec)
         if (!item) continue;
         switch (item->type) {
             case KLC_CONST_BYTES:
-                mm_free(item->sval);
+                free(item->sval);
                 break;
             case KLC_CONST_SHORT_TUPLE:
             case KLC_CONST_SHORT_LIST:
@@ -1933,7 +1922,7 @@ static void fini_consts(Vector *vec)
             default:
                 break;
         }
-        mm_free(item);
+        free(item);
     }
 
     vector_fini(vec);
@@ -1944,7 +1933,7 @@ static void fini_vars(Vector *vec)
     KlcVar *item;
     vector_foreach(item, vec) {
         if (!item) continue;
-        mm_free(item);
+        free(item);
     }
 
     vector_fini(vec);
@@ -1955,7 +1944,7 @@ static void fini_func(KlcFunc *fn)
     KlcArgument *arg;
     vector_foreach(arg, &fn->args) {
         if (!arg) continue;
-        mm_free(arg);
+        free(arg);
     }
     vector_fini(&fn->args);
 
@@ -1963,18 +1952,18 @@ static void fini_func(KlcFunc *fn)
     vector_foreach(tp, &fn->tps) {
         if (!tp) continue;
         vector_fini(&tp->bounds);
-        mm_free(tp);
+        free(tp);
     }
     vector_fini(&fn->tps);
 
     KlcAnnot *ann;
     vector_foreach(ann, &fn->anns) {
         if (!ann) continue;
-        mm_free(ann);
+        free(ann);
     }
     vector_fini(&fn->anns);
 
-    mm_free(fn);
+    free(fn);
 }
 
 static void fini_funcs(Vector *vec)
@@ -1994,14 +1983,14 @@ static void fini_klass(KlcKlass *kls)
     vector_foreach(tp, &kls->tps) {
         if (!tp) continue;
         vector_fini(&tp->bounds);
-        mm_free(tp);
+        free(tp);
     }
     vector_fini(&kls->tps);
 
     KlcAnnot *ann;
     vector_foreach(ann, &kls->anns) {
         if (!ann) continue;
-        mm_free(ann);
+        free(ann);
     }
     vector_fini(&kls->anns);
 
@@ -2014,14 +2003,14 @@ static void fini_klass(KlcKlass *kls)
         if (!intf) continue;
         vector_fini(&intf->methods);
         vector_fini(&intf->parents);
-        mm_free(intf);
+        free(intf);
     }
     vector_fini(&kls->intf_table);
 
     KlcVar *field;
     vector_foreach(field, &kls->fields) {
         if (!field) continue;
-        mm_free(field);
+        free(field);
     }
     vector_fini(&kls->fields);
 
@@ -2032,7 +2021,7 @@ static void fini_klass(KlcKlass *kls)
     }
     vector_fini(&kls->methods);
 
-    mm_free(kls);
+    free(kls);
 }
 
 static void fini_klasses(Vector *vec)
@@ -2051,7 +2040,7 @@ static void fini_imports(Vector *vec)
     KlcImport *item;
     vector_foreach(item, vec) {
         if (!item) continue;
-        mm_free(item);
+        free(item);
     }
 
     vector_fini(vec);
@@ -2064,7 +2053,7 @@ static void fini_codes(Vector *vec)
     KlcCode *item;
     vector_foreach(item, vec) {
         if (!item) continue;
-        mm_free(item);
+        free(item);
     }
 
     vector_fini(vec);
@@ -2075,8 +2064,8 @@ static void fini_bytecodes(Vector *vec)
     KlcByteCode *item;
     vector_foreach(item, vec) {
         if (!item) continue;
-        mm_free(item->codes);
-        mm_free(item);
+        free(item->codes);
+        free(item);
     }
 
     vector_fini(vec);
@@ -2087,7 +2076,7 @@ static void fini_lineinfo(Vector *vec)
     KlcLineInfo *item;
     vector_foreach(item, vec) {
         if (!item) continue;
-        mm_free(item);
+        free(item);
     }
 
     vector_fini(vec);
@@ -2100,10 +2089,10 @@ static void fini_enums(Vector *vec)
         if (!enm) continue;
         KlcEnumValue *member;
         vector_foreach(member, &enm->mbrs) {
-            if (member) mm_free(member);
+            if (member) free(member);
         }
         vector_fini(&enm->mbrs);
-        mm_free(enm);
+        free(enm);
     }
     vector_fini(vec);
 }
@@ -2132,7 +2121,7 @@ void fini_klc_file(KlcFile *klc)
 void free_klc_file(KlcFile *klc)
 {
     fini_klc_file(klc);
-    mm_free(klc);
+    free(klc);
 }
 
 KlcConst *klc_get_const(KlcFile *klc, uint16_t index)
@@ -2167,7 +2156,7 @@ uint32_t klc_get_bytecodes(KlcFile *klc, uint8_t **codes)
     KlcByteCode *item;
     vector_foreach(item, vec) {
         if (!item) continue;
-        uint8_t *data = mm_alloc(item->size);
+        uint8_t *data = malloc(item->size);
         memcpy(data, item->codes, item->size);
         *codes = data;
         return item->size;
@@ -2180,7 +2169,7 @@ void klc_add_lineinfo(KlcFile *klc, uint32_t pc, uint32_t line, uint16_t col, ch
     ASSERT(filename);
     Vector *vec = klc->objs + ITEM_LINEINFO;
     uint16_t name_index = klc_add_str(klc, filename, strlen(filename));
-    KlcLineInfo *info = mm_alloc_obj(info);
+    KlcLineInfo *info = malloc(sizeof(*info));
     info->pc = pc;
     info->line = line;
     info->col = col;
@@ -2192,7 +2181,7 @@ uint32_t klc_add_inline_site(KlcFile *klc, char *func_name, char *filename, uint
                              uint32_t parent)
 {
     Vector *vec = klc->objs + ITEM_INLINE_SITE;
-    KlcInlineSite *site = mm_alloc_obj(site);
+    KlcInlineSite *site = malloc(sizeof(*site));
     site->func_index = klc_add_str(klc, func_name, strlen(func_name));
     site->file_index = filename ? klc_add_str(klc, filename, strlen(filename)) : 0;
     site->line = line;
@@ -2203,7 +2192,7 @@ uint32_t klc_add_inline_site(KlcFile *klc, char *func_name, char *filename, uint
 
 void klc_add_inline_pc(KlcFile *klc, uint32_t pc, uint32_t site)
 {
-    KlcInlinePc *item = mm_alloc_obj(item);
+    KlcInlinePc *item = malloc(sizeof(*item));
     item->pc = pc;
     item->site = site;
     vector_push_back(klc->objs + ITEM_INLINE_PC, &item);

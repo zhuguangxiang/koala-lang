@@ -27,10 +27,10 @@ int __maybe_expand(Vector *vec, int extra)
 
     while (cap < size) cap <<= 1;
 
-    void *objs = mm_alloc(cap * vec->obj_size);
+    void *objs = malloc(cap * vec->obj_size);
     if (vec->objs) {
         memcpy(objs, vec->objs, vec->size * vec->obj_size);
-        mm_free(vec->objs);
+        free(vec->objs);
     }
 
     vec->objs = (char *)objs;

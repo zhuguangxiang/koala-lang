@@ -25,6 +25,7 @@
 
 #include "cmd.h"
 #include "log.h"
+#include "mm.h"
 #include "opt.h"
 #include "queue.h"
 

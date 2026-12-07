@@ -1311,7 +1311,8 @@ static int do_propagate(KlrInsn *insn, KlrFunc *fn)
                         if (type_is_any_or_opt_any(insn->ts)) {
                             // cast int to any(any?)
                             v = src;
-                        } else if (insn->ts->kind == TYPE_FLOAT || insn->ts->kind == TYPE_BFLOAT16) {
+                        } else if (insn->ts->kind == TYPE_FLOAT ||
+                                   insn->ts->kind == TYPE_BFLOAT16) {
                             v = klr_const_float(f, insn->ts, fn->module);
                         } else {
                             int sign = insn->ts->int_flt_info.sign;
@@ -1336,7 +1337,8 @@ static int do_propagate(KlrInsn *insn, KlrFunc *fn)
                         if (type_is_any_or_opt_any(insn->ts)) {
                             // cast uint to any(any?)
                             v = src;
-                        } else if (insn->ts->kind == TYPE_FLOAT || insn->ts->kind == TYPE_BFLOAT16) {
+                        } else if (insn->ts->kind == TYPE_FLOAT ||
+                                   insn->ts->kind == TYPE_BFLOAT16) {
                             v = klr_const_float(f, insn->ts, fn->module);
                         } else {
                             int sign = insn->ts->int_flt_info.sign;
@@ -1362,7 +1364,8 @@ static int do_propagate(KlrInsn *insn, KlrFunc *fn)
                         if (type_is_any_or_opt_any(insn->ts)) {
                             // cast float to any(any?)
                             v = src;
-                        } else if (insn->ts->kind == TYPE_FLOAT || insn->ts->kind == TYPE_BFLOAT16) {
+                        } else if (insn->ts->kind == TYPE_FLOAT ||
+                                   insn->ts->kind == TYPE_BFLOAT16) {
                             v = klr_const_float(f, insn->ts, fn->module);
                         } else {
                             int sign = insn->ts->int_flt_info.sign;
@@ -1436,15 +1439,15 @@ static int do_const_range_fold(KlrInsn *insn, KlrFunc *fn)
     switch (op) {
         case OP_GET_FIELD: {
             KlrValue *fld = insn_oper_value(insn, 1);
-            if (str_equal(fld->name, "start")) {
+            if (!strcmp(fld->name, "start")) {
                 KlrValue *start = vector_at(list, 0);
                 replace_all_uses_with(start, (KlrValue *)insn);
                 log_info("fold range start field access to const value.");
-            } else if (str_equal(fld->name, "end")) {
+            } else if (!strcmp(fld->name, "end")) {
                 KlrValue *stop = vector_at(list, 1);
                 replace_all_uses_with(stop, (KlrValue *)insn);
                 log_info("fold range stop field access to const value.");
-            } else if (str_equal(fld->name, "step")) {
+            } else if (!strcmp(fld->name, "step")) {
                 KlrValue *step = vector_at(list, 2);
                 replace_all_uses_with(step, (KlrValue *)insn);
                 log_info("fold range step field access to const value.");

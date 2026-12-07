@@ -7,7 +7,7 @@ func main() {
     print(s.len())
     print("".len())
     print("a".len())
-    // print("汉字".len())
+    print("汉字".len())
 
     // empty
     print("".empty())
@@ -18,7 +18,7 @@ func main() {
     print(s[6])
     print(s[10])
     print(s[-2])
-    // print("汉字"[1])
+    print("汉字"[1])
 
     // __getslice__
     print(s[0:5])
@@ -33,7 +33,7 @@ func main() {
     print(s.index("o"))
     print(s.index("o", 5))
     print(s.index("xyz"))
-    // print("汉x字".index("字"))
+    print("汉x字".index("字"))
 
     // rindex: basic / last occurrence / not found
     print(s.rindex("o"))
@@ -190,8 +190,7 @@ func main() {
 // CHECK: 11
 // CHECK: 0
 // CHECK: 1
-
-// TODO: 2
+// CHECK: 2
 
 // CHECK: true
 // CHECK: false
@@ -200,7 +199,7 @@ func main() {
 // CHECK: d
 // CHECK: l
 
-// TODO: 字
+// CHECK: 字
 
 // CHECK: hello
 // CHECK: world
@@ -212,7 +211,7 @@ func main() {
 // CHECK: 7
 // CHECK: -1
 
-// TODO: 2
+// CHECK: 2
 
 // CHECK: 7
 // CHECK: 9

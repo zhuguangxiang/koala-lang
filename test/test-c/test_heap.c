@@ -141,6 +141,86 @@ static void test_index(void)
     heap_fini(&heap);
 }
 
+/* ---- timer event loop: the heap orders timer ids by their deadline ---- */
+
+#define NT 200
+
+typedef struct _Timer {
+    long expire; /* wake-up time on the virtual clock */
+    int active;  /* canceled timers stay in the heap until popped */
+    int fired;   /* times the callback ran */
+    long period; /* > 0: re-arm after firing */
+} Timer;
+
+static Timer timers[NT];
+
+static int cmp_expire(int a, int b, void *arg)
+{
+    Timer *t = arg;
+    return (t[a].expire > t[b].expire) - (t[a].expire < t[b].expire);
+}
+
+static void test_timer(void)
+{
+    Heap heap = HEAP_INIT(cmp_expire, timers);
+
+    /* pseudo-random deadlines with duplicates; every 5th timer is periodic,
+     * every 7th is canceled before the loop starts (lazy deletion) */
+    for (int i = 0; i < NT; i++) {
+        timers[i].expire = (i * 37) % 101;
+        timers[i].active = 1;
+        timers[i].fired = 0;
+        timers[i].period = (i % 5 == 0) ? 13 : 0;
+        heap_push(&heap, i);
+    }
+    for (int i = 0; i < NT; i += 7) timers[i].active = 0;
+
+    long now = 0, prev = -1;
+    int ok_order = 1, ok_due = 1, ok_wakeup = 1, ok_valid = 1;
+    int fired = 0;
+
+    /* event loop: sleep until the earliest deadline, fire everything due */
+    while (!heap_empty(&heap)) {
+        int id;
+        heap_top(&heap, &id);
+        if (timers[id].expire < now) ok_wakeup = 0;
+        now = timers[id].expire;
+
+        while (heap_top(&heap, &id) == 0 && timers[id].expire <= now) {
+            heap_pop(&heap, NULL);
+            Timer *t = &timers[id];
+            if (!t->active) continue; /* canceled: drop without firing */
+            if (t->expire < prev) ok_order = 0;
+            if (t->expire != now) ok_due = 0;
+            prev = t->expire;
+            t->fired++;
+            fired++;
+            if (t->period > 0 && t->fired < 3) {
+                /* the key is set before the id goes back into the heap */
+                t->expire = now + t->period;
+                heap_push(&heap, id);
+            }
+        }
+        ok_valid = ok_valid && heap_valid(&heap);
+    }
+
+    int ok_count = 1, expect = 0;
+    for (int i = 0; i < NT; i++) {
+        int want = timers[i].active ? (timers[i].period ? 3 : 1) : 0;
+        if (timers[i].fired != want) ok_count = 0;
+        expect += want;
+    }
+
+    test_cond("Timers fire in deadline order", ok_order);
+    test_cond("Timers fire exactly at their deadline round", ok_due);
+    test_cond("Heap top is always the next wake-up", ok_wakeup);
+    test_cond("Heap stays valid through cancel and re-arm", ok_valid);
+    test_cond("Canceled timers never fire, periodic ones fire 3 times",
+              ok_count && fired == expect);
+    test_cond("Event loop drains the heap", heap_empty(&heap));
+    heap_fini(&heap);
+}
+
 int main(void)
 {
     test_empty();
@@ -149,6 +229,7 @@ int main(void)
     test_mixed();
     test_clear_and_fini();
     test_index();
+    test_timer();
     test_report();
     return __failed_tests ? 1 : 0;
 }

@@ -283,7 +283,7 @@ static TValue _bytes_to_hex(TValue *self, TValue *args, int nargs)
     }
     size_t out_len = n * 2 + nseps * sep_len;
 
-    char *out = mm_alloc(out_len ? (int)out_len : 1);
+    char *out = malloc(out_len ? out_len : 1);
     size_t o = 0;
     for (size_t i = 0; i < n; i++) {
         out[o++] = hex_digits[in[i] >> 4];
@@ -299,7 +299,7 @@ static TValue _bytes_to_hex(TValue *self, TValue *args, int nargs)
     ASSERT(o == out_len);
 
     Object *res = kl_new_nstr(out, out_len);
-    mm_free(out);
+    free(out);
     return obj_value(res);
 }
 
@@ -324,7 +324,7 @@ static TValue _bytes_from_hex(TValue *self, TValue *args, int nargs)
     const uint8_t *in = (const uint8_t *)STR_BUF(so);
     size_t n = STR_LEN(so);
 
-    uint8_t *out = mm_alloc((int)(n / 2 + 1));
+    uint8_t *out = malloc(n / 2 + 1);
     size_t i = 0, o = 0;
     while (i < n) {
         /* whitespace is skipped between bytes only, never between the two digits */
@@ -345,13 +345,13 @@ static TValue _bytes_from_hex(TValue *self, TValue *args, int nargs)
             }
         }
 
-        mm_free(out);
+        free(out);
         raise_exc_fmt("non-hexadecimal number found in from_hex() arg at position %zu", bad);
         return error_value;
     }
 
     Object *res = kl_bytes_from_data(out, (uint32_t)o);
-    mm_free(out);
+    free(out);
     return obj_value(res);
 }
 
@@ -891,7 +891,7 @@ static TValue _bytes_replace(TValue *self, TValue *args, int nargs)
     }
 
     int64_t out_size = size + count * (new_size - old_size);
-    uint8_t *out = mm_alloc(out_size);
+    uint8_t *out = malloc(out_size);
     int64_t oi = 0;
 
     /* Replacements left to make, which keeps this pass and the counting pass in
@@ -909,7 +909,7 @@ static TValue _bytes_replace(TValue *self, TValue *args, int nargs)
     }
 
     Object *res = kl_bytes_from_data(out, (uint32_t)out_size);
-    mm_free(out);
+    free(out);
     return obj_value(res);
 }
 

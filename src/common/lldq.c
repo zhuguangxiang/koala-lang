@@ -6,7 +6,6 @@
 #include "lldq.h"
 #include <pthread.h>
 #include "common.h"
-#include "mm.h"
 
 int lldq_init(LLDeque *deque)
 {

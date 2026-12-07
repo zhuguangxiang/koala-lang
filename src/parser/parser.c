@@ -6,6 +6,7 @@
 #include "parser.h"
 #include "cmd.h"
 #include "log.h"
+#include "str.h"
 
 /* clang-format off */
 #include "koala_yacc.h"
@@ -147,7 +148,7 @@ PkgSymbol *import_package(ParserModule *pm, char *path)
         } else {
             fprintf(stderr, "KOALA_PATH is not set\n");
         }
-        abort();
+        return NULL;
     }
 
     ASSERT(pkg_sym->path);
@@ -223,7 +224,7 @@ static inline void load_builtin_module(ParserModule *pm)
     pkg_sym->status = SYM_RESOLVED;
 }
 
-void init_parser(ParserModule *pm)
+int init_parser(ParserModule *pm)
 {
     vector_init_ptr(&pm->pss);
     pm->imported = stbl_new();
@@ -231,10 +232,12 @@ void init_parser(ParserModule *pm)
     inferred = inferred_map();
     if (!is_build_stdlib()) {
         load_builtin_module(pm);
+        if (!pm->builtin) return -1;
     } else {
         // build builtin module
         pm->builtin = pm->stbl;
     }
+    return 0;
 }
 
 void fini_parser(ParserModule *pm)
@@ -5663,6 +5666,10 @@ void parse_top_stmt(ParserState *ps, Stmt *stmt)
             ImportStmt *s = (ImportStmt *)stmt;
             ASSERT(s->path);
             PkgSymbol *pkg = import_package(ps->pm, s->path);
+            if (!pkg) {
+                kl_error(s->loc, "cannot import module '%s'", s->path);
+                return;
+            }
             if (pkg->status != SYM_RESOLVED) {
                 fixup_traits_inherited_methods(pkg->stbl);
                 pkg->status = SYM_RESOLVED;

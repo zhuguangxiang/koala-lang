@@ -346,8 +346,9 @@ TypeObject fmt_type = {
 
 Formatter *kl_new_formatter(size_t size)
 {
-    Formatter *fmt = mm_alloc_obj(fmt);
+    Formatter *fmt = malloc(sizeof(*fmt));
     INIT_OBJECT_HEAD(fmt, &fmt_type, 0);
+    INIT_BUF(fmt->buf);
     buf_reserve(&fmt->buf, size);
     return fmt;
 }
@@ -356,7 +357,7 @@ void kl_free_formatter(Formatter *fmt)
 {
     ASSERT(OB_TYPE(fmt) == &fmt_type);
     FINI_BUF(fmt->buf);
-    mm_free(fmt);
+    free(fmt);
 }
 
 void kl_fmt_write_str(Formatter *fmt, char *s, size_t len)

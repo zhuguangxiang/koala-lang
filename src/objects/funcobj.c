@@ -104,7 +104,7 @@ static MethodDef cfunc_methods[] = {
 static void cfunc_free_hook(Object *obj)
 {
     CFuncObject *fo = (CFuncObject *)obj;
-    if (fo->not_impl) mm_free(fo->priv);
+    if (fo->not_impl) free(fo->priv);
 }
 
 TypeObject cfunc_type = {

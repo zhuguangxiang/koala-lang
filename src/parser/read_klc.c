@@ -7,6 +7,7 @@
 #include "log.h"
 #include "mm.h"
 #include "parser.h"
+#include "str.h"
 #include "symbol.h"
 
 #ifdef __cplusplus

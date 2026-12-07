@@ -12,7 +12,6 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include "log.h"
-#include "mm.h"
 
 #if defined(__has_include)
 #if __has_include(<valgrind/valgrind.h>)
@@ -95,7 +94,7 @@ Region *kl_region_new(void)
         log_fatal("fiber: mmap %zu bytes failed", total);
         return NULL;
     }
-    Region *r = mm_alloc_obj(r);
+    Region *r = malloc(sizeof(*r));
     r->lo = p;
     r->hi = (char *)p + total;
     r->mid = (char *)p + guard + co_cfg.c_size;
@@ -118,7 +117,7 @@ static void region_destroy(Region *r)
     if (r->vg_id >= 0) VALGRIND_STACK_DEREGISTER(r->vg_id);
 #endif
     munmap(r->lo, r->size);
-    mm_free(r);
+    free(r);
 }
 
 /* pooled regions: physical pages released, zero-filled on reuse */

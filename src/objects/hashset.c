@@ -125,7 +125,7 @@ static TValue _hashset_add(TValue *self, TValue *args, int nargs)
     HashSetEntry *entry = hashmap_get(&set->map, &key_entry);
     if (entry) return bool_value(0);
 
-    entry = mm_alloc(sizeof(HashSetEntry));
+    entry = malloc(sizeof(HashSetEntry));
     entry->key = *key;
     hashmap_entry_init(entry, hash);
     hashmap_put(&set->map, entry);
@@ -135,7 +135,7 @@ static TValue _hashset_add(TValue *self, TValue *args, int nargs)
 /* Visitor passed to hashmap_fini() to release each HashSetEntry. The
  * entry pointer is the HashMapEntry* which is also the HashSetEntry*
  * because HashMapEntry is the first member. */
-static void _hashset_entry_free_(void *entry, void *arg) { mm_free(entry); }
+static void _hashset_entry_free_(void *entry, void *arg) { free(entry); }
 
 /* Remove `v` from the set. Return true if the element was present and
  * was removed, false if it was absent — no panic, unlike dict.remove
@@ -156,7 +156,7 @@ static TValue _hashset_remove(TValue *self, TValue *args, int nargs)
     hashmap_entry_init(&key_entry, hash);
     HashSetEntry *entry = hashmap_remove(&set->map, &key_entry);
     if (!entry) return bool_value(0);
-    mm_free(entry);
+    free(entry);
     return bool_value(1);
 }
 
@@ -208,7 +208,7 @@ static TValue _hashset_update(TValue *self, TValue *args, int nargs)
             HashSetEntry tmp = { .key = e->key };
             hashmap_entry_init(&tmp, e->hnode.hash);
             if (!hashmap_get(&set->map, &tmp)) {
-                HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
                 ne->key = e->key;
                 hashmap_entry_init(ne, e->hnode.hash);
                 hashmap_put(&set->map, ne);
@@ -232,7 +232,7 @@ static TValue _hashset_update(TValue *self, TValue *args, int nargs)
             if (is_error(&hr)) return error_value;
             hashmap_entry_init(&tmp, h);
             if (!hashmap_get(&set->map, &tmp)) {
-                HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
                 ne->key = item;
                 hashmap_entry_init(ne, h);
                 hashmap_put(&set->map, ne);
@@ -256,7 +256,7 @@ static TValue _hashset_update(TValue *self, TValue *args, int nargs)
             if (is_error(&hr)) return error_value;
             hashmap_entry_init(&tmp, h);
             if (!hashmap_get(&set->map, &tmp)) {
-                HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
                 ne->key = item;
                 hashmap_entry_init(ne, h);
                 hashmap_put(&set->map, ne);
@@ -287,7 +287,7 @@ static TValue _hashset_bitor(TValue *self, TValue *args, int nargs)
     hashmap_iter_init(&set->map, &clone_it, 0, 1);
     while (hashmap_iter_next(&clone_it)) {
         HashSetEntry *e = hashmap_iter_entry(&clone_it);
-        HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+        HashSetEntry *ne = malloc(sizeof(HashSetEntry));
         ne->key = e->key;
         hashmap_entry_init(ne, e->hnode.hash);
         hashmap_put(&out->map, ne);
@@ -303,7 +303,7 @@ static TValue _hashset_bitor(TValue *self, TValue *args, int nargs)
             HashSetEntry tmp = { .key = e->key };
             hashmap_entry_init(&tmp, e->hnode.hash);
             if (!hashmap_get(&out->map, &tmp)) {
-                HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
                 ne->key = e->key;
                 hashmap_entry_init(ne, e->hnode.hash);
                 hashmap_put(&out->map, ne);
@@ -324,7 +324,7 @@ static TValue _hashset_bitor(TValue *self, TValue *args, int nargs)
             if (is_error(&hr)) return error_value;
             hashmap_entry_init(&tmp, h);
             if (!hashmap_get(&out->map, &tmp)) {
-                HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
                 ne->key = item;
                 hashmap_entry_init(ne, h);
                 hashmap_put(&out->map, ne);
@@ -345,7 +345,7 @@ static TValue _hashset_bitor(TValue *self, TValue *args, int nargs)
             if (is_error(&hr)) return error_value;
             hashmap_entry_init(&tmp, h);
             if (!hashmap_get(&out->map, &tmp)) {
-                HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
                 ne->key = item;
                 hashmap_entry_init(ne, h);
                 hashmap_put(&out->map, ne);
@@ -383,7 +383,7 @@ static TValue _hashset_bitand(TValue *self, TValue *args, int nargs)
             HashSetEntry tmp = { .key = e->key };
             hashmap_entry_init(&tmp, e->hnode.hash);
             if (hashmap_get(&set->map, &tmp)) {
-                HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
                 ne->key = e->key;
                 hashmap_entry_init(ne, e->hnode.hash);
                 hashmap_put(&out->map, ne);
@@ -407,7 +407,7 @@ static TValue _hashset_bitand(TValue *self, TValue *args, int nargs)
                 HashSetEntry ne_tmp = { .key = item };
                 hashmap_entry_init(&ne_tmp, h);
                 if (!hashmap_get(&out->map, &ne_tmp)) {
-                    HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+                    HashSetEntry *ne = malloc(sizeof(HashSetEntry));
                     ne->key = item;
                     hashmap_entry_init(ne, h);
                     hashmap_put(&out->map, ne);
@@ -432,7 +432,7 @@ static TValue _hashset_bitand(TValue *self, TValue *args, int nargs)
                 HashSetEntry ne_tmp = { .key = item };
                 hashmap_entry_init(&ne_tmp, h);
                 if (!hashmap_get(&out->map, &ne_tmp)) {
-                    HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+                    HashSetEntry *ne = malloc(sizeof(HashSetEntry));
                     ne->key = item;
                     hashmap_entry_init(ne, h);
                     hashmap_put(&out->map, ne);
@@ -465,7 +465,7 @@ static TValue _hashset_sub(TValue *self, TValue *args, int nargs)
     hashmap_iter_init(&set->map, &clone_it, 0, 1);
     while (hashmap_iter_next(&clone_it)) {
         HashSetEntry *e = hashmap_iter_entry(&clone_it);
-        HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+        HashSetEntry *ne = malloc(sizeof(HashSetEntry));
         ne->key = e->key;
         hashmap_entry_init(ne, e->hnode.hash);
         hashmap_put(&out->map, ne);
@@ -481,7 +481,7 @@ static TValue _hashset_sub(TValue *self, TValue *args, int nargs)
             HashSetEntry tmp = { .key = e->key };
             hashmap_entry_init(&tmp, e->hnode.hash);
             HashSetEntry *found = hashmap_remove(&out->map, &tmp);
-            if (found) mm_free(found);
+            if (found) free(found);
         }
     } else if (kl_is_seq(src_obj)) {
         TValue len_tv = kl_call_len(src);
@@ -498,7 +498,7 @@ static TValue _hashset_sub(TValue *self, TValue *args, int nargs)
             if (is_error(&hr)) return error_value;
             hashmap_entry_init(&tmp, h);
             HashSetEntry *found = hashmap_remove(&out->map, &tmp);
-            if (found) mm_free(found);
+            if (found) free(found);
         }
     } else if (kl_is_iter(src_obj)) {
         TValue it = kl_call_iter(src, 1);
@@ -515,7 +515,7 @@ static TValue _hashset_sub(TValue *self, TValue *args, int nargs)
             if (is_error(&hr)) return error_value;
             hashmap_entry_init(&tmp, h);
             HashSetEntry *found = hashmap_remove(&out->map, &tmp);
-            if (found) mm_free(found);
+            if (found) free(found);
         }
     } else {
         UNREACHABLE();
@@ -572,7 +572,7 @@ static TValue _hashset_is_subset(TValue *self, TValue *args, int nargs)
             if (is_error(&hr)) goto cleanup_err;
             hashmap_entry_init(&tmp, h);
             if (!hashmap_get(&temp->map, &tmp)) {
-                HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
                 ne->key = item;
                 hashmap_entry_init(ne, h);
                 hashmap_put(&temp->map, ne);
@@ -593,7 +593,7 @@ static TValue _hashset_is_subset(TValue *self, TValue *args, int nargs)
             if (is_error(&hr)) goto cleanup_err;
             hashmap_entry_init(&tmp, h);
             if (!hashmap_get(&temp->map, &tmp)) {
-                HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
                 ne->key = item;
                 hashmap_entry_init(ne, h);
                 hashmap_put(&temp->map, ne);
@@ -612,7 +612,10 @@ static TValue _hashset_is_subset(TValue *self, TValue *args, int nargs)
             HashSetEntry *e = hashmap_iter_entry(&it);
             HashSetEntry tmp = { .key = e->key };
             hashmap_entry_init(&tmp, e->hnode.hash);
-            if (!hashmap_get(&temp->map, &tmp)) { result = 0; break; }
+            if (!hashmap_get(&temp->map, &tmp)) {
+                result = 0;
+                break;
+            }
         }
         return bool_value(result);
     }
@@ -710,7 +713,7 @@ static TValue _hashset_sym_diff(TValue *self, TValue *args, int nargs)
     hashmap_iter_init(&set->map, &clone_it, 0, 1);
     while (hashmap_iter_next(&clone_it)) {
         HashSetEntry *e = hashmap_iter_entry(&clone_it);
-        HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+        HashSetEntry *ne = malloc(sizeof(HashSetEntry));
         ne->key = e->key;
         hashmap_entry_init(ne, e->hnode.hash);
         hashmap_put(&out->map, ne);
@@ -726,9 +729,9 @@ static TValue _hashset_sym_diff(TValue *self, TValue *args, int nargs)
             hashmap_entry_init(&tmp, e->hnode.hash);
             if (hashmap_get(&set->map, &tmp)) {
                 HashSetEntry *found = hashmap_remove(&out->map, &tmp);
-                if (found) mm_free(found);
+                if (found) free(found);
             } else if (!hashmap_get(&out->map, &tmp)) {
-                HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
                 ne->key = e->key;
                 hashmap_entry_init(ne, e->hnode.hash);
                 hashmap_put(&out->map, ne);
@@ -750,9 +753,9 @@ static TValue _hashset_sym_diff(TValue *self, TValue *args, int nargs)
             hashmap_entry_init(&tmp, h);
             if (hashmap_get(&set->map, &tmp)) {
                 HashSetEntry *found = hashmap_remove(&out->map, &tmp);
-                if (found) mm_free(found);
+                if (found) free(found);
             } else if (!hashmap_get(&out->map, &tmp)) {
-                HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
                 ne->key = item;
                 hashmap_entry_init(ne, h);
                 hashmap_put(&out->map, ne);
@@ -774,9 +777,9 @@ static TValue _hashset_sym_diff(TValue *self, TValue *args, int nargs)
             hashmap_entry_init(&tmp, h);
             if (hashmap_get(&set->map, &tmp)) {
                 HashSetEntry *found = hashmap_remove(&out->map, &tmp);
-                if (found) mm_free(found);
+                if (found) free(found);
             } else if (!hashmap_get(&out->map, &tmp)) {
-                HashSetEntry *ne = mm_alloc(sizeof(HashSetEntry));
+                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
                 ne->key = item;
                 hashmap_entry_init(ne, h);
                 hashmap_put(&out->map, ne);

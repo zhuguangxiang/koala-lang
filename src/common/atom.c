@@ -6,7 +6,6 @@
 #include <pthread.h>
 #include "buffer.h"
 #include "hashmap.h"
-#include "mm.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -37,7 +36,7 @@ char *atom_nstr(char *s, int len)
         return atom->str;
     }
 
-    atom = mm_alloc(sizeof(*atom) + len + 1);
+    atom = malloc(sizeof(*atom) + len + 1);
     hashmap_entry_init(atom, hash);
     atom->len = len;
     atom->str = (char *)(atom + 1);
@@ -81,7 +80,7 @@ static int _atom_equal_(void *e1, void *e2)
 static void _atom_free_(void *entry, void *data)
 {
     UNUSED(data);
-    mm_free(entry);
+    free(entry);
 }
 
 void init_atom(void) { hashmap_init(&atom_tbl, _atom_equal_); }

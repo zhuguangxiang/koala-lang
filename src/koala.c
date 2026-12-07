@@ -4,6 +4,7 @@
  */
 
 #include "koala.h"
+#include <errno.h> // IWYU pragma: keep
 #include <limits.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -15,7 +16,7 @@
 #include <unistd.h>
 #include "args.h"
 #include "buffer.h"
-#include "mm.h"
+#include "str.h"
 
 // Append each non-empty entry of `list` (a ':'-separated search path) to `out`.
 // Empty entries — produced by leading, trailing, or duplicate ':' — are dropped.
@@ -92,7 +93,11 @@ static int run_cmd(char *argv[])
     pid_t pid;
     int rc = posix_spawnp(&pid, "koalac", NULL, NULL, argv, environ);
     if (rc != 0) {
-        fprintf(stderr, "posix_spawn failed: %d\n", rc);
+        if (rc == ENOENT) {
+            fprintf(stderr, "koala: 'koalac' not found in PATH, check your koala installation\n");
+        } else {
+            fprintf(stderr, "koala: cannot run 'koalac': %s\n", strerror(rc));
+        }
         return -1;
     }
 
@@ -100,7 +105,11 @@ static int run_cmd(char *argv[])
     int status;
     waitpid(pid, &status, 0);
 
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    if (!WIFEXITED(status)) {
+        fprintf(stderr, "koala: 'koalac' killed by signal %d\n", WTERMSIG(status));
+        return -1;
+    }
+    return WEXITSTATUS(status);
 }
 
 static char *make_temp_klc(void)
@@ -380,14 +389,14 @@ static int koala_main(KoalaOptions *opt)
         }
     }
 
-    if (compile(input, display_name, out, opt)) {
+    int rc = compile(input, display_name, out, opt);
+    if (rc) {
         if (temp) {
             remove(temp);
             free(temp);
         }
         remove_temp_source(temp_src);
-        fprintf(stderr, "koala: compilation failed\n");
-        return -1;
+        return rc;
     }
 
     int ret = 0;

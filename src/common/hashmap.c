@@ -4,7 +4,6 @@
  */
 
 #include "hashmap.h"
-#include "mm.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -111,7 +110,7 @@ uint64_t mem_hash(const void *buf, int len)
 static void __alloc_entries(HashMap *self, int size)
 {
     self->size = size;
-    self->entries = mm_alloc(size * sizeof(HListHead));
+    self->entries = malloc(size * sizeof(HListHead));
 
     for (int i = 0; i < size; i++) {
         init_hlist_head(self->entries + i);
@@ -144,7 +143,7 @@ void hashmap_fini(HashMap *self, HashMapVisitFunc _free, void *arg)
         if (_free) _free(e, arg);
     }
 
-    mm_free(self->entries);
+    free(self->entries);
 }
 
 static inline int bucket(HashMap *self, HashMapEntry *e) { return e->hash & (self->size - 1); }
@@ -193,7 +192,7 @@ static void rehash(HashMap *self, int newsize)
         }
     }
 
-    mm_free(oldentries);
+    free(oldentries);
 }
 
 void hashmap_put_only(HashMap *self, void *entry)

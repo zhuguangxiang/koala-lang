@@ -56,7 +56,7 @@ static inline LinkedListNode *ll_prev(LinkedListObject *ll, LinkedListNode *node
 
 static LinkedListNode *ll_new_node(TValue value)
 {
-    LinkedListNode *node = mm_alloc(sizeof(LinkedListNode));
+    LinkedListNode *node = malloc(sizeof(LinkedListNode));
     node->value = value;
     init_list(&node->link);
     return node;
@@ -84,7 +84,7 @@ static void ll_unlink(LinkedListObject *ll, LinkedListNode *node)
     list_remove(&node->link);
     --ll->len;
     ++ll->mod_count;
-    mm_free(node);
+    free(node);
 }
 
 /* Node at `index`, which must satisfy 0 <= index < len.
@@ -455,7 +455,7 @@ static TValue _ll_clear(TValue *self, TValue *args, int nargs)
     LinkedListNode *node = ll_first(ll);
     while (node) {
         LinkedListNode *next = ll_next(ll, node);
-        mm_free(node);
+        free(node);
         node = next;
     }
 
@@ -757,7 +757,7 @@ static void linkedlist_free(Object *obj)
     LinkedListNode *node = ll_first(ll);
     while (node) {
         LinkedListNode *next = ll_next(ll, node);
-        mm_free(node);
+        free(node);
         node = next;
     }
     init_list(&ll->head);

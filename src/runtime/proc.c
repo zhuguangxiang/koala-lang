@@ -17,8 +17,14 @@
 #include <time.h>
 #include "excobj.h"
 #include "gc.h"
-#include "mm.h"
 #include "safepoint.h"
+
+#if defined(__has_include)
+#if __has_include(<valgrind/valgrind.h>)
+#include <valgrind/valgrind.h>
+#define KOALA_HAVE_VALGRIND 1
+#endif
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,7 +33,6 @@ extern "C" {
 /*---------------------------------------------------------------------------+
  |   G fields                                                                |
  +---------------------------------------------------------------------------*/
-
 
 static inline void co_set_state(KoalaState *ks, uint32_t state)
 {
@@ -62,7 +67,7 @@ static void co_set_call(KoalaState *ks, Object *fn, TValue *args, int nargs)
     TaskStruct *t = &ks->task;
     t->fn = fn;
     if (nargs > 0) {
-        t->args = mm_alloc(nargs * (int)sizeof(TValue));
+        t->args = malloc(nargs * sizeof(TValue));
         memcpy(t->args, args, nargs * sizeof(TValue));
     }
     t->nargs = nargs;
@@ -71,7 +76,7 @@ static void co_set_call(KoalaState *ks, Object *fn, TValue *args, int nargs)
 static void co_clear_call(KoalaState *ks)
 {
     TaskStruct *t = &ks->task;
-    if (t->args) mm_free(t->args);
+    if (t->args) free(t->args);
     t->fn = NULL;
     t->args = NULL;
     t->nargs = 0;
@@ -81,7 +86,7 @@ static void free_frames(CallFrame *cf)
 {
     while (cf) {
         CallFrame *back = cf->back;
-        mm_free(cf);
+        free(cf);
         cf = back;
     }
 }
@@ -117,7 +122,6 @@ static struct {
     /* workers are asked to leave, read without the lock */
     _Atomic int stop;
 } sched;
-
 
 static void deadline_after(struct timespec *t, long ms)
 {
@@ -430,16 +434,22 @@ static void __attribute__((noinline)) sched_enter(ThreadState *ts)
     FiberContext ret;
     ts->exit_ctx = &ret;
     size_t sz = 256 * 1024;
-    void *lo = mmap(NULL, sz, PROT_READ | PROT_WRITE,
-                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+    void *lo =
+        mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
     if (lo == MAP_FAILED) panic("sched: cannot map the scheduler stack");
     ts->sched_stack_lo = lo;
     ts->sched_stack_size = sz;
     ts->sched_sp = (void *)((uintptr_t)lo + sz);
+#ifdef KOALA_HAVE_VALGRIND
+    int vg_id = VALGRIND_STACK_REGISTER(lo, (char *)lo + sz);
+#endif
     FiberContext go;
     kl_fiber_init(&go, ts->sched_sp, (void (*)(void *))schedule, ts);
     kl_fiber_switch(&ret, &go);
     /* schedule returned: no G is alive */
+#ifdef KOALA_HAVE_VALGRIND
+    VALGRIND_STACK_DEREGISTER(vg_id);
+#endif
     munmap(lo, sz);
     ts->sched_stack_lo = NULL;
     ts->sched_stack_size = 0;

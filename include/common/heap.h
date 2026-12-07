@@ -6,7 +6,7 @@
 #ifndef _KOALA_HEAP_H_
 #define _KOALA_HEAP_H_
 
-#include "mm.h"
+#include <stdlib.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -53,7 +53,7 @@ static inline void heap_init(Heap *heap, HeapCompareFunc cmp, void *arg)
 static inline void heap_fini(Heap *heap)
 {
     if (!heap) return;
-    mm_free(heap->data);
+    free(heap->data);
     heap->data = NULL;
     heap->capacity = 0;
     heap->size = 0;

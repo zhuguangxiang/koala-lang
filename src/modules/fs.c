@@ -951,7 +951,7 @@ static Object *_read_dir_paths(char *dir)
     struct dirent *dent;
     while ((dent = readdir(d))) {
         if (strcmp(dent->d_name, ".") == 0 || strcmp(dent->d_name, "..") == 0) continue;
-        char *name = str_dup(dent->d_name);
+        char *name = strdup(dent->d_name);
         vector_push_back(&names, &name);
     }
     closedir(d);
@@ -970,7 +970,7 @@ static Object *_read_dir_paths(char *dir)
         buf_write_str(&buf, name);
         kl_list_append(list, obj_value(_new_path(kl_val_nstr(BUF_STR(buf), BUF_LEN(buf)))));
         FINI_BUF(buf);
-        mm_free(name);
+        free(name);
     }
     vector_fini(&names);
 

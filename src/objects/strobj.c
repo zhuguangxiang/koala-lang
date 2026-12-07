@@ -10,6 +10,7 @@
 #include "listobj.h"
 #include "object.h"
 #include "shadowstack.h"
+#include "str.h"
 #include "tupleobj.h"
 #include "utf8.h"
 
@@ -751,7 +752,7 @@ static TValue _str_upper(TValue *self, TValue *args, int nargs)
 
     if (len == 0) return obj_value(kl_new_nstr("", 0));
 
-    char *out = mm_alloc(len);
+    char *out = malloc(len);
     for (size_t i = 0; i < len; i++) {
         unsigned char c = buf[i];
         if (c >= 'a' && c <= 'z')
@@ -761,7 +762,7 @@ static TValue _str_upper(TValue *self, TValue *args, int nargs)
     }
 
     Object *sobj = kl_new_nstr(out, len);
-    mm_free(out);
+    free(out);
     return obj_value(sobj);
 }
 
@@ -776,7 +777,7 @@ static TValue _str_lower(TValue *self, TValue *args, int nargs)
 
     if (len == 0) return obj_value(kl_new_nstr("", 0));
 
-    char *out = mm_alloc(len);
+    char *out = malloc(len);
     for (size_t i = 0; i < len; i++) {
         unsigned char c = buf[i];
         if (c >= 'A' && c <= 'Z')
@@ -786,7 +787,7 @@ static TValue _str_lower(TValue *self, TValue *args, int nargs)
     }
 
     Object *sobj = kl_new_nstr(out, len);
-    mm_free(out);
+    free(out);
     return obj_value(sobj);
 }
 
@@ -801,7 +802,7 @@ static TValue _str_capitalize(TValue *self, TValue *args, int nargs)
 
     if (len == 0) return obj_value(kl_new_nstr("", 0));
 
-    char *out = mm_alloc(len);
+    char *out = malloc(len);
 
     // first char
     unsigned char c0 = buf[0];
@@ -820,7 +821,7 @@ static TValue _str_capitalize(TValue *self, TValue *args, int nargs)
     }
 
     Object *sobj = kl_new_nstr(out, len);
-    mm_free(out);
+    free(out);
     return obj_value(sobj);
 }
 
@@ -947,7 +948,7 @@ static Object *pad_str(StringObject *s, const char *fill, size_t fill_len, int64
                        int64_t right)
 {
     size_t out_len = STR_LEN(s) + (size_t)(left + right) * fill_len;
-    char *out = mm_alloc(out_len);
+    char *out = malloc(out_len);
     size_t n = 0;
     for (int64_t i = 0; i < left; i++) {
         memcpy(out + n, fill, fill_len);
@@ -960,7 +961,7 @@ static Object *pad_str(StringObject *s, const char *fill, size_t fill_len, int64
         n += fill_len;
     }
     Object *sobj = kl_new_nstr(out, out_len);
-    mm_free(out);
+    free(out);
     return sobj;
 }
 
@@ -1047,12 +1048,12 @@ static TValue _str_strip(TValue *self, TValue *args, int nargs)
     while (end > start && is_space((unsigned char)buf[end])) end--;
 
     size_t out_len = end - start + 1;
-    char *out = mm_alloc(out_len);
+    char *out = malloc(out_len);
 
     memcpy(out, buf + start, out_len);
 
     Object *sobj = kl_new_nstr(out, out_len);
-    mm_free(out);
+    free(out);
     return obj_value(sobj);
 }
 
@@ -1070,12 +1071,10 @@ static TValue _str_lstrip(TValue *self, TValue *args, int nargs)
     while (start < len && is_space((unsigned char)buf[start])) start++;
 
     size_t out_len = len - start;
-    char *out = mm_alloc(out_len);
-
+    char *out = malloc(out_len);
     memcpy(out, buf + start, out_len);
-
     Object *sobj = kl_new_nstr(out, out_len);
-    mm_free(out);
+    free(out);
     return obj_value(sobj);
 }
 
@@ -1093,12 +1092,10 @@ static TValue _str_rstrip(TValue *self, TValue *args, int nargs)
     while (end > 0 && is_space((unsigned char)buf[end - 1])) end--;
 
     size_t out_len = end;
-    char *out = mm_alloc(out_len);
-
+    char *out = malloc(out_len);
     memcpy(out, buf, out_len);
-
     Object *sobj = kl_new_nstr(out, out_len);
-    mm_free(out);
+    free(out);
     return obj_value(sobj);
 }
 
@@ -1162,12 +1159,10 @@ static TValue _str_removeprefix(TValue *self, TValue *args, int nargs)
     if (memcmp(buf, pre, pre_len) != 0) return obj_value(s);
 
     size_t out_len = len - pre_len;
-    char *out = mm_alloc(out_len);
-
+    char *out = malloc(out_len);
     memcpy(out, buf + pre_len, out_len);
-
     Object *sobj = kl_new_nstr(out, out_len);
-    mm_free(out);
+    free(out);
     return obj_value(sobj);
 }
 
@@ -1191,12 +1186,10 @@ static TValue _str_removesuffix(TValue *self, TValue *args, int nargs)
     if (memcmp(buf + (len - suf_len), suf, suf_len) != 0) return obj_value(s);
 
     size_t out_len = len - suf_len;
-    char *out = mm_alloc(out_len);
-
+    char *out = malloc(out_len);
     memcpy(out, buf, out_len);
-
     Object *sobj = kl_new_nstr(out, out_len);
-    mm_free(out);
+    free(out);
     return obj_value(sobj);
 }
 
@@ -1232,7 +1225,7 @@ static TValue _str_replace(TValue *self, TValue *args, int nargs)
     if (count == 0) return obj_value(s);
 
     size_t out_len = len + count * (new_len - old_len);
-    char *out = mm_alloc(out_len);
+    char *out = malloc(out_len);
 
     size_t oi = 0;
     for (size_t i = 0; i < len;) {
@@ -1246,7 +1239,7 @@ static TValue _str_replace(TValue *self, TValue *args, int nargs)
     }
 
     Object *sobj = kl_new_nstr(out, out_len);
-    mm_free(out);
+    free(out);
     return obj_value(sobj);
 }
 
@@ -1275,7 +1268,7 @@ static TValue _str_zfill(TValue *self, TValue *args, int nargs)
     }
 
     size_t out_len = len + (size_t)pad;
-    char *out = mm_alloc(out_len);
+    char *out = malloc(out_len);
 
     size_t oi = 0;
 
@@ -1289,7 +1282,7 @@ static TValue _str_zfill(TValue *self, TValue *args, int nargs)
     memcpy(out + oi, buf + skip, len - skip);
 
     Object *sobj = kl_new_nstr(out, out_len);
-    mm_free(out);
+    free(out);
     return obj_value(sobj);
 }
 
@@ -1360,7 +1353,7 @@ static TValue _str_getslice(TValue *self, TValue *args, int nargs)
     int64_t len = (dist + abs_step - 1) / abs_step;
 
     /* Guard against zero or negative length from upstream boundary errors,
-     * preventing mm_alloc(0) or negative-size allocation UB. */
+     * preventing malloc(0) or negative-size allocation UB. */
     if (len <= 0) {
         return kl_val_nstr("", 0);
     }
@@ -1385,7 +1378,7 @@ static TValue _str_getslice(TValue *self, TValue *args, int nargs)
      * A single loop handles both positive and negative steps because
      * "idx += step" naturally advances or retreats based on step sign,
      * eliminating the need for separate branches. */
-    char *buf = mm_alloc((size_t)len * 4);
+    char *buf = malloc((size_t)len * 4);
     size_t n = 0;
     int64_t idx = start;
     for (int64_t i = 0; i < len; i++) {
@@ -1396,7 +1389,7 @@ static TValue _str_getslice(TValue *self, TValue *args, int nargs)
         idx += step;
     }
     TValue ret = kl_val_nstr(buf, n);
-    mm_free(buf);
+    free(buf);
     return ret;
 }
 
@@ -1506,7 +1499,7 @@ static void str_mark(Object *self)
 static void str_free(Object *self)
 {
     StringObject *s = (StringObject *)self;
-    if (s->offsets) mm_free(s->offsets);
+    if (s->offsets) free(s->offsets);
 }
 
 /* pub class str : Sequence & Comparable { ... } */
@@ -1570,7 +1563,7 @@ static size_t count_chars(const char *s, size_t len, int *ascii, int *valid)
 /* s[0:len] with each invalid byte replaced by U+FFFD, in a new buffer of *out_len bytes. */
 static char *repair_utf8(const char *s, size_t len, size_t *out_len)
 {
-    char *out = mm_alloc(len * 3 + 1);
+    char *out = malloc(len * 3 + 1);
     size_t n = 0;
     size_t i = 0;
     while (i < len) {
@@ -1614,7 +1607,7 @@ static size_t skip_chars(const char *buf, size_t from, size_t count)
 static void build_offsets(StringObject *s)
 {
     size_t entries = s->nchars / OFFSET_STEP + 1;
-    s->offsets = mm_alloc(entries * sizeof(uint32_t));
+    s->offsets = malloc(entries * sizeof(uint32_t));
     size_t off = 0;
     for (size_t k = 0; k < entries; k++) {
         s->offsets[k] = (uint32_t)off;
@@ -1730,7 +1723,7 @@ static Object *new_nstr(char *s, size_t len, int perm)
     x->start = 0;
     x->end = len;
 
-    if (repaired) mm_free(repaired);
+    if (repaired) free(repaired);
     return (Object *)x;
 }
 
@@ -1756,7 +1749,7 @@ void kl_free_str(Object *obj)
     // the shared empty str is perm, never free it
     if (sobj == empty_str) return;
 
-    if (sobj->offsets) mm_free(sobj->offsets);
+    if (sobj->offsets) free(sobj->offsets);
     gc_free(sobj->data);
     gc_free(sobj);
 }

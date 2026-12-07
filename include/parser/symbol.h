@@ -8,6 +8,7 @@
 
 #include "hashmap.h"
 #include "ir.h"
+#include "mm.h"
 #include "typespec.h"
 #include "vector.h"
 

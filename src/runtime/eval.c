@@ -230,7 +230,7 @@ static CallFrame *_new_frame(KoalaState *ks, CodeObject *code)
         cf = ks->cf_cache;
         ks->cf_cache = cf->back;
     } else {
-        cf = mm_alloc_obj(cf);
+        cf = malloc(sizeof(*cf));
     }
 
     cf->code = code;
@@ -260,7 +260,6 @@ static void _pop_frame(KoalaState *ks, CallFrame *cf)
 
     cf->back = ks->cf_cache;
     ks->cf_cache = cf;
-    // mm_free(cf);
 }
 
 TValue kl_call_code(Object *code, TValue *args, int nargs)
@@ -531,7 +530,7 @@ error:
  * Returns ks. */
 KoalaState *kl_jit_refill_cf(KoalaState *ks)
 {
-    CallFrame *cf = mm_alloc_obj(cf);
+    CallFrame *cf = malloc(sizeof(*cf));
     cf->back = ks->cf_cache;
     ks->cf_cache = cf;
     return ks;

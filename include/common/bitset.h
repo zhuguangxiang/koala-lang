@@ -7,7 +7,6 @@
 #define _KOALA_BITSET_H_
 
 #include "common.h"
-#include "mm.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,19 +30,19 @@ typedef struct _BitSet {
 static inline void init_bitset(BitSet *bs, int nbits)
 {
     int rows = (nbits + ROW_SIZE - 1) / ROW_SIZE;
-    uint8_t *bits = mm_alloc(rows);
+    uint8_t *bits = calloc(1, rows);
     bs->bits = bits;
     bs->rows = rows;
     bs->size = nbits;
 }
 
 /* finalize a bitset */
-static inline void fini_bitset(BitSet *bs) { mm_free(bs->bits); }
+static inline void fini_bitset(BitSet *bs) { free(bs->bits); }
 
 /* new a bitset */
 static inline BitSet *bitset_new(int nbits)
 {
-    BitSet *bitset = mm_alloc_obj_fast(bitset);
+    BitSet *bitset = malloc(sizeof(*bitset));
     init_bitset(bitset, nbits);
     return bitset;
 }
@@ -52,7 +51,7 @@ static inline BitSet *bitset_new(int nbits)
 static inline void bitset_free(BitSet *bs)
 {
     fini_bitset(bs);
-    mm_free(bs);
+    free(bs);
 }
 
 /* set i-th bit */

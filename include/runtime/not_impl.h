@@ -58,7 +58,7 @@ static Object *new_not_impl_trait_func(char *kls_name, char *trait_name, char *f
 
     Object *cfunc = kl_new_cfunc(BUF_STR(name), kl_not_impl_func, m);
 
-    char *_msg = mm_alloc(BUF_LEN(msg) + 1);
+    char *_msg = malloc(BUF_LEN(msg) + 1);
     memcpy(_msg, BUF_STR(msg), BUF_LEN(msg));
     _msg[BUF_LEN(msg)] = '\0';
 

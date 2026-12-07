@@ -206,7 +206,6 @@ typedef struct _InstObject {
 } InstObject;
 
 Object *kl_new_instance(struct _TypeObject *tp);
-void kl_free_instance(Object *obj);
 #define NR_FIELDS(obj) ((obj)->_nfields)
 
 /*---------------------------------------------------------------------------+

@@ -5,10 +5,8 @@
 
 #include "args.h"
 #include <getopt.h>
-#include <stdio.h>
-#include <string.h>
 #include <sys/utsname.h>
-#include "mm.h"
+#include "common.h"
 #include "version.h"
 
 #ifdef __cplusplus
@@ -274,7 +272,7 @@ int kl_parse_args(int argc, char *argv[])
      */
     int script_end = (delimiter_idx != -1) ? delimiter_idx : argc;
     int script_argc = script_end - args_idx + 1;
-    char **script_argv = mm_alloc(script_argc * sizeof(char *));
+    char **script_argv = malloc(script_argc * sizeof(char *));
     ASSERT(script_argv);
 
     script_argv[0] = (char *)prog_name;
@@ -290,14 +288,14 @@ int kl_parse_args(int argc, char *argv[])
         optind = delimiter_idx + 1;
         res = _parse_args(argc, argv, "co:hv", long_opts, opt);
         if (res != 0) {
-            mm_free(script_argv);
+            free(script_argv);
             return res;
         }
 
         /* Reject leftover positional arguments after "++". */
         if (optind < argc) {
             fprintf(stderr, "%s: unexpected argument '%s' after '++'\n", argv[0], argv[optind]);
-            mm_free(script_argv);
+            free(script_argv);
             return -1;
         }
     }
@@ -318,7 +316,7 @@ void kl_free_args(void)
     KoalaOptions *opt = &kl_cmd_opt;
 
     if (opt->argv) {
-        mm_free(opt->argv);
+        free(opt->argv);
         opt->argv = NULL;
         opt->argc = 0;
     }
