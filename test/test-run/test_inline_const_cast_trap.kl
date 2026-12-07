@@ -1,4 +1,6 @@
-// RUN: ! koala %s ++ --int-trap 2>&1 | filecheck %s
+// RUN: ! koala %s ++ --int-trap 2>&1 | grep -vE 'WARNING: ASan|False positive error reports|sanitizers/issues/189' | filecheck %s
+// (the grep filters ASan's __asan_handle_no_return warning: panic is noreturn
+//  on a fiber stack ASan does not know about, so it prints 3 noise lines)
 
 // In trap mode, an inlined cast of a constant argument that overflows is not a compile-time error
 // and not folded: it traps at runtime as without inlining.

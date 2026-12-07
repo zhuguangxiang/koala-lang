@@ -1819,9 +1819,15 @@ KlcFile *read_klc_file(char *path, int rt)
     hashmap_init(&klc->map, __item_entry_equal);
     void *empty = NULL;
     for (int i = 0; i < ITEM_MAX; i++) {
+        if (i == ITEM_LINK) continue;
         vector_init_ptr(klc->objs + i);
         vector_push_back(klc->objs + i, &empty);
     }
+
+    uint16_t empty_index = 0;
+    Vector *links = klc->objs + ITEM_LINK;
+    vector_init(links, sizeof(uint16_t));
+    vector_push_back(links, &empty_index);
 
     read_bytes(klc, klc->magic, 4);
     read_uint32(klc, &klc->version);

@@ -946,8 +946,10 @@ static int remove_unreachable_blocks(KlrFunc *fn)
             log_info("[sccp-rewrite] erase unreachable block '%%%s'", klr_block_name(bb));
             klr_erase_block(bb);
             changed = 1;
+        } else {
+            /* only reset surviving blocks: klr_erase_block already freed bb */
+            bb->visited = 0;
         }
-        bb->visited = 0;
     }
 
     fn->sbb->visited = 0;

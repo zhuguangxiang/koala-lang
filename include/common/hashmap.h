@@ -53,21 +53,8 @@ extern "C" {
  * `mem_hash` operates on arbitrary-length memory.
  */
 
-#if defined(FNV32_HASH)
-
 unsigned int str_hash(const char *str);
 unsigned int mem_hash(const void *buf, int len);
-
-#else
-
-uint64_t mem_hash(const void *buf, int len);
-
-static inline uint64_t str_hash(const char *str)
-{
-    return mem_hash((const void *)str, strlen(str));
-}
-
-#endif
 
 typedef int (*HashMapEqualFunc)(void *, void *);
 typedef void (*HashMapVisitFunc)(void *, void *);

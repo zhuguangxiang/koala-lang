@@ -135,6 +135,7 @@ static int compile(const char *input, const char *display_name, const char *outp
 {
     char buf_2[160];
     char buf_name[64];
+    char pkg_arg[1024 + 16];
     char *argv[24];
     int n = 0;
 
@@ -182,7 +183,6 @@ static int compile(const char *input, const char *display_name, const char *outp
     }
 
     if (opt->pkg_name[0]) {
-        char pkg_arg[1024 + 16];
         snprintf(pkg_arg, sizeof(pkg_arg), "--package-name=%s", opt->pkg_name);
         argv[n++] = pkg_arg;
     }

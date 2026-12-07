@@ -274,7 +274,12 @@ TValue kl_call_code(Object *code, TValue *args, int nargs)
         _raise_exc_code(ks, ks->cf ? ks->cf->code : co, "cannot determine thread stack bounds");
         return error_value;
     }
-    if ((uintptr_t)&co <= (uintptr_t)ks->c_stack_limit || !vm_frame_fits(ks, ks->stack_top, co)) {
+
+    /* probe the real frame, not &co: ASan's use-after-return fake stack may
+     * move locals to the heap, making their address unrelated to the C stack
+     */
+    if ((uintptr_t)__builtin_frame_address(0) <= (uintptr_t)ks->c_stack_limit ||
+        !vm_frame_fits(ks, ks->stack_top, co)) {
         _raise_exc_code(ks, ks->cf ? ks->cf->code : co, "stack overflow");
         return error_value;
     }

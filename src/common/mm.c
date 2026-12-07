@@ -3,7 +3,6 @@
  * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
  */
 
-#include <pthread.h>
 #include "common.h"
 #include "list.h"
 #include "log.h"
@@ -27,30 +26,19 @@ typedef struct _Block {
 
 #ifndef NDEBUG
 
-/* allocated memory size, updated atomically: the runtime has several threads */
+/* allocated memory size; mm is compiler-only and the compiler is single-threaded */
 static int64_t used_size = 0;
 
-#define USED_ADD(n) __atomic_fetch_add(&used_size, (int64_t)(n), __ATOMIC_RELAXED)
+#define USED_ADD(n) (used_size += (int64_t)(n))
 
 #endif
 
-/* every block, for free_alloc_mem; several threads allocate */
+/* every block, for free_alloc_mem; single-threaded, no lock needed */
 static List all_blocks = LIST_INIT(all_blocks);
-static pthread_mutex_t all_blocks_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static void blocks_add(List *link)
-{
-    pthread_mutex_lock(&all_blocks_lock);
-    list_push_back(&all_blocks, link);
-    pthread_mutex_unlock(&all_blocks_lock);
-}
+static void blocks_add(List *link) { list_push_back(&all_blocks, link); }
 
-static void blocks_remove(List *link)
-{
-    pthread_mutex_lock(&all_blocks_lock);
-    list_remove(link);
-    pthread_mutex_unlock(&all_blocks_lock);
-}
+static void blocks_remove(List *link) { list_remove(link); }
 
 /* memory is cleared to zero. */
 void *mm_alloc(int size)
@@ -161,7 +149,7 @@ void mm_stat(void)
 {
 #ifndef NDEBUG
     puts("------ Memory Usage ------");
-    printf("%ld bytes used\n", (long)__atomic_load_n(&used_size, __ATOMIC_RELAXED));
+    printf("%ld bytes used\n", (long)used_size);
     puts("--------------------------");
 #endif
 }
@@ -169,7 +157,6 @@ void mm_stat(void)
 void free_alloc_mem(void)
 {
     Block *blk, *tmp;
-    pthread_mutex_lock(&all_blocks_lock);
     list_foreach_safe(blk, tmp, link, &all_blocks) {
         list_remove(&blk->link);
 #ifndef NDEBUG
@@ -177,7 +164,6 @@ void free_alloc_mem(void)
 #endif
         free(blk);
     }
-    pthread_mutex_unlock(&all_blocks_lock);
 }
 
 char *str_ntrim(char *s, int len)

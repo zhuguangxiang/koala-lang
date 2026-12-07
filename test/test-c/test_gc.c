@@ -551,6 +551,10 @@ static void test_other_fault(void)
     fflush(stdout);
     pid_t pid = fork();
     if (pid == 0) {
+        /* ASan installs its own SEGV handler (handle_segv=1) that turns the
+         * fault into an abort/exit instead of a SIGSEGV death; restore the
+         * default disposition so the child really dies by SIGSEGV. */
+        signal(SIGSEGV, SIG_DFL);
         volatile int *p = NULL;
         *p = 1;
         _exit(0);
