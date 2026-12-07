@@ -2151,6 +2151,7 @@ static Vector *infer_tp_from_new(KlassSymbol *cls_sym, FuncSymbol *fn_sym, CallE
             } else {
                 NYI();
             }
+            vector_destroy(var_arg_types);
         } else {
             if (ts != real) {
                 kl_error_incompatible_type(e->loc, ts, real);
@@ -3408,6 +3409,7 @@ static void parse_index_load(ParserState *ps, Symbol *lhs_sym, IndexExpr *index)
 
         Vector *params = get_func_real_params(fn_sym, _tp_args);
         check_call_args(params, index->vec, ps, lhs->loc);
+        free_temp_params(params);
         index->ts = get_func_real_ret(fn_sym, _tp_args);
         index->sym = get_symbol_by_id(index->ts->sym_id);
         vector_destroy(_tp_args);

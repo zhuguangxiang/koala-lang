@@ -254,6 +254,7 @@ typedef struct KlMachImport {
 #define NEXT_BLOCK(mb) list_next(mb, link, &(mb)->fn->bb_list)
 void kl_lower_operands(KlrFunc *fn, KlMachModule *ctx);
 void kl_do_codegen(KlrModule *module);
+void kl_fini_codegen(KlrModule *origin);
 
 KlMachConst *kl_mach_add_const(KlrConst *kc, KlMachModule *m);
 int mach_import_add_klass(KlMachModule *m, char *path, char *name);

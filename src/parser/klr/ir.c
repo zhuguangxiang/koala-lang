@@ -4,8 +4,9 @@
  */
 
 #include "ir.h"
-#include "domtree.h"
 #include <string.h>
+#include "cgen.h"
+#include "domtree.h"
 #include "log.h"
 #include "mm.h"
 
@@ -219,6 +220,7 @@ KlrValue *klr_const_tuple(KlrValue **items, int size, TypeSpec *ts, KlrModule *m
         vector_push_back(list, &items[i]);
     }
     lit->list = list;
+    vector_push_back(&m->list_consts, &lit);
     return (KlrValue *)lit;
 }
 
@@ -233,6 +235,7 @@ KlrValue *klr_const_range(KlrValue **args, TypeSpec *ts, KlrModule *m)
     vector_push_back(list, &args[1]);
     vector_push_back(list, &args[2]);
     lit->list = list;
+    vector_push_back(&m->list_consts, &lit);
     return (KlrValue *)lit;
 }
 
@@ -247,6 +250,7 @@ KlrValue *klr_const_slice(KlrValue **args, TypeSpec *ts, KlrModule *m)
     vector_push_back(list, &args[1]);
     vector_push_back(list, &args[2]);
     lit->list = list;
+    vector_push_back(&m->list_consts, &lit);
     return (KlrValue *)lit;
 }
 
@@ -411,6 +415,12 @@ KlrBasicBlock *klr_add_block_before(KlrBasicBlock *bb, char *label)
     return _bb;
 }
 
+static void klr_fini_block_maps(KlrBasicBlock *bb)
+{
+    hashmap_fini(&bb->local_var_map, NULL, NULL);
+    hashmap_fini(&bb->current_defs, NULL, NULL);
+}
+
 void klr_erase_block(KlrBasicBlock *bb)
 {
     log_info("[erase-block] '%%%s' start", klr_block_name(bb));
@@ -442,6 +452,7 @@ void klr_erase_block(KlrBasicBlock *bb)
 
     log_info("[erase-block] '%%%s' done", klr_block_name(bb));
 
+    klr_fini_block_maps(bb);
     mm_free(bb);
 }
 
@@ -638,12 +649,88 @@ KlrModule *klr_create_module(char *name)
     vector_init_ptr(&m->ext_modules);
     vector_init_ptr(&m->klasses);
     hashmap_init(&m->consts, __const_eq__);
+    vector_init_ptr(&m->list_consts);
     vector_init_ptr(&m->traits);
     m->init = NULL;
     return m;
 }
 
-void klr_destroy_module(KlrModule *m) {}
+static void klr_destroy_func(KlrFunc *fn)
+{
+    klr_func_free_domtree(fn);
+
+    KlrBasicBlock *bb;
+    basic_block_foreach(bb, fn) {
+        klr_fini_block_maps(bb);
+    }
+
+    /* start/end sentinels are not in bb_list and are never erased */
+    if (fn->sbb) klr_fini_block_maps(fn->sbb);
+    if (fn->ebb) klr_fini_block_maps(fn->ebb);
+
+    vector_fini(&fn->params);
+}
+
+/* Release the malloc-backed containers embedded in the IR before free_alloc_mem()
+ * reclaims the mm blocks, so leak checkers see a clean exit. The IR objects
+ * themselves are mm-allocated and freed by free_alloc_mem(). */
+void klr_destroy_module(KlrModule *m)
+{
+    if (!m) return;
+
+    /* no-op when codegen did not run (m->mach is NULL) */
+    kl_fini_codegen(m);
+
+    KlrFunc *fn;
+    func_foreach(fn, m) {
+        klr_destroy_func(fn);
+    }
+
+    KlrKlass *kls;
+    vector_foreach(kls, &m->klasses) {
+        if (!kls) continue;
+        func_foreach(fn, kls) {
+            klr_destroy_func(fn);
+        }
+        vector_fini(&kls->fields);
+    }
+
+    KlrTrait *trait;
+    vector_foreach(trait, &m->traits) {
+        if (!trait) continue;
+        vector_fini(&trait->intfs);
+    }
+
+    KlrExtModule *ext;
+    vector_foreach(ext, &m->ext_modules) {
+        if (!ext) continue;
+        KlrValue *sym;
+        vector_foreach(sym, &ext->symbols) {
+            if (!sym) continue;
+            if (sym->kind == KLR_VALUE_EXT_KLASS) {
+                vector_fini(&((KlrExtKlass *)sym)->methods);
+            } else if (sym->kind == KLR_VALUE_EXT_TRAIT) {
+                vector_fini(&((KlrExtTrait *)sym)->intfs);
+            }
+        }
+        vector_fini(&ext->symbols);
+    }
+
+    hashmap_fini(&m->consts, NULL, NULL);
+
+    KlrConst *kc;
+    vector_foreach(kc, &m->list_consts) {
+        if (!kc) continue;
+        vector_destroy(kc->list);
+        kc->list = NULL;
+    }
+    vector_fini(&m->list_consts);
+
+    vector_fini(&m->globals);
+    vector_fini(&m->ext_modules);
+    vector_fini(&m->klasses);
+    vector_fini(&m->traits);
+}
 
 static KlrFunc *new_func(TypeSpec *ret, char *name)
 {
@@ -687,6 +774,16 @@ static void klr_fini_func(KlrFunc *fn)
     basic_block_foreach_safe(bb, nxt, fn) {
         klr_erase_block(bb);
     }
+    /* sentinels are not in bb_list; their edges were removed with the blocks */
+    if (fn->sbb) {
+        klr_fini_block_maps(fn->sbb);
+        mm_free(fn->sbb);
+    }
+    if (fn->ebb) {
+        klr_fini_block_maps(fn->ebb);
+        mm_free(fn->ebb);
+    }
+    vector_fini(&fn->params);
 }
 
 void klr_delete_func(KlrModule *m, KlrFunc *fn)

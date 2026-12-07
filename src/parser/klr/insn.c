@@ -108,8 +108,6 @@ int replace_all_uses_with(KlrValue *val, KlrValue *def)
     return changed;
 }
 
-static int __attr_eq__(void *a, void *b) { return a == b; }
-
 static KlrInsn *new_insn(OpCode op, int num_opers, char *name)
 {
     KlrInsn *insn = mm_alloc(sizeof(*insn) + sizeof(KlrOper) * num_opers);
@@ -117,7 +115,6 @@ static KlrInsn *new_insn(OpCode op, int num_opers, char *name)
     insn->code = op;
     insn->num_opers = num_opers;
     init_list(&insn->bb_link);
-    hashmap_init(&insn->attrs, __attr_eq__);
     return insn;
 }
 

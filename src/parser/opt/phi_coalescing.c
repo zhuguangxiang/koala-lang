@@ -437,6 +437,15 @@ static void klr_coalesce_context_init(KlrCoalesceContext *ctx)
 
 static void klr_coalesce_context_fini(KlrCoalesceContext *ctx)
 {
+    /* the congruence classes are mm objects, but their member rosters are
+     * malloc-backed; vector_fini is idempotent, so shared classes are safe */
+    HashMapIter it;
+    hashmap_iter_init(&ctx->member_map, &it, 0, 1);
+    while (hashmap_iter_next(&it)) {
+        KlrCongruenceMember *m = (KlrCongruenceMember *)hashmap_iter_entry(&it);
+        vector_fini(&m->cls->members);
+    }
+
     vector_fini(&ctx->values);
     vector_fini(&ctx->final_classes);
     hashmap_fini(&ctx->member_map, NULL, NULL);

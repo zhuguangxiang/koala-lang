@@ -2238,6 +2238,44 @@ void kl_do_codegen(KlrModule *origin)
     }
 }
 
+static void __mach_const_free__(void *entry, void *data)
+{
+    UNUSED(data);
+    KlMachConst *kc = (KlMachConst *)entry;
+    if (kc->tag == KL_MACH_CONST_TUPLE || kc->tag == KL_MACH_CONST_RANGE ||
+        kc->tag == KL_MACH_CONST_SLICE) {
+        vector_destroy(kc->list);
+    }
+}
+
+/* Release the malloc-backed containers of the machine context after the klc is
+ * written. The mach objects themselves are mm-allocated (freed by free_alloc_mem). */
+void kl_fini_codegen(KlrModule *origin)
+{
+    if (!origin || !origin->mach) return;
+    KlMachModule *m = origin->mach;
+
+    KlMachFunc *mfn;
+    vector_foreach(mfn, &m->funcs) {
+        if (!mfn) continue;
+        KlMachBlock *mb;
+        list_foreach(mb, link, &mfn->bb_list) {
+            vector_fini(&mb->insns);
+        }
+        vector_fini(&mfn->branches);
+    }
+
+    vector_fini(&m->funcs);
+    vector_fini(&m->fixups);
+    vector_fini(&m->import_table);
+    vector_fini(&m->const_pool);
+    vector_fini(&m->locs);
+    hashmap_fini(&m->cp_map, __mach_const_free__, NULL);
+    hashmap_fini(&m->import_map, NULL, NULL);
+    codebuf_fini(&m->codes);
+    origin->mach = NULL;
+}
+
 #ifdef __cplusplus
 }
 #endif

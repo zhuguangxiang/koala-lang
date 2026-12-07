@@ -355,6 +355,9 @@ typedef struct _KlrModule {
     Vector traits;
     /* constant map */
     HashMap consts;
+    /* tuple/range/slice constants: not interned in consts, tracked so their
+     * element vectors can be released by klr_destroy_module */
+    Vector list_consts;
     /* constant next available index */
     int const_next;
     /* mach */
@@ -538,9 +541,6 @@ typedef struct _KlrInsn {
     List bb_link;
     /* ->bb */
     KlrBasicBlock *bb;
-
-    /* attributes */
-    HashMap attrs;
 
     int fixedslot;
     int slotindex;

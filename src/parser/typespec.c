@@ -581,8 +581,14 @@ static TypeSpec *mangled_type_spec(char *path, char *name, Vector *args)
     ts->mangled.args = type_spec_vec_copy(args);
     ts->sym_id = -1;
     ts->type_id = -1;
-    // it's temporary type, do not intern
-    return ts;
+    /* interned: klc signatures keep mangled types alive in symbols, so they
+     * must be owned by the type table (released by typespec_fini) */
+    BUF(buf);
+    type_spec_to_str(ts, &buf);
+    ts->signature = atom_nstr(BUF_STR(buf), BUF_LEN(buf));
+    FINI_BUF(buf);
+    hashmap_entry_init(&ts->hnode, type_spec_hash(ts));
+    return type_spec_intern(ts);
 }
 
 TypeSpec *func_type_spec(Vector *args, TypeSpec *ret)

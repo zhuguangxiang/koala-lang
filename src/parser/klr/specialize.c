@@ -212,6 +212,8 @@ void klr_specialize_func(KlrFunc *fn, KlrFunc *new_fn, Vector *tp_args, KlrSpeci
             }
         }
     }
+
+    hashmap_fini(&val_map, NULL, NULL);
 }
 
 #ifdef __cplusplus

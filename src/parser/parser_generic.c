@@ -800,6 +800,8 @@ TypeSpec *type_spec_specialize(TypeSpec *ts, Vector *tp_args, HashMap *stbl, Par
         }
         Symbol *sym = get_symbol_by_id(ts->sym_id);
         InstanceSymbol *inst_sym = find_or_add_instance(stbl, sym, _tp_args, pm);
+        /* find_or_add_instance copies tp_args, the caller owns the vector */
+        vector_destroy(_tp_args);
         arg_ts = inst_sym->instance_ts;
     } else if (ts->kind == TYPE_OPTIONAL) {
         TypeSpec *inst_inner = type_spec_specialize(ts->opt.src, tp_args, stbl, pm);

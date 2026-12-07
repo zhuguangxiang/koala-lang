@@ -70,6 +70,11 @@ void hashmap_fini(HashMap *self, HashMapVisitFunc _free, void *arg)
     }
 
     free(self->entries);
+
+    self->entries = NULL;
+    self->size = 0;
+    self->grow_at = 0;
+    self->shrink_at = 0;
 }
 
 static inline int bucket(HashMap *self, HashMapEntry *e) { return e->hash & (self->size - 1); }

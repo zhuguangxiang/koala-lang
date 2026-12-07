@@ -691,6 +691,9 @@ int main(int argc, char *argv[])
         rc = compile(&module);
     }
 
+    klr_destroy_module(module.m);
+    vector_fini(&module.links);
+
     fini_parser(&module);
     fini_const_placeholder();
 

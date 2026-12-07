@@ -1151,6 +1151,9 @@ static KlrValue *emit_type_call(ParserState *ps, KlrValue *callee, KlrValue *ini
             _args[i + 1] = args[i];
         }
         TypeSpec *init_fn_ts;
+
+        int own_init_ts = 0;
+
         if (init_fn->kind == KLR_VALUE_EXT_FUNC) {
             init_fn_ts = ((KlrExtFunc *)init_fn)->proto;
         } else {
@@ -1163,8 +1166,14 @@ static KlrValue *emit_type_call(ParserState *ps, KlrValue *callee, KlrValue *ini
                 vector_push_back(params, &ts);
             }
             init_fn_ts = func_type_spec(params, func->ts);
+            own_init_ts = 1;
         }
+
         update_call_args(ps, _args + 1, nargs, init_fn_ts);
+
+        if (own_init_ts) {
+            type_spec_free(init_fn_ts);
+        }
 
         // the `T`s of `__init__` are the class's
         Symbol *ret_sym = get_symbol_by_id(ret_ts->sym_id);

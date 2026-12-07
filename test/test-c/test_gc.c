@@ -290,7 +290,9 @@ static int run_with_max(const char *max, int size)
         setenv("KOALA_GC_MAX", max, 1);
         gc_init();
         gc_alloc_bytes(size);
-        exit(0);
+        /* _exit: the child abandons its gc state (the OS reclaims it); exit()
+         * would run the leak checker and rewrite the exit code the parent checks */
+        _exit(0);
     }
     int status;
     waitpid(pid, &status, 0);
@@ -324,7 +326,10 @@ static int run_trigger(void)
         for (int i = 0; i < 20000; i++) gc_alloc_bytes(1024);
         GCStats stats;
         gc_get_stats(&stats);
-        exit(stats.collections >= 1 && gc_used() < (16u << 20) ? 0 : 1);
+        /* _exit: see run_with_max, the leak checker must not rewrite the code */
+        int code = 1;
+        if (stats.collections >= 1 && gc_used() < (16u << 20)) code = 0;
+        _exit(code);
     }
     int status;
     waitpid(pid, &status, 0);

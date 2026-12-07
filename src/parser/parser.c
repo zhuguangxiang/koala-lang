@@ -1076,6 +1076,7 @@ TypeSpec *resolve_type(ParserState *ps, TypeSpec *_ts)
     if (!sym) {
         kl_error(_ts->loc, "'%s' is not found", _ts->unresolved.name.name);
         vector_destroy(tp_args);
+        type_spec_free(_ts);
         return NULL;
     }
 
@@ -1085,6 +1086,7 @@ TypeSpec *resolve_type(ParserState *ps, TypeSpec *_ts)
             kl_error(_ts->loc, "'%s' is a type parameter, not a generic type",
                      _ts->unresolved.name.name);
             vector_destroy(tp_args);
+            type_spec_free(_ts);
             return NULL;
         }
         log_info("resolve type-parameter '%s'", _ts->unresolved.name.name);
@@ -1120,6 +1122,7 @@ TypeSpec *resolve_type(ParserState *ps, TypeSpec *_ts)
                          _ts->unresolved.name.name, vector_size(&kls_sym->tps),
                          vector_size(tp_args));
                 vector_destroy(tp_args);
+                type_spec_free(_ts);
                 return NULL;
             }
         }
@@ -1144,6 +1147,7 @@ TypeSpec *resolve_type(ParserState *ps, TypeSpec *_ts)
                 kl_error(_ts->loc, "circular dependency detected when resolving '%s'",
                          kls_sym->name);
                 vector_destroy(tp_args);
+                type_spec_free(_ts);
                 return NULL;
             } else {
                 log_info("symbol '%s' is already resolved", kls_sym->name);
@@ -1159,6 +1163,7 @@ TypeSpec *resolve_type(ParserState *ps, TypeSpec *_ts)
             vector_destroy(tp_args);
             if (!inst_sym) {
                 kl_error(_ts->loc, "failed to get instance for generic_ref type");
+                type_spec_free(_ts);
                 return NULL;
             }
             TypeSpec *ret = inst_sym->instance_ts;
@@ -1184,6 +1189,7 @@ TypeSpec *resolve_type(ParserState *ps, TypeSpec *_ts)
             vector_destroy(tp_args);
             if (!inst_sym) {
                 kl_error(_ts->loc, "failed to get instance for generic_ref type");
+                type_spec_free(_ts);
                 return NULL;
             }
             TypeSpec *ret = inst_sym->instance_ts;
@@ -1195,6 +1201,7 @@ TypeSpec *resolve_type(ParserState *ps, TypeSpec *_ts)
         if (tp_args != NULL) {
             kl_error(_ts->loc, "'%s' is an enum, not a generic type", _ts->unresolved.name.name);
             vector_destroy(tp_args);
+            type_spec_free(_ts);
             return NULL;
         }
         TypeSpec *ret = sym->ts;
@@ -1204,11 +1211,13 @@ TypeSpec *resolve_type(ParserState *ps, TypeSpec *_ts)
         if (tp_args != NULL) {
             kl_error(_ts->loc, "'%s' is not a generic type", _ts->unresolved.name.name);
             vector_destroy(tp_args);
+            type_spec_free(_ts);
             return NULL;
         }
 
         if (sym->status == SYM_RESOLVING) {
             kl_error(_ts->loc, "circular type alias '%s'", sym->name);
+            type_spec_free(_ts);
             return NULL;
         }
 
@@ -1216,7 +1225,10 @@ TypeSpec *resolve_type(ParserState *ps, TypeSpec *_ts)
         TypeSpec *ret = resolve_type(ps, sym->ts);
         sym->ts = ret;
         sym->status = SYM_RESOLVED;
-        if (!ret) return NULL;
+        if (!ret) {
+            type_spec_free(_ts);
+            return NULL;
+        }
 
         type_spec_free(_ts);
         return ret;
@@ -1224,6 +1236,7 @@ TypeSpec *resolve_type(ParserState *ps, TypeSpec *_ts)
                sym->kind == SYM_PACKAGE) {
         kl_error(_ts->loc, "'%s' is not a type", _ts->unresolved.name.name);
         vector_destroy(tp_args);
+        type_spec_free(_ts);
         return NULL;
     } else {
         UNREACHABLE();
@@ -5290,15 +5303,16 @@ static void parse_klass_field_meta(ParserState *ps, KlassDeclStmt *kls)
 
 /* register the pub name() function desugared from an enum (ast.c stmt_from_enum):
    same registration as a parsed top-level function, without the top-stmt dispatch */
-static void parse_enum_name_func(ParserState *ps, Stmt *stmt)
+static int parse_enum_name_func(ParserState *ps, Stmt *stmt)
 {
     FuncDeclStmt *fn = (FuncDeclStmt *)stmt;
     Symbol *sym = _add_func(ps, ps->pm->stbl, fn, 1);
-    if (!sym) return;
+    if (!sym) return 0;
     vector_push_back(&ps->fn_stmts, &stmt);
     vector_push_back(&ps->stmts, &stmt);
     sym->ps = ps;
     sym->arg = fn;
+    return 1;
 }
 
 void kl_parse_ast_enum_name(ParserState *ps)
@@ -5309,7 +5323,11 @@ void kl_parse_ast_enum_name(ParserState *ps)
     Stmt *stmt;
     vector_foreach(stmt, &ps->stmts) {
         if (stmt && stmt->kind == STMT_ENUM_KIND) {
-            parse_enum_name_func(ps, ((EnumDeclStmt *)stmt)->name_func);
+            EnumDeclStmt *e = (EnumDeclStmt *)stmt;
+            if (parse_enum_name_func(ps, e->name_func)) {
+                /* ownership of the name function moved to ps->stmts */
+                e->name_func = NULL;
+            }
         }
     }
 
@@ -5615,7 +5633,10 @@ void parse_top_stmt(ParserState *ps, Stmt *stmt)
         case STMT_VAR_KIND: {
             VarDeclStmt *var = (VarDeclStmt *)stmt;
             sym = _add_global(ps, ps->pm->stbl, var);
-            if (!sym) return;
+            if (!sym) {
+                stmt_free(stmt);
+                return;
+            }
             var->where = VAR_GLOBAL;
             sym->ps = ps;
             break;
@@ -5623,7 +5644,10 @@ void parse_top_stmt(ParserState *ps, Stmt *stmt)
         case STMT_FUNC_KIND: {
             FuncDeclStmt *fn = (FuncDeclStmt *)stmt;
             sym = _add_func(ps, ps->pm->stbl, fn, 1);
-            if (!sym) return;
+            if (!sym) {
+                stmt_free(stmt);
+                return;
+            }
             vector_push_back(&ps->fn_stmts, &stmt);
             sym->ps = ps;
             sym->arg = fn;
@@ -5632,7 +5656,10 @@ void parse_top_stmt(ParserState *ps, Stmt *stmt)
         case STMT_CLASS_KIND: {
             KlassDeclStmt *kls = (KlassDeclStmt *)stmt;
             sym = _add_klass(ps, ps->pm->stbl, kls, 0);
-            if (!sym) return;
+            if (!sym) {
+                stmt_free(stmt);
+                return;
+            }
             vector_push_back(&ps->kls_stmts, &stmt);
             sym->ps = ps;
             sym->loc = kls->id.loc;
@@ -5642,7 +5669,10 @@ void parse_top_stmt(ParserState *ps, Stmt *stmt)
         case STMT_TRAIT_KIND: {
             KlassDeclStmt *kls = (KlassDeclStmt *)stmt;
             sym = _add_klass(ps, ps->pm->stbl, kls, 1);
-            if (!sym) return;
+            if (!sym) {
+                stmt_free(stmt);
+                return;
+            }
             vector_push_back(&ps->kls_stmts, &stmt);
             sym->ps = ps;
             sym->arg = kls;
@@ -5651,7 +5681,10 @@ void parse_top_stmt(ParserState *ps, Stmt *stmt)
         case STMT_ENUM_KIND: {
             EnumDeclStmt *e = (EnumDeclStmt *)stmt;
             sym = _add_enum(ps, ps->pm->stbl, e);
-            if (!sym) return;
+            if (!sym) {
+                stmt_free(stmt);
+                return;
+            }
             sym->ps = ps;
             sym->loc = e->id.loc;
             break;
@@ -5659,7 +5692,12 @@ void parse_top_stmt(ParserState *ps, Stmt *stmt)
         case STMT_TYPE_ALIAS_KIND: {
             TypeAliasDeclStmt *alias = (TypeAliasDeclStmt *)stmt;
             sym = _add_type_alias(ps, ps->pm->stbl, alias);
-            if (!sym) return;
+            if (!sym) {
+                /* no symbol took ownership of the alias type */
+                type_spec_free(alias->ts);
+                stmt_free(stmt);
+                return;
+            }
             break;
         }
         case STMT_IMPORT_KIND: {
@@ -5668,6 +5706,7 @@ void parse_top_stmt(ParserState *ps, Stmt *stmt)
             PkgSymbol *pkg = import_package(ps->pm, s->path);
             if (!pkg) {
                 kl_error(s->loc, "cannot import module '%s'", s->path);
+                stmt_free(stmt);
                 return;
             }
             if (pkg->status != SYM_RESOLVED) {
@@ -5707,6 +5746,7 @@ void parse_top_stmt(ParserState *ps, Stmt *stmt)
             LinkStmt *s = (LinkStmt *)stmt;
             if (!s->path) {
                 kl_error(s->loc, "link statement must have a path.");
+                stmt_free(stmt);
                 return;
             }
             vector_push_back(&ps->pm->links, &s->path);

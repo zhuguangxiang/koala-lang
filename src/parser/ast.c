@@ -630,9 +630,27 @@ static void keyword_expr_free(Expr *exp)
     mm_free(exp);
 }
 
-static void is_expr_free(Expr *exp) { mm_free(exp); }
-static void as_expr_free(Expr *exp) { mm_free(exp); }
-static void in_expr_free(Expr *exp) { mm_free(exp); }
+static void is_expr_free(Expr *exp)
+{
+    IsExpr *e = (IsExpr *)exp;
+    expr_free(e->exp);
+    mm_free(exp);
+}
+
+static void as_expr_free(Expr *exp)
+{
+    AsExpr *e = (AsExpr *)exp;
+    expr_free(e->exp);
+    mm_free(exp);
+}
+
+static void in_expr_free(Expr *exp)
+{
+    InExpr *e = (InExpr *)exp;
+    expr_free(e->lhs);
+    expr_free(e->rhs);
+    mm_free(exp);
+}
 
 static void bang_expr_free(Expr *exp)
 {
@@ -1198,6 +1216,7 @@ static void enum_decl_stmt_free(Stmt *stmt)
         mm_free(m);
     }
     vector_destroy(s->members);
+    stmt_free(s->name_func);
     mm_free(s);
 }
 
@@ -1291,6 +1310,7 @@ static void for_stmt_free(Stmt *stmt)
     ForStmt *s = (ForStmt *)stmt;
 
     vector_destroy(s->ids);
+    vector_fini(&s->sym_ids);
 
     expr_free(s->iterable);
 

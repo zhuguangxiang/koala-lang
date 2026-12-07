@@ -1069,6 +1069,7 @@ int klr_sccp_pass(KlrFunc *fn)
     sccp_analyze(&ctx);
     sccp_rewrite(&ctx);
 
+    hashmap_fini(&ctx.lattice, NULL, NULL);
     return 0;
 }
 
