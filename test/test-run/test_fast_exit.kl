@@ -1,0 +1,25 @@
+// RUN: koala %s 2>&1 | filecheck %s
+// RUN: koala --fast-exit %s 2>&1 | filecheck %s
+// RUN: env KOALA_FAST_EXIT=1 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_JIT=0 koala --fast-exit %s 2>&1 | filecheck %s
+// fast-exit guard (issue-145/153): skipping per-object teardown at exit must
+// not change program output. Same program, four exit configurations, one
+// identical CHECK stream (dict/list/str give the finalizers real work to skip).
+
+func main() {
+    let d = dict[int, int]()
+    for i in range(0, 10000) { d[i] = i * 3 }
+    var sum = 0
+    for i in range(0, 10000) { sum += d[i] }
+    print(sum)
+    let l = list[str]()
+    for i in range(0, 500) { l.append("v" + i.to_str()) }
+    print(l.len())
+    var s = ""
+    for i in range(0, 200) { s += "x" }
+    print(s.len())
+}
+
+// CHECK: 149985000
+// CHECK: 500
+// CHECK: 200

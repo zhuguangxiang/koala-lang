@@ -57,3 +57,7 @@
 ## 151. 协程栈余量未按 region 约束：小 MAIN_CSTACK 首帧即 overflow
 
 - [x] c_margin 按 region 计算（min(env, 可用 C 栈/2)，扣共享页）；原子化 guard/config 标志 + mprotect 警告；核实 main munmap 时机安全；测试加固 + 新增小栈用例；debug/release 693/693 + 13/13，ASan 仅剩 issue-147 既有失败 → [详情](done/issue-151.md)
+
+## 153. fast-exit 在 map_fill/map_del 上反而更慢：与「跳过释放必更快」预期矛盾
+
+- [x] 已结案（测量偏置，非代码回退）：随机轮序 12 轮 A/B + minor fault + callgrind 证实 fast 路径不慢于 full（alloc_obj 1.20× / map_ops 1.07× / map_fill/map_del ≈1.0×）；新增 test_fast_exit.kl 守护，三构建 lit 694/694 → [详情](done/issue-153.md)
