@@ -7,6 +7,7 @@
 #define _GNU_SOURCE /* MAP_ANONYMOUS, MAP_STACK */
 #endif
 #include "fiber.h"
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -28,7 +29,7 @@ extern "C" {
 typedef struct _CoConfig {
     size_t c_size;      /* KOALA_CO_CSTACK, task C stack: the interpreter recurses on it */
     size_t main_c_size; /* KOALA_MAIN_CSTACK, default 8M: C stack of the main G only */
-    size_t c_margin;    /* KOALA_CO_CMARGIN, default 64K */
+    size_t c_margin;    /* KOALA_CO_CMARGIN, default 64K; clamped per region */
     size_t vm_size;  /* KOALA_CO_VMSTACK, default 2M */
     int guard;       /* KOALA_CO_GUARD, default 1 */
     int pool_max;    /* KOALA_CO_POOL, default 256 */
@@ -67,7 +68,9 @@ static size_t co_parse_size(const char *s, size_t dflt)
 
 void kl_co_config(void)
 {
-    if (co_cfg_ready) return;
+    /* the first call happens on the main thread before any worker starts
+     * (kl_spawn_main); a racing later call would write identical values */
+    if (__atomic_load_n(&co_cfg_ready, __ATOMIC_ACQUIRE)) return;
     co_cfg.page = (size_t)sysconf(_SC_PAGESIZE);
     /* 512K fits ~1800 interpreter levels (release, ~230 bytes/level; debug
      * frames are larger, ~300 levels) and usually shares one page-table page
@@ -87,8 +90,10 @@ void kl_co_config(void)
     co_cfg.c_size = (co_cfg.c_size + co_cfg.page - 1) & ~(co_cfg.page - 1);
     co_cfg.main_c_size = (co_cfg.main_c_size + co_cfg.page - 1) & ~(co_cfg.page - 1);
     co_cfg.vm_size = (co_cfg.vm_size + co_cfg.page - 1) & ~(co_cfg.page - 1);
-    if (co_cfg.c_margin >= co_cfg.c_size) co_cfg.c_margin = co_cfg.c_size / 2;
-    co_cfg_ready = 1;
+    /* c_margin is clamped per region in region_new: task and main stacks
+     * have different sizes, a global clamp against the task size would
+     * still let the margin swallow a small KOALA_MAIN_CSTACK */
+    __atomic_store_n(&co_cfg_ready, 1, __ATOMIC_RELEASE);
 }
 
 /* Install the guard page. Prefer MADV_GUARD_INSTALL (Linux >= 6.13): the page
@@ -98,22 +103,26 @@ void kl_co_config(void)
  * Older kernels fail with EINVAL/ENOSYS; fall back to mprotect(PROT_NONE),
  * which costs a second VMA per region (cap ~ vm.max_map_count / 2 regions).
  * The probe result is cached; a racing first call is benign: both outcomes
- * are idempotent on a fresh page and threads write the same value.
+ * are idempotent on a fresh page and threads store the same value (relaxed
+ * atomics keep TSan quiet).
  */
 static int co_guard_madv = -1; /* -1 unprobed, 1 madvise works, 0 use mprotect */
 
 static void region_guard(void *p, size_t page)
 {
 #ifdef MADV_GUARD_INSTALL
-    if (co_guard_madv != 0) {
+    if (__atomic_load_n(&co_guard_madv, __ATOMIC_RELAXED) != 0) {
         if (madvise(p, page, MADV_GUARD_INSTALL) == 0) {
-            co_guard_madv = 1;
+            __atomic_store_n(&co_guard_madv, 1, __ATOMIC_RELAXED);
             return;
         }
-        co_guard_madv = 0;
+        __atomic_store_n(&co_guard_madv, 0, __ATOMIC_RELAXED);
     }
 #endif
-    mprotect(p, page, PROT_NONE);
+    if (mprotect(p, page, PROT_NONE) != 0) {
+        log_warn("fiber: guard mprotect failed (%s): C-stack overflow may corrupt memory",
+                 strerror(errno));
+    }
 }
 
 static Region *region_new(size_t c_size)
@@ -143,6 +152,12 @@ static Region *region_new(size_t c_size)
     r->guard = guard;
     r->c_size = c_size - vm_head;
     r->vm_size = co_cfg.vm_size + vm_head;
+    /* never reserve more than half of this region's usable C stack for the
+     * overflow margin: with the 64K default margin, a 64K configured stack
+     * would otherwise report overflow on its very first frame */
+    r->c_margin = co_cfg.c_margin;
+    size_t half = r->c_size / 2;
+    if (r->c_margin > half) r->c_margin = half;
     r->vg_id = -1;
     r->no_pool = 0;
     r->next = NULL;

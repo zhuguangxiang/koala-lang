@@ -1,0 +1,14 @@
+// Hash-map drain profile: insert N entries, then delete them one by one.
+// Guards against per-delete table rebuilds in the shrink hysteresis band
+// (counts in [size/6, size/4) must NOT rebuild a same-sized table).
+
+func main() {
+    let d = dict[int, int]()
+    for i in range(0, 1000000) {
+        d[i] = i
+    }
+    for i in range(0, 1000000) {
+        d.remove(i)
+    }
+    print(d.len())
+}

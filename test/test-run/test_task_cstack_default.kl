@@ -1,10 +1,11 @@
-// RUN: env KOALA_THREADS=1 koala %s 2>&1 | filecheck %s
-// RUN: env KOALA_THREADS=1 KOALA_JIT=0 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=1 KOALA_CO_CSTACK=1M koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_THREADS=1 KOALA_JIT=0 KOALA_CO_CSTACK=1M koala %s 2>&1 | filecheck %s
 // RUN: sh -c 'exec env KOALA_THREADS=1 KOALA_JIT=0 KOALA_CO_CSTACK=64K koala "$1"' _ %s 2>&1 | filecheck %s --check-prefix=SMALL
-// Default task C stack is 512K (KOALA_CO_CSTACK; the main G keeps its own
-// KOALA_MAIN_CSTACK): moderate recursion fits in interpreter and JIT, and
-// unbounded recursion overflows inside the task only. KOALA_CO_CSTACK still
-// sizes task stacks: at 64K even depth 200 overflows.
+// KOALA_CO_CSTACK sizes task stacks (the main G keeps its own
+// KOALA_MAIN_CSTACK). The first two runs pin 1M explicitly so depth 200 fits
+// in interpreter and JIT even under ASan, whose frames overflow the default
+// 512K at ~180 levels (issue-147); unbounded recursion overflows inside the
+// task only. At 64K even depth 200 overflows.
 
 import "std/co"
 

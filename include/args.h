@@ -21,6 +21,7 @@ typedef struct KoalaOptions {
     int strip_lineinfo;               // --strip-lineinfo
     int disable_inline;               // --no-inline
     int disable_jit;                  // --no-jit
+    int fast_exit;                    // --fast-exit
     int enable_domtree;               // --domtree
     int enable_unroll;                // --unroll
     int enable_recursive_self_inline; // --recursive-self-inline

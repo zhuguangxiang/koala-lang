@@ -834,7 +834,7 @@ static void gc_free_list(List *list)
     }
 }
 
-void gc_fini(void)
+void gc_stop(void)
 {
     pthread_mutex_lock(&gc.lock);
     gc.quit = 1;
@@ -842,6 +842,11 @@ void gc_fini(void)
     pthread_mutex_unlock(&gc.lock);
     pthread_join(gc.thread, NULL);
     safepoint_fini();
+}
+
+void gc_fini(void)
+{
+    gc_stop();
 
     ASSERT(gc.state == GC_DONE);
     gc_merge_all();

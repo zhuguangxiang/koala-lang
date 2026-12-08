@@ -4,9 +4,9 @@
  */
 
 /* Raw fiber primitives: context switch, ping-pong, C locals across switches,
- * deep C recursion on a fiber stack, region pool reuse. No scheduler here:
- * entry functions switch back to the caller and are never resumed after
- * their final switch. */
+ * region pool reuse. No scheduler here: entry functions switch back to the
+ * caller and are never resumed after their final switch. Deep C recursion
+ * lives in test_fiber_deep.c: it needs a larger task stack (ASan frames). */
 
 #include "fiber.h"
 #include <stdint.h>
@@ -119,35 +119,6 @@ static void test_locals(void)
     kl_region_recycle(&pool, r);
 }
 
-/* ---------- deep C recursion on the fiber stack ---------- */
-
-static FiberContext deep_ctx;
-static long deep_result;
-
-static long recurse(long n)
-{
-    long pad[32];
-    pad[0] = n;
-    if (n == 0) return pad[0];
-    return recurse(n - 1) + pad[0];
-}
-
-static void deep_fn(void *arg)
-{
-    deep_result = recurse(1500);
-    kl_fiber_switch(&deep_ctx, &main_ctx);
-    abort();
-}
-
-static void test_deep_recursion(void)
-{
-    Region *r = kl_region_get(&pool);
-    kl_fiber_init(&deep_ctx, r->mid, deep_fn, NULL);
-    kl_fiber_switch(&main_ctx, &deep_ctx);
-    test_cond("1500-deep C recursion on a 1M fiber stack", deep_result == 1500 * 1501 / 2);
-    kl_region_recycle(&pool, r);
-}
-
 /* ---------- many fibers ---------- */
 
 #define MANY 64
@@ -225,6 +196,8 @@ static void test_main_region(void)
     test_cond("main region layout: guard + C stack + VM stack",
               m->mid == m->lo + m->guard + m->c_size && m->hi == m->mid + m->vm_size);
     test_cond("main region flagged no_pool, task region not", m->no_pool == 1 && t->no_pool == 0);
+    test_cond("64K margin fits both regions, no clamping needed",
+              m->c_margin == 64 * 1024 && t->c_margin == 64 * 1024);
     kl_region_recycle(&pool, m);
     test_cond("recycled main region is not pooled", pool.count == 0 && pool.free == NULL);
     kl_region_recycle(&pool, t);
@@ -233,12 +206,14 @@ static void test_main_region(void)
 
 int main(void)
 {
-    /* before the first kl_co_config: a small main stack, distinct from tasks */
+    /* before the first kl_co_config: a small main stack, distinct from
+     * tasks; pin the task sizes too so ambient env cannot skew assertions */
     setenv("KOALA_MAIN_CSTACK", "1M", 1);
+    setenv("KOALA_CO_CSTACK", "512K", 1);
+    setenv("KOALA_CO_VMSTACK", "2M", 1);
     test_one_shot();
     test_ping_pong();
     test_locals();
-    test_deep_recursion();
     test_many();
     test_pool();
     test_shared_page();

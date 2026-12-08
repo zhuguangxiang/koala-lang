@@ -1,0 +1,29 @@
+// RUN: env KOALA_MAIN_CSTACK=128K KOALA_JIT=0 koala %s | filecheck %s
+// RUN: env KOALA_MAIN_CSTACK=128K KOALA_JIT_THRESHOLD=1 koala %s | filecheck %s
+// RUN: env KOALA_CO_CSTACK=64K KOALA_JIT=0 koala %s | filecheck %s
+// RUN: env KOALA_CO_CSTACK=64K KOALA_JIT_THRESHOLD=1 koala %s | filecheck %s
+// A tiny configured C stack must stay usable: the overflow margin is clamped
+// to half of the region's usable C stack (issue-151), so it cannot swallow
+// the whole stack (both 128K main and 64K task clamp the 64K default margin).
+// Main uses 128K, not 64K: debug module __init__ needs more than 31.5K of C
+// stack. Covers main and task regions, interpreter and JIT.
+
+import "std/co"
+
+func depth(n int) int {
+    if n == 0 { return 0 }
+    return depth(n - 1) + 1
+}
+
+func work() int {
+    return depth(10)
+}
+
+func main() {
+    print(depth(10))
+    let t = co.spawn[int](work)
+    print(t.get())
+}
+
+// CHECK: 10
+// CHECK-NEXT: 10

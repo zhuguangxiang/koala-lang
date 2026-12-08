@@ -5,7 +5,7 @@
 
 > **已结案归档**：整条 issue 已修复或确认非问题后，将索引段移到 [`issues.done.md`](issues.done.md)，详情页移入 `issues/done/`；未完成的一律留本页。
 
-> **下一个可用编号：`145`** —— `1`–`29` 是历史编号（源自已归档删档的旧问题清单，原文见 git 历史），新条目**一律从 `50` 起顺序分配**，不与历史编号冲突。
+> **下一个可用编号：`153`** —— `1`–`29` 是历史编号（源自已归档删档的旧问题清单，原文见 git 历史），新条目**一律从 `50` 起顺序分配**，不与历史编号冲突。
 
 **格式约定**
 
@@ -478,3 +478,27 @@
 ## 144. 全 G park 死锁无检测：进程永久挂起，无诊断输出
 
 - [ ] 未修复（已实证 rc=124）：M:N 重构丢失旧 sched.c 的 deadlock() 检测；拟 idle_wait 全 M 空闲判定 + 逐 G print_frames 诊断后 exit(1)，参考实现已从 up.patch 摘存 → [详情](issue-144.md)
+
+## 145. 槽位调用去虚化 / 单态内联缓存（长期性能）
+
+- [ ] IC/primitive/A' 均回退（~1.0×）；fast-exit 已实现（`alloc_obj` 1.144×）；dictmap 已实现（dict 紧凑开放寻址，`map_fill` 1.99×、`map_ops` 1.83×，hashset 待迁移）；剩余候选：int-key 内联 hash、alloc_obj 分级池（issue-149） → [详情](issue-145.md)
+
+## 146. `sys.stdout`/`sys.stderr` 的 BufWriter 退出时不 flush：未刷输出丢失
+
+- [ ] 未修复（已实证）：正常退出与 `sys.exit` 均不 flush Koala 层缓冲，`write_str` 后未 `flush` 的内容丢失；完整释放路径同样丢失，与 fast-exit 无关 → [详情](issue-146.md)
+
+## 148. `koalac --write-klc` 不带 `--cgen` 静默产出空 klc：运行 rc=0 无输出
+
+- [ ] 未修复（已实证）：`koalac --write-klc -o out.klc in.kl` 产物无字节码，`koala out.klc` 静默 rc=0 无输出；关键开关是 `--cgen`（非 `--fusion`）；拟 `--write-klc` 隐含 `--cgen` 或无代码时报错 → [详情](issue-148.md)
+
+## 149. GC 无 per-P 本地分配：每次 calloc + 逐块 free，GCLocal 仅登记
+
+- [ ] 未修复（已归因）：GCLocal 只是簿记缓冲非空闲池，分配每次 calloc + 两次全 P 扫描 + 互斥锁、清扫逐块 free（~450 Ir/对象）；拟三步：快路径去扫描 → 分级空闲链表 → 页级 span → [详情](issue-149.md)
+
+## 150. 协程 / JIT / GC 配置统一为 CLI 选项 + 环境变量双设置
+
+- [ ] 已盘点 19 项（JIT 8 / GC 3 / 协程线程 8）：env 齐全，CLI 仅 --no-jit 与 --fast-exit；待确认命名风格后补 17 项 CLI，优先级 CLI > env > 默认 → [详情](issue-150.md)
+
+## 152. ASan lit 可能静默混载安装库：lit.site.cfg.py 烘焙的 LD_LIBRARY_PATH 失效
+
+- [ ] 已定位并绕过（重新 configure build/asan）；待讨论加固方案：lit.cfg 运行时前置 build_root/lib 或加载库路径 sanity check → [详情](issue-152.md)

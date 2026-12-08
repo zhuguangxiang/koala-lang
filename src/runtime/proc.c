@@ -48,8 +48,9 @@ static void co_bind_region(KoalaState *ks, Region *r)
     ks->stack_top = ks->stack_base;
     ks->stack_limit = (TValue *)r->hi;
     ks->stack_size = (int)(r->vm_size / sizeof(TValue));
-    /* keep a margin free below the C stack for C helpers */
-    ks->c_stack_limit = r->lo + r->guard + kl_co_c_margin();
+    /* keep a margin free below the C stack for C helpers; per-region,
+     * clamped to half the usable C stack (see region_new) */
+    ks->c_stack_limit = r->lo + r->guard + r->c_margin;
 }
 
 static void co_unbind_region(Processor *p, KoalaState *ks)

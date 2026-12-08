@@ -31,6 +31,7 @@ static void print_usage(const char *prog)
         "  --ssa                Enable SSA construction stage.\n"
         "  --no-inline          Do not inline functions (inlined by default).\n"
         "  --no-jit             Run in the interpreter only (JIT enabled by default).\n"
+        "  --fast-exit          Skip per-object heap teardown at exit (off by default).\n"
         "  --domtree            Build the dominator tree.\n"
         "  --unroll             Unroll small counted loops (needs --domtree).\n"
         "  --recursive-self-inline  Inline direct self-recursive calls (needs opt).\n"
@@ -150,6 +151,9 @@ static int _parse_args(int argc, char *argv[], const char *optstring,
             case 12:
                 opt->disable_jit = 1;
                 break;
+            case 13:
+                opt->fast_exit = 1;
+                break;
             default:
                 return -1;
         }
@@ -214,6 +218,7 @@ int kl_parse_args(int argc, char *argv[])
         { "unroll", no_argument, 0, 10 },
         { "recursive-self-inline", no_argument, 0, 11 },
         { "no-jit", no_argument, 0, 12 },
+        { "fast-exit", no_argument, 0, 13 },
         { 0, 0, 0, 0 },
     };
 

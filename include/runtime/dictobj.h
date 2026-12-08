@@ -6,6 +6,7 @@
 #ifndef _KOALA_DICT_OBJECT_H_
 #define _KOALA_DICT_OBJECT_H_
 
+#include "dictmap.h"
 #include "object.h"
 
 #ifdef __cplusplus
@@ -14,7 +15,7 @@ extern "C" {
 
 typedef struct _DictObject {
     OBJECT_HEAD
-    HashMap map;
+    DictMap map;
 } DictObject;
 
 extern TypeObject dict_type;

@@ -7,7 +7,6 @@
 #include "excobj.h"
 #include "gc.h"
 #include "listobj.h"
-#include "log.h"
 #include "shadowstack.h"
 #include "tupleobj.h"
 
@@ -15,32 +14,8 @@
 extern "C" {
 #endif
 
-// Dictionary entry structure used internally by the dictionary object.
-
-typedef struct _DictEntry {
-    HashMapEntry hnode;
-    TValue key;
-    TValue value;
-} DictEntry;
-
-static inline DictEntry *dict_entry_alloc(void)
+static int _dict_key_eq_(TValue *key_a, TValue *key_b)
 {
-    DictEntry *entry = malloc(sizeof(DictEntry));
-    if (!entry) {
-        log_fatal("dict entry alloc failed.");
-        abort();
-    }
-    return entry;
-}
-
-static int _dict_entry_eq_(void *a, void *b)
-{
-    DictEntry *entry_a = (DictEntry *)a;
-    DictEntry *entry_b = (DictEntry *)b;
-
-    TValue *key_a = &entry_a->key;
-    TValue *key_b = &entry_b->key;
-
     // fast-path
 
     if (is_int(key_a) && is_int(key_b)) {
@@ -72,26 +47,15 @@ static int _dict_entry_eq_(void *a, void *b)
 
 /* Insert a (key, value) mapping. If `key` already exists its value is
  * replaced in place and the original insertion slot is preserved; otherwise
- * a fresh DictEntry is allocated and appended to the ordered list. Shared
- * by __setitem__, update() and setdefault(). Returns no_value on success, or
- * the error raised by the key's hash() so callers can propagate it. */
+ * a fresh entry is appended to the dense array. Shared by __setitem__,
+ * update() and setdefault(). Returns no_value on success, or the error
+ * raised by the key's hash() so callers can propagate it. */
 static TValue _dict_insert(DictObject *dict, TValue *key, TValue *value)
 {
-    DictEntry key_entry = { .key = *key };
     unsigned int hash;
     TValue hr = kl_call_hash(key, &hash);
     if (is_error(&hr)) return hr;
-    hashmap_entry_init(&key_entry, hash);
-    DictEntry *entry = hashmap_get(&dict->map, &key_entry);
-    if (entry) {
-        entry->value = *value;
-    } else {
-        entry = dict_entry_alloc();
-        entry->key = *key;
-        entry->value = *value;
-        hashmap_entry_init(entry, hash);
-        hashmap_put(&dict->map, entry);
-    }
+    dictmap_set(&dict->map, hash, key, value, NULL);
     return no_value;
 }
 
@@ -99,7 +63,7 @@ static TValue _dict_init(TValue *self, TValue *args, int nargs)
 {
     DictObject *dict = SELF_AS(dict_type);
     ASSERT(nargs == 0);
-    hashmap_init(&dict->map, _dict_entry_eq_);
+    dictmap_init(&dict->map, _dict_key_eq_);
     return no_value;
 }
 
@@ -107,14 +71,14 @@ static TValue _dict_len(TValue *self, TValue *args, int nargs)
 {
     DictObject *dict = SELF_AS(dict_type);
     ASSERT(nargs == 0);
-    return int64_value(dict->map.count);
+    return int64_value(dictmap_count(&dict->map));
 }
 
 static TValue _dict_empty(TValue *self, TValue *args, int nargs)
 {
     DictObject *dict = SELF_AS(dict_type);
     ASSERT(nargs == 0);
-    return bool_value(dict->map.count == 0);
+    return bool_value(dictmap_count(&dict->map) == 0);
 }
 
 static TValue _dict_fmt(TValue *self, TValue *args, int nargs)
@@ -127,13 +91,12 @@ static TValue _dict_fmt(TValue *self, TValue *args, int nargs)
 
     buf_write_char(buf, '{');
 
-    /* Iterate in insertion order via the ordered list. HashMapEntry is the
-     * first member of DictEntry, so the entry pointer casts directly. */
-    HashMapIter it;
-    hashmap_iter_init(&dict->map, &it, 0, 1);
+    /* Iterate in insertion order via the dense entry array. */
+    DictMapIter it;
+    dictmap_iter_init(&dict->map, &it, 0, 1);
     int first = 1;
-    while (hashmap_iter_next(&it)) {
-        DictEntry *entry = hashmap_iter_entry(&it);
+    while (dictmap_iter_next(&it)) {
+        DictMapEntry *entry = dictmap_iter_entry(&it);
         if (!first) buf_write_str(buf, ", ");
         first = 0;
         kl_call_fmt(&entry->key, f);
@@ -158,14 +121,12 @@ static TValue _dict_get_item(TValue *self, TValue *args, int nargs)
     ASSERT(nargs == 1);
     TValue *key = &args[0];
 
-    DictEntry key_entry = { .key = *key };
     unsigned int hash;
     TValue hr = kl_call_hash(key, &hash);
     if (is_error(&hr)) return hr;
-    hashmap_entry_init(&key_entry, hash);
-    DictEntry *entry = hashmap_get(&dict->map, &key_entry);
-    if (entry) {
-        return entry->value;
+    TValue *value = dictmap_get(&dict->map, hash, key);
+    if (value) {
+        return *value;
     } else {
         raise_exc("Key not found");
         return error_value;
@@ -178,28 +139,21 @@ static TValue _dict_contains(TValue *self, TValue *args, int nargs)
     ASSERT(nargs == 1);
     TValue *key = &args[0];
 
-    DictEntry key_entry = { .key = *key };
     unsigned int hash;
     TValue hr = kl_call_hash(key, &hash);
     if (is_error(&hr)) return hr;
-    hashmap_entry_init(&key_entry, hash);
-    DictEntry *entry = hashmap_get(&dict->map, &key_entry);
-    return bool_value(entry != NULL);
+    TValue *value = dictmap_get(&dict->map, hash, key);
+    return bool_value(value != NULL);
 }
-
-/* Visitor passed to hashmap_fini() to release each DictEntry. The entry
- * pointer is the HashMapEntry* which is also the DictEntry* because
- * HashMapEntry is the first member. */
-static void _dict_entry_free_(void *entry, void *arg) { free(entry); }
 
 static TValue _dict_clear(TValue *self, TValue *args, int nargs)
 {
     DictObject *dict = SELF_AS(dict_type);
     ASSERT(nargs == 0);
-    /* Release every entry plus the bucket array, then reinitialize so the
-     * dict is usable again with an empty ordered list. */
-    hashmap_fini(&dict->map, _dict_entry_free_, NULL);
-    hashmap_init(&dict->map, _dict_entry_eq_);
+    /* Release the index table and the dense array, then reinitialize so
+     * the dict is usable again and empty. */
+    dictmap_fini(&dict->map);
+    dictmap_init(&dict->map, _dict_key_eq_);
     return no_value;
 }
 
@@ -209,18 +163,14 @@ static TValue _dict_remove(TValue *self, TValue *args, int nargs)
     ASSERT(nargs == 1);
     TValue *key = &args[0];
 
-    DictEntry key_entry = { .key = *key };
     unsigned int hash;
     TValue hr = kl_call_hash(key, &hash);
     if (is_error(&hr)) return hr;
-    hashmap_entry_init(&key_entry, hash);
-    DictEntry *entry = hashmap_remove(&dict->map, &key_entry);
-    if (!entry) {
+    TValue value;
+    if (!dictmap_del(&dict->map, hash, key, NULL, &value)) {
         raise_exc("Key not found");
         return error_value;
     }
-    TValue value = entry->value;
-    free(entry);
     return value;
 }
 
@@ -231,15 +181,11 @@ static TValue _dict_remove_or(TValue *self, TValue *args, int nargs)
     TValue *key = &args[0];
     TValue *default_value = &args[1];
 
-    DictEntry key_entry = { .key = *key };
     unsigned int hash;
     TValue hr = kl_call_hash(key, &hash);
     if (is_error(&hr)) return hr;
-    hashmap_entry_init(&key_entry, hash);
-    DictEntry *entry = hashmap_remove(&dict->map, &key_entry);
-    if (!entry) return *default_value;
-    TValue value = entry->value;
-    free(entry);
+    TValue value;
+    if (!dictmap_del(&dict->map, hash, key, NULL, &value)) return *default_value;
     return value;
 }
 
@@ -249,15 +195,13 @@ static TValue _dict_get(TValue *self, TValue *args, int nargs)
     ASSERT(nargs == 1);
     TValue *key = &args[0];
 
-    DictEntry key_entry = { .key = *key };
     unsigned int hash;
     TValue hr = kl_call_hash(key, &hash);
     if (is_error(&hr)) return hr;
-    hashmap_entry_init(&key_entry, hash);
-    DictEntry *entry = hashmap_get(&dict->map, &key_entry);
+    TValue *value = dictmap_get(&dict->map, hash, key);
     /* Missing key yields nil so callers can unwrap with `if let`. */
-    if (!entry) return nil_value;
-    return entry->value;
+    if (!value) return nil_value;
+    return *value;
 }
 
 static TValue _dict_get_or(TValue *self, TValue *args, int nargs)
@@ -267,14 +211,12 @@ static TValue _dict_get_or(TValue *self, TValue *args, int nargs)
     TValue *key = &args[0];
     TValue *default_value = &args[1];
 
-    DictEntry key_entry = { .key = *key };
     unsigned int hash;
     TValue hr = kl_call_hash(key, &hash);
     if (is_error(&hr)) return hr;
-    hashmap_entry_init(&key_entry, hash);
-    DictEntry *entry = hashmap_get(&dict->map, &key_entry);
-    if (!entry) return *default_value;
-    return entry->value;
+    TValue *value = dictmap_get(&dict->map, hash, key);
+    if (!value) return *default_value;
+    return *value;
 }
 
 /* Consume one element yielded by `src` in dict.update() and merge it into
@@ -302,10 +244,10 @@ static TValue _dict_merge(DictObject *dict, TValue *src)
     Object *src_obj = to_obj(src);
     if (IS_DICT(src_obj)) {
         DictObject *src_dict = (DictObject *)src_obj;
-        HashMapIter it;
-        hashmap_iter_init(&src_dict->map, &it, 0, 1);
-        while (hashmap_iter_next(&it)) {
-            DictEntry *entry = hashmap_iter_entry(&it);
+        DictMapIter it;
+        dictmap_iter_init(&src_dict->map, &it, 0, 1);
+        while (dictmap_iter_next(&it)) {
+            DictMapEntry *entry = dictmap_iter_entry(&it);
             TValue ir = _dict_insert(dict, &entry->key, &entry->value);
             if (is_error(&ir)) return ir;
         }
@@ -373,12 +315,12 @@ static TValue _dict_bitor(TValue *self, TValue *args, int nargs)
     kl_gc_protect(&res);
     DictObject *new_dict = (DictObject *)res;
 
-    /* Copy self's mappings first; HashMapIter follows insertion order, so the
-     * result keeps self's order and appends keys fresh from `src`. */
-    HashMapIter it;
-    hashmap_iter_init(&dict->map, &it, 0, 1);
-    while (hashmap_iter_next(&it)) {
-        DictEntry *entry = hashmap_iter_entry(&it);
+    /* Copy self's mappings first; DictMapIter follows insertion order, so
+     * the result keeps self's order and appends keys fresh from `src`. */
+    DictMapIter it;
+    dictmap_iter_init(&dict->map, &it, 0, 1);
+    while (dictmap_iter_next(&it)) {
+        DictMapEntry *entry = dictmap_iter_entry(&it);
         TValue ir = _dict_insert(new_dict, &entry->key, &entry->value);
         if (is_error(&ir)) return ir;
     }
@@ -408,10 +350,10 @@ static TValue _dict_keys(TValue *self, TValue *args, int nargs)
     ASSERT(nargs == 0);
     Object *list = kl_new_list();
     kl_gc_protect(&list);
-    HashMapIter it;
-    hashmap_iter_init(&dict->map, &it, 0, 1);
-    while (hashmap_iter_next(&it)) {
-        DictEntry *entry = hashmap_iter_entry(&it);
+    DictMapIter it;
+    dictmap_iter_init(&dict->map, &it, 0, 1);
+    while (dictmap_iter_next(&it)) {
+        DictMapEntry *entry = dictmap_iter_entry(&it);
         kl_list_append(list, entry->key);
     }
     TValue list_tv = obj_value(list);
@@ -424,10 +366,10 @@ static TValue _dict_values(TValue *self, TValue *args, int nargs)
     ASSERT(nargs == 0);
     Object *list = kl_new_list();
     kl_gc_protect(&list);
-    HashMapIter it;
-    hashmap_iter_init(&dict->map, &it, 0, 1);
-    while (hashmap_iter_next(&it)) {
-        DictEntry *entry = hashmap_iter_entry(&it);
+    DictMapIter it;
+    dictmap_iter_init(&dict->map, &it, 0, 1);
+    while (dictmap_iter_next(&it)) {
+        DictMapEntry *entry = dictmap_iter_entry(&it);
         kl_list_append(list, entry->value);
     }
     TValue list_tv = obj_value(list);
@@ -441,21 +383,15 @@ static TValue _dict_setdefault(TValue *self, TValue *args, int nargs)
     TValue *key = &args[0];
     TValue *default_value = &args[1];
 
-    DictEntry key_entry = { .key = *key };
     unsigned int hash;
     TValue hr = kl_call_hash(key, &hash);
     if (is_error(&hr)) return hr;
-    hashmap_entry_init(&key_entry, hash);
-    DictEntry *entry = hashmap_get(&dict->map, &key_entry);
+    TValue *value = dictmap_get(&dict->map, hash, key);
     /* Key already present: return the existing value, do NOT overwrite. */
-    if (entry) return entry->value;
+    if (value) return *value;
 
     /* Key absent: insert (key, default_value) and return default_value. */
-    entry = dict_entry_alloc();
-    entry->key = *key;
-    entry->value = *default_value;
-    hashmap_entry_init(entry, hash);
-    hashmap_put(&dict->map, entry);
+    dictmap_set(&dict->map, hash, key, default_value, NULL);
     return *default_value;
 }
 
@@ -466,7 +402,7 @@ typedef struct _DictIterObject {
     OBJECT_HEAD;
     DictObject *dict;
     int64_t step;
-    HashMapIter iter;
+    DictMapIter iter;
 } DictIterObject;
 
 /* the iterator holds raw entry pointers, so the dict must outlive it */
@@ -488,7 +424,7 @@ static TValue _init_dict_iter(DictIterObject *iter, TValue *args, int nargs, int
 
     iter->dict = dict;
     iter->step = step;
-    hashmap_iter_init(&dict->map, &iter->iter, reverse, step);
+    dictmap_iter_init(&dict->map, &iter->iter, reverse, step);
     return no_value;
 }
 
@@ -521,16 +457,16 @@ static TValue dict_iter_has_next(TValue *self, TValue *args, int nargs)
            tp == &dict_view_iter_type || tp == &dict_rev_iter_type);
 
     DictIterObject *iter = (DictIterObject *)ob;
-    int has_next = hashmap_iter_has_next(&iter->iter);
+    int has_next = dictmap_iter_has_next(&iter->iter);
     return bool_value(has_next);
 }
 
 static TValue dict_keys_iter_next(TValue *self, TValue *args, int nargs)
 {
     DictIterObject *iter = SELF_AS(dict_keys_iter_type);
-    int ret = hashmap_iter_next(&iter->iter);
+    int ret = dictmap_iter_next(&iter->iter);
     if (!ret) return nil_value;
-    DictEntry *entry = hashmap_iter_entry(&iter->iter);
+    DictMapEntry *entry = dictmap_iter_entry(&iter->iter);
     return entry->key;
 }
 
@@ -547,9 +483,9 @@ static TValue dict_keys_iter_next_strict(TValue *self, TValue *args, int nargs)
 static TValue dict_values_iter_next(TValue *self, TValue *args, int nargs)
 {
     DictIterObject *iter = SELF_AS(dict_values_iter_type);
-    int ret = hashmap_iter_next(&iter->iter);
+    int ret = dictmap_iter_next(&iter->iter);
     if (!ret) return nil_value;
-    DictEntry *entry = hashmap_iter_entry(&iter->iter);
+    DictMapEntry *entry = dictmap_iter_entry(&iter->iter);
     return entry->value;
 }
 
@@ -566,9 +502,9 @@ static TValue dict_values_iter_next_strict(TValue *self, TValue *args, int nargs
 static TValue dict_view_iter_next(TValue *self, TValue *args, int nargs)
 {
     DictIterObject *iter = SELF_AS(dict_view_iter_type);
-    int ret = hashmap_iter_next(&iter->iter);
+    int ret = dictmap_iter_next(&iter->iter);
     if (!ret) return nil_value;
-    DictEntry *entry = hashmap_iter_entry(&iter->iter);
+    DictMapEntry *entry = dictmap_iter_entry(&iter->iter);
     Object *tuple = kl_new_tuple(&entry->key, 2);
     return obj_value(tuple);
 }
@@ -586,9 +522,9 @@ static TValue dict_view_iter_next_strict(TValue *self, TValue *args, int nargs)
 static TValue dict_rev_iter_next(TValue *self, TValue *args, int nargs)
 {
     DictIterObject *iter = SELF_AS(dict_rev_iter_type);
-    int ret = hashmap_iter_next(&iter->iter);
+    int ret = dictmap_iter_next(&iter->iter);
     if (!ret) return nil_value;
-    DictEntry *entry = hashmap_iter_entry(&iter->iter);
+    DictMapEntry *entry = dictmap_iter_entry(&iter->iter);
     Object *tuple = kl_new_tuple(&entry->key, 2);
     return obj_value(tuple);
 }
@@ -689,14 +625,14 @@ static MethodDef dict_methods[] = {
     { NULL },
 };
 
-/* entries and buckets are mm-allocated private data of the dict */
+/* the index table and dense array are malloc-allocated private data of the dict */
 static void dict_mark(Object *obj)
 {
     DictObject *dict = (DictObject *)obj;
-    HashMapIter it;
-    hashmap_iter_init(&dict->map, &it, 0, 1);
-    while (hashmap_iter_next(&it)) {
-        DictEntry *entry = hashmap_iter_entry(&it);
+    DictMap *m = &dict->map;
+    for (int i = 0; i < m->nentries; i++) {
+        DictMapEntry *entry = &m->entries[i];
+        if (!dictmap_entry_live(entry)) continue;
         gc_mark_value(&entry->key);
         gc_mark_value(&entry->value);
     }
@@ -705,7 +641,7 @@ static void dict_mark(Object *obj)
 static void dict_free(Object *obj)
 {
     DictObject *dict = (DictObject *)obj;
-    hashmap_fini(&dict->map, _dict_entry_free_, NULL);
+    dictmap_fini(&dict->map);
 }
 
 /* pub class dict[K, V] : Map[K, V] { ... } */
@@ -723,7 +659,7 @@ Object *kl_new_dict(void)
 {
     DictObject *dict = gc_alloc_obj(dict);
     INIT_OBJECT_HEAD(dict, &dict_type, 0);
-    hashmap_init(&dict->map, _dict_entry_eq_);
+    dictmap_init(&dict->map, _dict_key_eq_);
     return (Object *)dict;
 }
 
@@ -732,7 +668,7 @@ Object *kl_new_perm_dict(void)
 {
     DictObject *dict = gc_alloc_perm_obj(dict, 0);
     INIT_OBJECT_HEAD(dict, &dict_type, 0);
-    hashmap_init(&dict->map, _dict_entry_eq_);
+    dictmap_init(&dict->map, _dict_key_eq_);
     return (Object *)dict;
 }
 
@@ -745,10 +681,10 @@ TValue kl_dict_add(Object *dict, TValue *key, TValue *value)
 void kl_dict_foreach(Object *dict, DictVisitFunc visit, void *arg)
 {
     ASSERT(IS_DICT(dict));
-    HashMapIter it;
-    hashmap_iter_init(&((DictObject *)dict)->map, &it, 0, 1);
-    while (hashmap_iter_next(&it)) {
-        DictEntry *entry = hashmap_iter_entry(&it);
+    DictMap *m = &((DictObject *)dict)->map;
+    for (int i = 0; i < m->nentries; i++) {
+        DictMapEntry *entry = &m->entries[i];
+        if (!dictmap_entry_live(entry)) continue;
         visit(&entry->key, &entry->value, arg);
     }
 }

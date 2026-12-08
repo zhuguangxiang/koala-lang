@@ -8,6 +8,7 @@
 #endif
 #include "vm.h"
 #include <pthread.h>
+#include "args.h"
 #include "atom.h"
 #include "bytesobj.h"
 #include "excobj.h"
@@ -180,6 +181,21 @@ void koala_initialize(void)
     kl_init_empty_bytes();
 }
 
+/* Fast exit skips the per-object heap teardown at exit; the OS reclaims the
+ * memory. Off by default. --fast-exit only enables; otherwise
+ * KOALA_FAST_EXIT=1/0 decides.
+ */
+static int kl_fast_exit_enabled(void)
+{
+    if (kl_get_cmd_opt()->fast_exit) return 1;
+    const char *s = getenv("KOALA_FAST_EXIT");
+    if (s) {
+        if (strcmp(s, "1") == 0) return 1;
+        if (strcmp(s, "0") == 0) return 0;
+    }
+    return 0;
+}
+
 void koala_finalize(void)
 {
     /* print jit stats before gc_fini closes the std streams */
@@ -191,6 +207,19 @@ void koala_finalize(void)
     /* no G is alive: join the workers, release what the dead G held */
     kl_threads_stop();
     kl_procs_abandon();
+
+    if (kl_fast_exit_enabled()) {
+        /* Fast exit: stop the GC thread, then leave the whole heap to the
+         * OS instead of walking every object (_free hooks included). No
+         * _free hook flushes output; C stdio is flushed when main returns.
+         * Open fds are closed by the kernel, orphan children by init.
+         */
+        gc_stop();
+        m0.p = NULL;
+        kl_set_ts(NULL);
+        fini_log();
+        return;
+    }
 
     /* finalize garbage collector */
     gc_fini();

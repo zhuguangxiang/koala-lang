@@ -44,6 +44,10 @@ static inline void gc_local_init(GCLocal *l, int id)
 void gc_init(void);
 void gc_fini(void);
 
+/* Stop the GC thread and safepoints, keep the heap intact (fast exit:
+ * the OS reclaims the memory when the process leaves) */
+void gc_stop(void);
+
 /* normal object, starts with OBJECT_HEAD */
 void *gc_alloc(int size);
 

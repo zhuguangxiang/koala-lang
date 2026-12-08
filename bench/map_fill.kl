@@ -1,0 +1,10 @@
+// Hash-map fill profile: insert N entries, no lookups.
+// Go analogue: bench/go/map_fill.go
+
+func main() {
+    let d = dict[int, int]()
+    for i in range(0, 1000000) {
+        d[i] = i
+    }
+    print(d.len())
+}

@@ -58,6 +58,9 @@ typedef struct _Region {
     size_t c_size;
     /* VM stack bytes, hi - mid */
     size_t vm_size;
+    /* per-region overflow margin: min(KOALA_CO_CMARGIN, usable C stack / 2),
+     * so a tiny configured stack is not entirely reserved by the margin */
+    size_t c_margin;
     /* valgrind stack id, -1 when not registered */
     int vg_id;
     /* main-G region (KOALA_MAIN_CSTACK): recycled by munmap, never pooled */
@@ -96,7 +99,8 @@ Region *kl_region_get(RegionPool *pool);
 /* Free every pooled region. */
 void kl_region_pool_fini(RegionPool *pool);
 
-/* The C-stack margin kept free below c_stack_limit (KOALA_CO_CMARGIN). */
+/* The configured C-stack margin (KOALA_CO_CMARGIN). Each region clamps it
+ * to half of its usable C stack; use Region.c_margin for the effective one. */
 size_t kl_co_c_margin(void);
 
 /* Build the initial frame of a fiber so that kl_fiber_switch "returns" into

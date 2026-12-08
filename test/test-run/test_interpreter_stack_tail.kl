@@ -1,7 +1,10 @@
 // RUN: sh -c 'exec env KOALA_MAIN_CSTACK=64M KOALA_JIT=0 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
 // RUN: sh -c 'exec env KOALA_MAIN_CSTACK=64M KOALA_JIT_THRESHOLD=1 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
 // RUN: koalac %s --cgen --fusion --tail-call --dump=code | filecheck %s --check-prefix=CODE
-// The final descend frame fits, but replacing it with large exceeds the VM stack.
+// The depths below are page-size independent: the shared boundary page adds
+// page/4 to the VM stack (1K..16K for 4K..64K pages), so an exact one-frame
+// boundary would only hold on 4K-page machines. 14000 descend frames fit on
+// any page size, 15000 exceed the VM stack on any of them.
 
 func large(n int) int {
     let a = n + 1
@@ -38,12 +41,14 @@ func descend(n int) int {
 
 func main() {
     print(descend(0))
-    print(descend(14569))
+    print(descend(14000))
+    print(descend(15000))
 }
 
 // CHECK: 136
+// CHECK-NEXT: {{^[0-9]+$}}
 // CHECK: in descend
-// CHECK-NEXT: if n == 0 { return large(n) }
+// CHECK-NEXT: return descend(n - 1)
 // CHECK: Error: stack overflow
 // CODE: @large:
 // CODE-NEXT: {{.*}}nlocals: 16, max_call_args: 0

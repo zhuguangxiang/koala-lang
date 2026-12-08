@@ -1,0 +1,344 @@
+// RUN: koala --test %s
+
+import "std/ut"
+
+// Stress tests for the compact dict backend (DictMap: sparse index table +
+// dense insertion-ordered entries). Focus: tombstone reuse, index rebuild /
+// dense compaction on resize, shrink after mass deletion (incl. the
+// same-size hysteresis band), probe chains under constant-hash collisions,
+// iteration order (forward / step / reversed), and defensive behavior when
+// user code mutates the dict during __eq__ or iteration.
+
+// A key whose hash is CONSTANT: every key lands on the same home slot, so all
+// lookups walk long probe chains and deletions leave tombstones mid-chain.
+class BadKey {
+    let v int
+
+    func __init__(_v int) {
+        v = _v
+    }
+
+    func __eq__(rhs BadKey) bool {
+        return v == rhs.v
+    }
+
+    func __ne__(rhs BadKey) bool {
+        return v != rhs.v
+    }
+
+    func hash() int {
+        return 7
+    }
+}
+
+@test
+func test_dict_order_after_many_resizes() {
+    let d = dict[int, int]()
+    // a permuted insertion order that forces several index rebuilds
+    for i in range(2000) {
+        let k = (i * 7) % 2000
+        d[k] = k * 3
+    }
+    ut.assert_eq(d.len(), 2000)
+    var idx = 0
+    for k in d.keys() {
+        ut.assert_eq(k, (idx * 7) % 2000)
+        idx += 1
+    }
+    ut.assert_eq(idx, 2000)
+    for i in range(2000) {
+        ut.assert_eq(d[i], i * 3)
+    }
+}
+
+@test
+func test_dict_overwrite_keeps_position() {
+    let d = dict[str, int]()
+    d["a"] = 1
+    d["b"] = 2
+    d["c"] = 3
+    d["a"] = 99
+    let expect = ["a", "b", "c"]
+    var idx = 0
+    for k in d.keys() {
+        ut.assert_eq(k, expect[idx])
+        idx += 1
+    }
+    ut.assert_eq(idx, 3)
+    ut.assert_eq(d["a"], 99)
+    ut.assert_eq(d.len(), 3)
+}
+
+@test
+func test_dict_delete_reinsert_moves_to_end() {
+    let d = dict[int, int]()
+    for i in range(10) { d[i] = i }
+    d.remove(3)
+    ut.assert_eq(d.len(), 9)
+    ut.assert_false(3 in d)
+    d[3] = 33
+    let expect = [0, 1, 2, 4, 5, 6, 7, 8, 9, 3]
+    var idx = 0
+    for k in d.keys() {
+        ut.assert_eq(k, expect[idx])
+        idx += 1
+    }
+    ut.assert_eq(idx, 10)
+    ut.assert_eq(d[3], 33)
+}
+
+@test
+func test_dict_churn_tombstone_reuse() {
+    let d = dict[int, int]()
+    for round in range(200) {
+        // evens are (re)inserted then deleted each round: the index table
+        // fills with tombstones that later inserts must reuse; odds are
+        // overwritten in place and keep their original positions.
+        for i in range(100) { d[i] = round * 100 + i }
+        for i in range(0, 100, 2) { d.remove(i) }
+        ut.assert_eq(d.len(), 50)
+    }
+    var idx = 0
+    for k in d.keys() {
+        ut.assert_eq(k, idx * 2 + 1)
+        ut.assert_eq(d[k], 199 * 100 + k)
+        idx += 1
+    }
+    ut.assert_eq(idx, 50)
+    for i in range(0, 100, 2) {
+        ut.assert_false(i in d)
+    }
+}
+
+@test
+func test_dict_shrink_after_mass_delete() {
+    let d = dict[int, int]()
+    for i in range(5000) { d[i] = i * 2 }
+    for i in range(5000) {
+        if i % 50 != 0 { d.remove(i) }
+    }
+    ut.assert_eq(d.len(), 100)
+    var idx = 0
+    for k in d.keys() {
+        ut.assert_eq(k, idx * 50)
+        ut.assert_eq(d[k], idx * 100)
+        idx += 1
+    }
+    ut.assert_eq(idx, 100)
+    // grow again from the shrunken state
+    for i in range(5000, 9000) { d[i] = i }
+    ut.assert_eq(d.len(), 4100)
+    for i in range(5000, 9000) { ut.assert_eq(d[i], i) }
+    for i in range(0, 5000, 50) { ut.assert_eq(d[i], i * 2) }
+}
+
+@test
+func test_dict_constant_hash_collisions() {
+    let d = dict[BadKey, int]()
+    for i in range(200) { d[BadKey(i)] = i * 11 }
+    // delete every third key: tombstones sit inside the single probe chain
+    for i in range(0, 200, 3) { d.remove(BadKey(i)) }
+    // reinsert half of the deleted keys with fresh values
+    for i in range(0, 200, 6) { d[BadKey(i)] = i * 13 }
+    for i in range(200) {
+        let k = BadKey(i)
+        if i % 3 == 0 {
+            if i % 6 == 0 {
+                ut.assert_true(k in d)
+                ut.assert_eq(d[k], i * 13)
+            } else {
+                ut.assert_false(k in d)
+            }
+        } else {
+            ut.assert_true(k in d)
+            ut.assert_eq(d[k], i * 11)
+        }
+    }
+    ut.assert_eq(d.len(), 200 - 67 + 34)
+}
+
+@test
+func test_dict_clear_then_reuse() {
+    let d = dict[int, int]()
+    for i in range(300) { d[i] = i }
+    d.clear()
+    ut.assert_eq(d.len(), 0)
+    ut.assert_true(d.empty())
+    for i in range(300, 600) { d[i] = i * 5 }
+    ut.assert_eq(d.len(), 300)
+    var idx = 0
+    for k in d.keys() {
+        ut.assert_eq(k, 300 + idx)
+        idx += 1
+    }
+    ut.assert_eq(idx, 300)
+}
+
+@test
+func test_dict_reversed_after_churn() {
+    let d = dict[int, int]()
+    for i in range(8) { d[i] = i * 10 }
+    d.remove(2)
+    d.remove(5)
+    d[8] = 80
+    // live order: 0 1 3 4 6 7 8
+    let it = d.reversed(1)
+    let expect = [8, 7, 6, 4, 3, 1, 0]
+    for e in expect {
+        let kv = it.next_strict()
+        ut.assert_eq(kv[0], e)
+        ut.assert_eq(kv[1], e * 10)
+    }
+    ut.assert_false(it.has_next())
+
+    let it2 = d.reversed(2)
+    let expect2 = [8, 6, 3, 0]
+    for e in expect2 {
+        ut.assert_eq(it2.next_strict()[0], e)
+    }
+    ut.assert_false(it2.has_next())
+}
+
+@test
+func test_dict_values_iter_step_after_delete() {
+    let d = dict[int, int]()
+    for i in range(10) { d[i] = i * 100 }
+    d.remove(0)
+    d.remove(9)
+    // live order: 1..8
+    let it = d.values().iter(3)
+    ut.assert_eq(it.next_strict(), 100)
+    ut.assert_eq(it.next_strict(), 400)
+    ut.assert_eq(it.next_strict(), 700)
+    ut.assert_false(it.has_next())
+}
+
+@test
+func test_dict_merge_order_after_delete() {
+    let d1 = dict[int, int]()
+    for i in range(6) { d1[i] = i }
+    d1.remove(2)
+    let d2 = dict[int, int]()
+    d2[9] = 90
+    d2[1] = 100
+    d2[7] = 70
+    let m = d1 | d2
+    let expect = [0, 1, 3, 4, 5, 9, 7]
+    var idx = 0
+    for k in m.keys() {
+        ut.assert_eq(k, expect[idx])
+        idx += 1
+    }
+    ut.assert_eq(idx, 7)
+    ut.assert_eq(m[1], 100)
+    ut.assert_eq(m.len(), 7)
+}
+
+@test
+func test_dict_shrink_band_deletes() {
+    let d = dict[int, int]()
+    for i in range(42) { d[i] = i }
+    // table size is 64 here; counts 15..11 sit in the band where the
+    // shrink threshold passes but no smaller table fits: deletes must
+    // stay correct (and must not rebuild the same-sized table each time)
+    for i in range(31) { d.remove(41 - i) }
+    ut.assert_eq(d.len(), 11)
+    d.remove(10) // count 10: a 32-slot table fits now, real shrink
+    ut.assert_eq(d.len(), 10)
+    var idx = 0
+    for k in d.keys() {
+        ut.assert_eq(k, idx)
+        ut.assert_eq(d[k], idx)
+        idx += 1
+    }
+    ut.assert_eq(idx, 10)
+    // grow again across the band
+    for i in range(10, 60) { d[i] = i }
+    ut.assert_eq(d.len(), 60)
+    for i in range(60) { ut.assert_eq(d[i], i) }
+}
+
+@test
+func test_dict_iter_delete_ahead_skips() {
+    let d = dict[int, int]()
+    for i in range(6) { d[i] = i * 10 }
+    let it = d.iter(1)
+    ut.assert_eq(it.next_strict()[0], 0)
+    // delete the cached next slot (1) and a later one (3): the iterator
+    // must skip the dead slots instead of returning dead entries
+    d.remove(1)
+    d.remove(3)
+    ut.assert_eq(it.next_strict()[0], 2)
+    ut.assert_eq(it.next_strict()[0], 4)
+    ut.assert_eq(it.next_strict()[0], 5)
+    ut.assert_false(it.has_next())
+}
+
+@test
+func test_dict_iter_shrink_underfoot() {
+    let d = dict[int, int]()
+    for i in range(100) { d[i] = i }
+    let it = d.iter(1)
+    ut.assert_eq(it.next_strict()[0], 0)
+    // compact + shrink the dense array under the iterator's cached index;
+    // mutation during iteration is unsupported, but it must neither read
+    // out of bounds nor loop forever
+    for i in range(1, 95) { d.remove(i) }
+    var n = 0
+    while it.has_next() {
+        it.next_strict()
+        n += 1
+        ut.assert_true(n <= 100)
+    }
+}
+
+// A constant-hash key whose __eq__ mutates its own dict DURING comparison
+// (only key 99 does, and the mutation is idempotent after the first call:
+// repeated inserts become replacements, so the lookup restart terminates).
+class MutKey {
+    let v int
+    let owner dict[MutKey, int]
+
+    func __init__(_v int, _owner dict[MutKey, int]) {
+        v = _v
+        owner = _owner
+    }
+
+    func __eq__(rhs MutKey) bool {
+        if v != rhs.v { return false }
+        if v == 99 {
+            // force resizes mid-lookup: cached slot/entry positions go stale
+            for i in range(64) { owner[MutKey(1000 + i, owner)] = i }
+        }
+        return true
+    }
+
+    func __ne__(rhs MutKey) bool {
+        return v != rhs.v
+    }
+
+    func hash() int { return 7 }
+}
+
+@test
+func test_dict_eq_mutates_during_lookup() {
+    let d = dict[MutKey, int]()
+    d[MutKey(1, d)] = 10
+    d[MutKey(2, d)] = 20
+    d[MutKey(99, d)] = 30
+    // overwrite key 99: its __eq__ inserts 64 keys (resizing the table)
+    // mid-lookup; the set must still replace key 99 in place
+    d[MutKey(99, d)] = 99
+    ut.assert_eq(d.len(), 67)
+    ut.assert_eq(d[MutKey(99, d)], 99)
+    ut.assert_eq(d[MutKey(1, d)], 10)
+    ut.assert_eq(d[MutKey(2, d)], 20)
+    ut.assert_eq(d[MutKey(1000, d)], 0)
+    ut.assert_eq(d[MutKey(1063, d)], 63)
+    // insertion order survived the mid-lookup resizes
+    let it = d.iter(1)
+    ut.assert_eq(it.next_strict()[0].v, 1)
+    ut.assert_eq(it.next_strict()[0].v, 2)
+    ut.assert_eq(it.next_strict()[0].v, 99)
+    ut.assert_eq(it.next_strict()[0].v, 1000)
+}

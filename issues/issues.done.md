@@ -49,3 +49,11 @@
 ## 142. 降低 parked G 的 RSS：C 栈顶与 VM 栈底共享一个物理页
 
 - [x] 已实施：mid 下移 page/4 使空闲 G 只触 1 页，100 万真 parked G RSS 8.57→4.57GB（−47%）；并识破旧口径（THREADS=1 时 G 从未运行，4.52GB 是未运行足迹）；lit 691/691 + C 13/13（debug+release）通过 → [详情](done/issue-142.md)
+
+## 147. `10079993` 降栈引入的 ASan 回退：512K 任务栈装不下 ASan 放大的栈帧
+
+- [x] 已修复：`c_fiber` 拆出 `c_fiber_deep`（2M 栈）；`test_task_cstack_default.kl` 前两条 RUN 显式 `KOALA_CO_CSTACK=1M`（方案 A）；ASan lit 693/693 + ctest 13/13，debug/release 693/693 + 14/14 → [详情](done/issue-147.md)
+
+## 151. 协程栈余量未按 region 约束：小 MAIN_CSTACK 首帧即 overflow
+
+- [x] c_margin 按 region 计算（min(env, 可用 C 栈/2)，扣共享页）；原子化 guard/config 标志 + mprotect 警告；核实 main munmap 时机安全；测试加固 + 新增小栈用例；debug/release 693/693 + 13/13，ASan 仅剩 issue-147 既有失败 → [详情](done/issue-151.md)

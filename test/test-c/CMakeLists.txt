@@ -79,6 +79,13 @@ target_link_libraries(test_fiber koala_common m)
 add_test(NAME c_fiber COMMAND test_fiber)
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_fiber)
 
+# deep C recursion needs a 2M task stack (ASan frames); kl_co_config caches
+# the environment per process, so it lives in its own executable
+add_executable(test_fiber_deep test_fiber_deep.c ${KOALA_FIBER_SOURCES})
+target_link_libraries(test_fiber_deep koala_common m)
+add_test(NAME c_fiber_deep COMMAND test_fiber_deep)
+set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_fiber_deep)
+
 # scheduler: proc.c, gc.c and the fiber sources are compiled into the test,
 # which provides its own M (kl_ts) instead of linking the VM.
 add_executable(test_proc test_proc.c ${KOALA_PROC_SOURCES}
