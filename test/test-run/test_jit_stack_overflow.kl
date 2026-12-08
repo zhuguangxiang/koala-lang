@@ -1,6 +1,6 @@
 // RUN: koala %s ++ --no-inline 2>&1 | filecheck %s
 // RUN: env KOALA_JIT=0 koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: sh -c 'exec env KOALA_CO_CSTACK=512K KOALA_JIT=0 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
+// RUN: sh -c 'exec env KOALA_MAIN_CSTACK=512K KOALA_JIT=0 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
 // RUN: env KOALA_JIT_THRESHOLD=100 koala %s ++ --no-inline 2>&1 | filecheck %s
 // Direct self recursion raises "stack overflow" (VM or native stack) in both
 // interpreter and JIT; the repeated traceback lines collapse.

@@ -26,8 +26,9 @@ extern "C" {
 
 /* sizes, configurable through the environment (bytes, K/M/G suffix allowed) */
 typedef struct _CoConfig {
-    size_t c_size;   /* KOALA_CO_CSTACK, default 8M: the interpreter recurses on it */
-    size_t c_margin; /* KOALA_CO_CMARGIN, default 64K */
+    size_t c_size;      /* KOALA_CO_CSTACK, task C stack: the interpreter recurses on it */
+    size_t main_c_size; /* KOALA_MAIN_CSTACK, default 8M: C stack of the main G only */
+    size_t c_margin;    /* KOALA_CO_CMARGIN, default 64K */
     size_t vm_size;  /* KOALA_CO_VMSTACK, default 2M */
     int guard;       /* KOALA_CO_GUARD, default 1 */
     int pool_max;    /* KOALA_CO_POOL, default 256 */
@@ -68,7 +69,13 @@ void kl_co_config(void)
 {
     if (co_cfg_ready) return;
     co_cfg.page = (size_t)sysconf(_SC_PAGESIZE);
-    co_cfg.c_size = co_parse_size(getenv("KOALA_CO_CSTACK"), 8 * 1024 * 1024);
+    /* 512K fits ~1800 interpreter levels (release, ~230 bytes/level; debug
+     * frames are larger, ~300 levels) and usually shares one page-table page
+     * between the guard and the stack top; the main G keeps 8M below.
+     * region_new additionally shares one data page between the C-stack top
+     * and the VM-stack base, so an idle G costs one physical page */
+    co_cfg.c_size = co_parse_size(getenv("KOALA_CO_CSTACK"), 512 * 1024);
+    co_cfg.main_c_size = co_parse_size(getenv("KOALA_MAIN_CSTACK"), 8 * 1024 * 1024);
     co_cfg.c_margin = co_parse_size(getenv("KOALA_CO_CMARGIN"), 64 * 1024);
     co_cfg.vm_size = co_parse_size(getenv("KOALA_CO_VMSTACK"), 2 * 1024 * 1024);
     const char *guard = getenv("KOALA_CO_GUARD");
@@ -78,36 +85,89 @@ void kl_co_config(void)
     if (co_cfg.pool_max < 0) co_cfg.pool_max = 0;
     /* keep both stacks page aligned, the VM stack a multiple of TValue (16) */
     co_cfg.c_size = (co_cfg.c_size + co_cfg.page - 1) & ~(co_cfg.page - 1);
+    co_cfg.main_c_size = (co_cfg.main_c_size + co_cfg.page - 1) & ~(co_cfg.page - 1);
     co_cfg.vm_size = (co_cfg.vm_size + co_cfg.page - 1) & ~(co_cfg.page - 1);
     if (co_cfg.c_margin >= co_cfg.c_size) co_cfg.c_margin = co_cfg.c_size / 2;
     co_cfg_ready = 1;
 }
 
-Region *kl_region_new(void)
+/* Install the guard page. Prefer MADV_GUARD_INSTALL (Linux >= 6.13): the page
+ * stays mapped with a PTE marker, so it does not split the VMA (adjacent
+ * regions merge, keeping live-G count far below vm.max_map_count) and no
+ * unrelated mmap can ever occupy it. Access still faults with SIGSEGV.
+ * Older kernels fail with EINVAL/ENOSYS; fall back to mprotect(PROT_NONE),
+ * which costs a second VMA per region (cap ~ vm.max_map_count / 2 regions).
+ * The probe result is cached; a racing first call is benign: both outcomes
+ * are idempotent on a fresh page and threads write the same value.
+ */
+static int co_guard_madv = -1; /* -1 unprobed, 1 madvise works, 0 use mprotect */
+
+static void region_guard(void *p, size_t page)
 {
-    kl_co_config();
-    size_t guard = co_cfg.guard ? co_cfg.page : 0;
-    size_t total = guard + co_cfg.c_size + co_cfg.vm_size;
+#ifdef MADV_GUARD_INSTALL
+    if (co_guard_madv != 0) {
+        if (madvise(p, page, MADV_GUARD_INSTALL) == 0) {
+            co_guard_madv = 1;
+            return;
+        }
+        co_guard_madv = 0;
+    }
+#endif
+    mprotect(p, page, PROT_NONE);
+}
+
+static Region *region_new(size_t c_size)
+{
+    size_t guard = 0;
+    if (co_cfg.guard) guard = co_cfg.page;
+    size_t total = guard + c_size + co_cfg.vm_size;
     void *p = mmap(NULL, total, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
     if (p == MAP_FAILED) {
         log_fatal("fiber: mmap %zu bytes failed", total);
         return NULL;
     }
+    /* C-stack top and VM-stack base share one physical page: an idle G
+     * touches one page instead of two. mid sits inside the boundary page,
+     * leaving its lower 3/4 to the C stack and its upper 1/4 to the VM
+     * stack; the mapping size is unchanged. page/4 is a multiple of 16,
+     * so mid stays aligned for FiberFrame and TValue alike. c_size and
+     * vm_size report the usable sizes, keeping mid == lo + guard + c_size
+     * and hi == mid + vm_size. */
+    size_t vm_head = co_cfg.page / 4;
     Region *r = malloc(sizeof(*r));
     r->lo = p;
     r->hi = (char *)p + total;
-    r->mid = (char *)p + guard + co_cfg.c_size;
+    r->mid = (char *)p + guard + c_size - vm_head;
     r->size = total;
     r->guard = guard;
-    r->c_size = co_cfg.c_size;
-    r->vm_size = co_cfg.vm_size;
+    r->c_size = c_size - vm_head;
+    r->vm_size = co_cfg.vm_size + vm_head;
     r->vg_id = -1;
+    r->no_pool = 0;
     r->next = NULL;
-    if (guard) mprotect(p, guard, PROT_NONE);
+    if (guard) region_guard(p, guard);
 #ifdef KOALA_HAVE_VALGRIND
     r->vg_id = VALGRIND_STACK_REGISTER(r->lo + guard, r->hi);
 #endif
+    return r;
+}
+
+Region *kl_region_new(void)
+{
+    kl_co_config();
+    return region_new(co_cfg.c_size);
+}
+
+/* the main G runs the script's top-level code, which may recurse deeply in
+ * the interpreter: it keeps the large KOALA_MAIN_CSTACK stack and is never
+ * pooled, so the pool holds task-sized regions only
+ */
+Region *kl_region_new_main(void)
+{
+    kl_co_config();
+    Region *r = region_new(co_cfg.main_c_size);
+    if (r) r->no_pool = 1;
     return r;
 }
 
@@ -124,6 +184,11 @@ static void region_destroy(Region *r)
 void kl_region_recycle(RegionPool *pool, Region *r)
 {
     if (!r) return;
+    /* the main region is one of a kind: unmap it, keep the pool uniform */
+    if (r->no_pool) {
+        region_destroy(r);
+        return;
+    }
     /* release physical pages of both stacks; they come back zero-filled,
      * and TAG_NIL == 0, so a reused VM stack is all nil */
     madvise(r->lo + r->guard, r->c_size + r->vm_size, MADV_DONTNEED);

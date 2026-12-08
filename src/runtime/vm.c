@@ -104,7 +104,7 @@ int kl_run_first_g(char *path, char *verb, int (*body)(Object *m))
     first.verb = verb;
     first.body = body;
     first.status = 0;
-    kl_spawn(kl_new_cfunc("main", first_main, NULL), NULL, 0);
+    kl_spawn_main(kl_new_cfunc("main", first_main, NULL), NULL, 0);
     /* after the first G: a worker with no G alive would leave at once */
     kl_threads_start(nthreads);
     kl_schedule();

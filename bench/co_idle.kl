@@ -3,8 +3,12 @@
 // the blocker to wake all N at once so they finish and the process exits.
 // The M:N runtime does NOT abandon parked tasks at main exit (it waits for every
 // G), so unlike the M1 bench we must release them rather than just exit.
-// Run: KOALA_THREADS=1 /usr/bin/time -v koala bench/co_idle.kl  (scale N via sed)
+// Run: KOALA_THREADS=2 /usr/bin/time -v koala bench/co_idle.kl  (scale N via sed)
 // KOALA_CO_STATS=1 reports spawned / peak live / switches (peak live == N+2).
+// KOALA_THREADS counts the main pthread (m0) too: with =1 there is no worker
+// M, time.sleep blocks the only M, and the tasks never run until the blocker
+// is cancelled -- peak RSS then measures spawned-but-never-run G, not parked
+// ones. Use >= 2 so a worker parks them for real during the sleep.
 
 import "std/co"
 import "std/time"

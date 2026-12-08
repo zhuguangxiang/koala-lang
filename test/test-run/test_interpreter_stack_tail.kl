@@ -1,5 +1,5 @@
-// RUN: sh -c 'exec env KOALA_CO_CSTACK=64M KOALA_JIT=0 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
-// RUN: sh -c 'exec env KOALA_CO_CSTACK=64M KOALA_JIT_THRESHOLD=1 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
+// RUN: sh -c 'exec env KOALA_MAIN_CSTACK=64M KOALA_JIT=0 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
+// RUN: sh -c 'exec env KOALA_MAIN_CSTACK=64M KOALA_JIT_THRESHOLD=1 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
 // RUN: koalac %s --cgen --fusion --tail-call --dump=code | filecheck %s --check-prefix=CODE
 // The final descend frame fits, but replacing it with large exceeds the VM stack.
 
@@ -38,7 +38,7 @@ func descend(n int) int {
 
 func main() {
     print(descend(0))
-    print(descend(14562))
+    print(descend(14569))
 }
 
 // CHECK: 136

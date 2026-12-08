@@ -23,6 +23,12 @@ extern "C" {
  *  │ page  │ c_stack_limit = lo+G+margin  │ stack_base = mid    stack_limit = hi │
  *  └───────┴──────────────────────────────┴──────────────────────────────────────┘
  *
+ * The guard page is installed with MADV_GUARD_INSTALL when available (Linux
+ * >= 6.13): it stays mapped as a PTE marker, so neighbouring regions merge
+ * into one VMA and the page cannot be occupied by an unrelated mmap. Older
+ * kernels fall back to mprotect(PROT_NONE) (two VMAs per region). See
+ * region_guard in fiber.c and issues/done/issue-140.md.
+ *
  * A switch saves only the callee-saved state of the platform ABI and happens
  * only inside a native C call, which is a GC safepoint.
  *
@@ -54,6 +60,8 @@ typedef struct _Region {
     size_t vm_size;
     /* valgrind stack id, -1 when not registered */
     int vg_id;
+    /* main-G region (KOALA_MAIN_CSTACK): recycled by munmap, never pooled */
+    int no_pool;
     /* pool free list */
     struct _Region *next;
 } Region;
@@ -71,8 +79,13 @@ typedef struct _RegionPool {
  */
 void kl_co_config(void);
 
-/* Allocate a fresh region (mmap, guard page, lazy commitment). */
+/* Allocate a fresh task region (mmap, guard page, lazy commitment),
+ * C stack sized by KOALA_CO_CSTACK. */
 Region *kl_region_new(void);
+
+/* Allocate the main-G region, C stack sized by KOALA_MAIN_CSTACK (default
+ * 8M); kl_region_recycle unmaps it instead of pooling it. */
+Region *kl_region_new_main(void);
 
 /* Return a region to the pool (madvise DONTNEED) or munmap it when the pool is full. */
 void kl_region_recycle(RegionPool *pool, Region *r);

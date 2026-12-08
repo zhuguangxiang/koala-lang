@@ -107,6 +107,10 @@ void kl_schedule(void);
 /* Create a runnable G calling fn(args); args are copied */
 KoalaState *kl_spawn(Object *fn, TValue *args, int nargs);
 
+/* Create the first (main) G: like kl_spawn, but on its own larger C stack
+ * (KOALA_MAIN_CSTACK, default 8M) that is never pooled */
+KoalaState *kl_spawn_main(Object *fn, TValue *args, int nargs);
+
 /* Suspend the current G on queue, reason is WAIT_*; returns KL_PARK_*. lock
  * guards queue, held by the caller; released once the G is switched away.
  * Ignored (lock released, no switch) unless the G is RUNNING

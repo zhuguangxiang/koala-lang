@@ -328,6 +328,7 @@ kl_fiber_trampoline:
 - **C 栈在低端，其下是守护页。** 越过 `c_stack_limit` 的 C helper（例如 native 库内部的深递归）会撞上守护页并 fault，正如今天 pthread 的栈那样。
 - **VM 栈在高端，无需守护。** 每次增长都对照 `stack_limit` 检查（`kl_call_code` 里的 `vm_frame_fits` 与 JIT 直接调用检查），所以 VM 栈绝不会写过 `hi`。
 - C 栈的栈顶是 `mid`，`kl_fiber_init` 把 trampoline 帧放在那里。
+- **`mid` 落在页内，而不是页边界上**（issue #142）。`region_new` 把它下移 `page/4`：边界页的低 3/4 归 C 栈，VM 栈从最后 1/4 开始。空闲 G（trampoline 帧在 `mid` 之下、首批 locals 在 `mid`）因此只触碰 **1 个**物理页而非 2 个。`c_size`/`vm_size` 报告可用尺寸，故 `mid == lo + guard + c_size` 与 `hi == mid + vm_size` 仍成立；映射总大小、guard 与回收（`MADV_DONTNEED`）范围不变。`page/4` 是 16 的倍数，`mid` 对 `FiberFrame` 与 `TValue` 都保持对齐。
 
 **为什么用一个映射：** 每个 `mprotect` 的守护页都会分裂一个映射（VMA）。Linux 默认 `vm.max_map_count` 是 65530。一个栈区加一个守护页花费**每协程 2 个 VMA**，默认上限约 32,000 个协程。VM 栈与 C 栈分开建栈区会花 3–4 个 VMA，把上限减半。要更多协程：
 
@@ -338,11 +339,14 @@ kl_fiber_trampoline:
 
 | 设置 | 默认 | 环境变量 | 备注 |
 |---|---|---|---|
-| 每协程 C 栈 | 预留 1 MB | `KOALA_CO_CSTACK` | 仅虚拟；物理内存 = 被触碰的页 |
+| 每 task C 栈 | 预留 512 KB | `KOALA_CO_CSTACK` | 仅虚拟；物理内存 = 被触碰的页。解释器约可递归 1800 层（release，每层 ~230 B）；只作用于 task，不含 main G |
+| main G C 栈 | 预留 8 MB | `KOALA_MAIN_CSTACK` | 仅第一个 G（`kl_spawn_main`）；其 region 不进复用池 |
 | C 栈余量 | 64 KB | `KOALA_CO_CMARGIN` | 在 `c_stack_limit` 之下留空给 C helper。今天的 `C_STACK_MARGIN`（256 KB，`src/runtime/vm.c`）保留给主线程 |
-| 每协程 VM 栈 | 1 MB（64K 槽） | `KOALA_CO_VMSTACK` | 主 `ks` 保留 `MAX_STACK_SIZE` |
+| 每协程 VM 栈 | 2 MB（128K 槽） | `KOALA_CO_VMSTACK` | 从 `mid` 向上增长 |
 | 守护页 | 开 | `KOALA_CO_GUARD` | §5.3 |
 | 池大小 | 256 个空闲栈区 | `KOALA_CO_POOL` | §5.5 |
+
+边界页为两栈共享（§5.3）：可用 C 栈 = 配置值 − 1 KB，可用 VM 栈 = 配置值 + 1 KB（默认配置下 131136 槽）。
 
 用 `mmap(NULL, size, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_STACK, -1, 0)` 映射。10 万协程 × 2 MB 是 200 GB 的*地址空间*：在默认 overcommit 设置的 64 位 Linux 上没问题，但在 `vm.overcommit_memory=2` 下会失败。要写进文档，并保持尺寸可配置。
 

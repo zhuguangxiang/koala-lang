@@ -534,13 +534,10 @@ static void co_main(void *arg)
     panic("sched: a finished G was resumed");
 }
 
-KoalaState *kl_spawn(Object *fn, TValue *args, int nargs)
+static KoalaState *spawn_with_region(Object *fn, TValue *args, int nargs, Region *r)
 {
     ThreadState *ts = kl_ts();
     Processor *p = ts->p;
-    Region *r = kl_region_get(&p->regions);
-    if (!r) panic("sched: out of memory for a new G");
-
     KoalaState *ks = gc_alloc(sizeof(KoalaState));
     INIT_OBJECT_HEAD(ks, &task_type, 0);
     ks->ts = ts;
@@ -559,6 +556,21 @@ KoalaState *kl_spawn(Object *fn, TValue *args, int nargs)
     runq_push(p, ks);
     wakep();
     return ks;
+}
+
+KoalaState *kl_spawn(Object *fn, TValue *args, int nargs)
+{
+    Region *r = kl_region_get(&kl_ts()->p->regions);
+    if (!r) panic("sched: out of memory for a new G");
+    return spawn_with_region(fn, args, nargs, r);
+}
+
+/* the first G: its own larger C stack (KOALA_MAIN_CSTACK), never pooled */
+KoalaState *kl_spawn_main(Object *fn, TValue *args, int nargs)
+{
+    Region *r = kl_region_new_main();
+    if (!r) panic("sched: out of memory for the main G");
+    return spawn_with_region(fn, args, nargs, r);
 }
 
 int kl_cancel_ks(KoalaState *ks)

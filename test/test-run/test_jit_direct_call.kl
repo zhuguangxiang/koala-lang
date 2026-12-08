@@ -1,6 +1,6 @@
-// RUN: env KOALA_CO_CSTACK=64M koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_CO_CSTACK=64M KOALA_JIT=0 koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_CO_CSTACK=64M KOALA_JIT_THRESHOLD=3 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_MAIN_CSTACK=64M koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_MAIN_CSTACK=64M KOALA_JIT=0 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_MAIN_CSTACK=64M KOALA_JIT_THRESHOLD=3 koala %s ++ --no-inline 2>&1 | filecheck %s
 // JIT -> JIT direct calls: a real CallFrame per call (traceback, GC walk),
 // callees that tail call, nil arguments (interpreter fallback), void calls,
 // methods, and an error unwinding through several direct frames.

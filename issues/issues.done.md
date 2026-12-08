@@ -37,3 +37,15 @@
 ## 130. `in` 配合 `!` 与 `||`：编译断言崩溃或条件恒假
 
 - [x] 已修复：`parse_in` 对 optional 容器报类型错误（不再断言崩溃），正确写法 `"a" in s!`；语义与报错两个用例已落地 → [详情](done/issue-130.md)
+
+## 140. 百万级 G 的栈 guard：fence+hole 补丁会静默失效，建议 MADV_GUARD_INSTALL
+
+- [x] 已实施：guard 改用 MADV_GUARD_INSTALL（旧内核回退 mprotect），实测 100 万 G 仅 66 VMA、正常退出，全量回归通过；不采纳 fence+hole（hole 可被填致 guard 静默失效） → [详情](done/issue-140.md)
+
+## 141. 降低每 G 的 C 栈开销：main G 独享 8M，task 默认 512K（KOALA_MAIN_CSTACK）
+
+- [x] 已实施：新增 KOALA_MAIN_CSTACK（main G 8M、不进池），KOALA_CO_CSTACK 只管 task 且默认 8M→512K；100 万 G 页表 8.04→5.01GB（-3GB，THREADS=2 复测确认；RSS 口径更正见 #142），lit 691/691 + C 13/13 通过 → [详情](done/issue-141.md)
+
+## 142. 降低 parked G 的 RSS：C 栈顶与 VM 栈底共享一个物理页
+
+- [x] 已实施：mid 下移 page/4 使空闲 G 只触 1 页，100 万真 parked G RSS 8.57→4.57GB（−47%）；并识破旧口径（THREADS=1 时 G 从未运行，4.52GB 是未运行足迹）；lit 691/691 + C 13/13（debug+release）通过 → [详情](done/issue-142.md)

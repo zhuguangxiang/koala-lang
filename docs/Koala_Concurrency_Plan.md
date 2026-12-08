@@ -370,6 +370,13 @@ Each coroutine gets **one** `mmap` region holding both stacks:
   (`vm_frame_fits` in `kl_call_code` and the JIT direct-call check), so the VM stack never
   writes past `hi`.
 - The C stack's top is `mid`, and `kl_fiber_init` puts the trampoline frame there.
+- **`mid` sits inside a page, not on a page boundary** (issue #142). `region_new` shifts it
+  down by `page/4`: the C stack keeps the lower 3/4 of the boundary page, the VM stack starts
+  at its last 1/4. An idle G — trampoline frame below `mid`, first locals at `mid` — then
+  touches **one** physical page instead of two. `c_size`/`vm_size` report usable sizes, so
+  `mid == lo + guard + c_size` and `hi == mid + vm_size` still hold; the mapping size, guard
+  and recycle (`MADV_DONTNEED`) range are unchanged. `page/4` is a multiple of 16, keeping
+  `mid` aligned for both `FiberFrame` and `TValue`.
 
 **Why one mapping:** each `mprotect`'d guard page splits a mapping (VMA). Linux's default
 `vm.max_map_count` is 65530. One region with one guard costs **2 VMAs per coroutine**, a
@@ -385,11 +392,15 @@ VMAs and halve that. For more coroutines:
 
 | Setting | Default | Env var | Notes |
 |---|---|---|---|
-| C stack per coroutine | 1 MB reserved | `KOALA_CO_CSTACK` | Virtual only; physical memory = pages touched |
+| Task C stack | 512 KB reserved | `KOALA_CO_CSTACK` | Virtual only; physical memory = pages touched. ~1800 interpreter levels (release, ~230 B/level); tasks only, not the main G |
+| Main-G C stack | 8 MB reserved | `KOALA_MAIN_CSTACK` | First G only (`kl_spawn_main`); its region is never pooled |
 | C-stack margin | 64 KB | `KOALA_CO_CMARGIN` | Kept free below `c_stack_limit` for C helpers. Today's `C_STACK_MARGIN` (256 KB, `src/runtime/vm.c`) stays for the main thread |
-| VM stack per coroutine | 1 MB (64K slots) | `KOALA_CO_VMSTACK` | Main `ks` keeps `MAX_STACK_SIZE` |
+| VM stack per coroutine | 2 MB (128K slots) | `KOALA_CO_VMSTACK` | Grows up from `mid` |
 | Guard page | on | `KOALA_CO_GUARD` | §5.3 |
 | Pool size | 256 free regions | `KOALA_CO_POOL` | §5.5 |
+
+The boundary page is shared (§5.3): usable C stack = configured − 1 KB, usable VM stack =
+configured + 1 KB (131136 slots with the defaults).
 
 Map with `mmap(NULL, size, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_STACK, -1, 0)`.
 100k coroutines × 2 MB is 200 GB of *address space*: fine on 64-bit Linux with the default

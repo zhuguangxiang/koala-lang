@@ -1,11 +1,16 @@
 # Koala vs Go 协程与 JIT 性能对比报告（release JIT）
 
-> 日期：2026-12-06（重测刷新）
-> 对比对象：Koala（**M:N 调度**，`KOALA_THREADS=1` 单 P 公平对比）vs Go 1.26.8（`GOMAXPROCS(1)`）
+> 日期：2026-12-08（全量重测刷新；上一版 2026-12-06 见 git 历史）
+> 对比对象：Koala（**M:N 调度**）vs Go 1.26.8（`GOMAXPROCS(1)`）
 > 测试环境：Linux x86_64，22 核，31 GB RAM，`vm.max_map_count=1048576`
 > Koala 口径：**仅 release 构建 + JIT**；计算基准开 `--domtree --unroll --recursive-self-inline` 全优化。不再列 debug / 解释器。
-> 关联文档：[`concurrency_design.md`](./concurrency_design.md)
-> 优化进展：S1（str_concat 零拷贝）/ M1（DictEntry malloc）已提交，见 §13。
+> 栈模型：含 issue #140（`MADV_GUARD_INSTALL` guard）、#141（task C 栈 512K / main G 8M 分离）、#142（C 栈顶与 VM 栈底共享物理页）；S1/M1 runtime 优化已在基线内（§13）。
+> 关联文档：[`concurrency_design.md`](./concurrency_design.md)、[`Koala_Concurrency_Plan_zh.md`](./Koala_Concurrency_Plan_zh.md)
+
+> **测量口径要点**：
+> ① 切换/计算用 `KOALA_THREADS=1` 单 P ↔ Go `GOMAXPROCS(1)`，公平对比。
+> ② 内存/数量/创建用 `KOALA_THREADS=2`：`THREADS=1` 时无 worker M（`kl_threads_start(n)` 只起 n−1 个），`time.sleep` 阻塞唯一的 M，G 在 cancel 前从未运行，测到的是「已 spawn 未运行」的足迹；真 parked 需 ≥2 个 M。Go 的 sleep 走 timer 不阻塞 P，`GOMAXPROCS(1)` 即真 park。
+> ③ 内存同时报 **RSS 与页表（VmPTE）**：Koala 固定大栈预留使页表成为每 G 开销的大头，只比 RSS 会低估差距。
 
 ---
 
@@ -13,15 +18,16 @@
 
 | 维度 | Koala (release JIT) | Go | 结论 |
 |---|---|---|---|
-| **切换时间** | ≈ 70 ns/switch | ≈ 66 ns/switch | ≈ 平手（Koala 略慢 1.06×） |
-| **单协程内存** | ≈ 4.58 KB/task | ≈ 2.68 KB/goroutine | Go 约 1.7× 更省 |
-| **最大协程数** | guard-on ≈ 52 万；guard-off ≥ 110 万 | ≥ 400 万（10.2 GB） | Go 数量上限高 |
-| **创建吞吐** | ≈ 10–12 万/s | ≈ 50–62 万/s | Go 约 5× |
-| **递归/分支计算** | fib/ack 胜 Go | tak 胜 Koala | 互有胜负 |
+| **切换时间** | ≈ 69.9 ns/switch | ≈ 69 ns/switch | ≈ 平手 |
+| **单协程内存（RSS）** | ≈ 4.57 KB/task | ≈ 2.68 KB/goroutine | Go 约 1.7× 更省 |
+| **单协程总内存（RSS+页表）** | ≈ 9.6 KB/task | ≈ 2.7 KB/goroutine | Go 约 3.6× 更省 |
+| **最大协程数** | ≥ 150 万（物理内存限，不再受 map_count 限） | ≥ 400 万（10.7 GB） | Go 数量上限高 |
+| **创建吞吐（纯 spawn）** | ≈ 24.5 万/s（稳态复用 ≈ 60 万/s） | ≈ 56–61 万/s | Go 约 2.5×（口径见 §6） |
+| **递归/分支计算** | fib/ack 胜 Go（1.23× / 2.27×） | tak 胜 Koala（1.40×） | 互有胜负 |
 | **纯循环** | ≈ 平手 | ≈ 平手 | 相当 |
-| **原生/runtime 负载** | 慢 2.6–3.3×（str_concat 经 S1 ≈ 平手） | 胜 | Go 领先（差距收敛中，见 §13） |
+| **原生/runtime 负载** | alloc/map 慢 2.5–2.8×；str_concat 反超 1.39× | 胜 | Go 领先（str_concat 已反超，见 §13） |
 
-**一句话**：切到 M:N 后 Koala 切换不再领先 Go（≈ 平手）；内存/数量/创建仍逊于 Go；JIT 全优化在递归/分支计算（fib/ack）胜 Go，纯循环平手，tak 与原生/runtime 负载 Go 胜。
+**一句话**：栈模型优化（#140/#141/#142）后切换与 Go 平手、真 parked RSS 差距维持 1.7×，但固定栈预留的页表使总内存仍差 3.6×；创建纯 spawn 慢约 2.5×（旧「5–6×」系口径不对等，见 §6）；JIT 全优化在 fib/ack 胜 Go，纯循环平手，tak 与 alloc/map Go 胜，str_concat 经 S1 零拷贝后 Koala 反超。
 
 ---
 
@@ -29,9 +35,9 @@
 
 | | Koala | Go |
 |---|---|---|
-| 模型 | **M:N**（work-stealing，`KOALA_THREADS=1` 单 P） | GMP，`GOMAXPROCS(1)` |
+| 模型 | **M:N**（work-stealing；切换/计算单 P，内存 `KOALA_THREADS=2`，见页首口径） | GMP，`GOMAXPROCS(1)` |
 | 让出原语 | `co.yield_now()`（Fiber → Scheduler） | `runtime.Gosched()`（g → runq） |
-| 栈 | 固定 8 KB + guard page（`KOALA_CO_GUARD=0` 可关） | 可增长，初始 2 KB |
+| 栈 | task：C 栈 512K + VM 栈 2M 槽，`MADV_GUARD_INSTALL` guard；main G 独享 8M C 栈（#141）；C/VM 共享边界页（#142） | 可增长，初始 2 KB |
 | 抢占 | 协作式（函数序言栈检查） | 协作 + 异步抢占 |
 
 > 单 P 协作式对比公平。Koala 现为 M:N（含 work-stealing deque），即便单 P，其调度路径也比简单 FIFO 重，故切换开销高于早期 N:1 原型（旧报告 ≈ 27 ns 已不适用）。
@@ -42,37 +48,39 @@
 
 每次迭代两个协程各 `yield_now` 一次，`switches = 2N ≈ 4,000,003`。`ns/switch = elapsed_ns / switches`（程序内 `time.monotonic` 计时，排除编译/启动）。
 
-| 实现 | elapsed | ns/switch（中位） |
+| 实现 | elapsed（中位） | ns/switch（中位） |
 |---|---|---|
-| **Koala release JIT** | ≈ 280.4 ms | **≈ 70.1 ns** |
-| **Go AOT** | ≈ 264 ms | **≈ 66.0 ns** |
+| **Koala release JIT** | ≈ 279.5 ms | **≈ 69.9 ns** |
+| **Go AOT** | ≈ 279.4 ms | **≈ 69 ns** |
 
-> 5 次中位：Koala 73.0/72.8/70.1/67.9/68.1；Go 69/66/66/69/66。
+> 5 次：Koala 70.6/67.8/69.4/69.9/71.1；Go 72/69/69/75/68。
 
 ### 3.1 分析
-- 两者同为「保存寄存器 → 入队 → 取下一就绪 → 恢复寄存器」量级，**≈ 平手**（Koala 略慢 ≈ 1.06×）。
-- Koala 切换走汇编 swap + M:N 调度器（work-stealing  deque 入队/出队），单 P 下仍比 Go 的 per-P runq 略重。
+- 两者同为「保存寄存器 → 入队 → 取下一就绪 → 恢复寄存器」量级，**≈ 平手**（Koala 69.9 vs Go 69，1.01×，噪声内）。
+- Koala 切换走汇编 swap + M:N 调度器（work-stealing deque 入队/出队），单 P 下与 Go 的 per-P runq 相当。
 - 旧 N:1 原型 ≈ 27 ns 的「2.5× 快」结论在 M:N 下**不再成立**。
 
 ---
 
-## 4. 内存占用（`co_idle.kl`，N 个挂起协程）
+## 4. 内存占用（`co_idle.kl`，N 个**真 parked** 协程）
 
-`/usr/bin/time -v` 测峰值 RSS（含 runtime 基线），`KOALA_THREADS=1 KOALA_GC_PARK=1e9`（禁 park GC）。
+峰值采样 `/proc/<pid>/status`（VmRSS / VmPTE，含 runtime 基线），Koala `KOALA_THREADS=2 KOALA_GC_PARK=1e9`（真 park + 禁 park GC，见页首口径②）；Go `GOMAXPROCS(1)`。
 
-| 协程数 | Koala RSS（guard-on） | Go RSS |
-|---|---|---|
-| 10 万 | ≈ 450 MB | ≈ 265 MB |
-| 50 万 | ≈ 2.24 GB | — |
-| 100 万 | guard-on 超限（见 §5） | ≈ 2.56 GB |
-| 400 万 | — | ≈ 10.24 GB |
+| 协程数 | Koala RSS | Koala 页表 | Go RSS |
+|---|---|---|---|
+| 10 万 | ≈ 462 MB | ≈ 489 MB | ≈ 270 MB |
+| 50 万 | ≈ 2.30 GB | ≈ 2.39 GB | — |
+| 100 万 | ≈ 4.57 GB | ≈ 5.01 GB | ≈ 2.68 GB |
+| 150 万 | ≈ 6.88 GB | ≈ 7.52 GB | — |
+| 400 万 | — | — | ≈ 10.68 GB |
 
-**增量（斜率）**：Koala ≈ **4.58 KB/task**；Go ≈ **2.68 KB/goroutine**。Go 约 **1.7×** 更省。
+**增量（斜率，10 万→100 万）**：Koala RSS ≈ **4.57 KB/task** + 页表 ≈ **5.01 KB/task** ≈ **9.6 KB/task**；Go ≈ **2.68 KB/goroutine**（页表可忽略，100 万 g 仅 5.4 MB）。RSS 口径 Go 约 **1.7×** 更省；**总内存口径 Go 约 3.6× 更省**。
 
 ### 4.1 分析
-- Koala 每 task ≈ 4.58 KB RSS（8 KB 栈按需触页 + Task 对象 + 调度节点）。
-- **guard-on 与 guard-off 的 RSS 几乎相同**：guard page 为 `PROT_NONE` 保留映射，不计入 RSS；其代价体现在 `vm.max_map_count`（§5），而非 RSS。
-- Go 可增长栈初始 2 KB，空闲 goroutine 仅触少量页，故 ≈ 2.68 KB/g。
+- Koala 每真 parked G 的 RSS ≈ 4.57 KB：**1 个物理页**（C park 链与首批 VM 局部量共享边界页，#142）+ ~0.5 KB 堆（Task/KoalaState/调度节点）。
+- **页表 ≈ 5 KB/G 是总内存的大头**：512K C 栈 + 2M VM 栈的地址预留，guard 与栈顶跨 2MB 窗口各占一个页表页；#141 已把它从 8M 栈的 ~8 KB/G 降到 ~5 KB/G。
+- Go 可增长栈初始 2 KB，parked g 仅触少量页；栈来自集中的 stack span，页表开销可忽略。
+- 旧报告「4.58 KB/task」是 THREADS=1 下「已 spawn 未运行」G 的足迹，数值巧合接近但口径不同（见页首②与 issue #142）。
 
 ---
 
@@ -80,48 +88,60 @@
 
 | 实现 | 最大协程数 | 限制因素 |
 |---|---|---|
-| **Koala guard-on** | ≈ 52 万（524287 成功，60 万 rc=134 失败） | `vm.max_map_count`（栈 + guard ≈ 2 映射/task） |
-| **Koala guard-off** | ≥ 110 万（4.81 GB，未推到 OOM） | 物理内存（栈来自 arena，非逐 task mmap） |
-| **Go** | ≥ 400 万（10.24 GB，未推到 OOM） | 物理内存 |
+| **Koala guard-on** | ≥ 150 万（RSS 6.88 + 页表 7.52 ≈ 14.4 GB，未推到 OOM） | 物理内存（RSS + 页表 ≈ 9.6 KB/G） |
+| **Go** | ≥ 400 万（10.68 GB，未推到 OOM） | 物理内存 |
 
 ### 5.1 分析
-- guard-on：`2 × 524287 ≈ 1048574 ≈ vm.max_map_count(1048576)`，再加 runtime 基线映射即超限 → 上限 ≈ 52 万。
-- guard-off：关闭 guard 后栈不再逐 task 占独立映射，**上限改由物理内存决定**（110 万仅 4.81 GB，仍可增）；与旧 N:1「guard-off 仍受 map_count 限 ≈ 100 万」不同。
-- 提高 `vm.max_map_count` 可线性提升 guard-on 上限。
+- #140 后 guard 用 `MADV_GUARD_INSTALL`，不再拆分 VMA：100 万 G 仅 ~70 个 VMA，**旧「guard-on 受 map_count 限 ≈ 52 万」已失效**，guard-on/off 上限一致。
+- 本机桌面进程占 ~10 GB，可用 19 GB，150 万为安全探测规模（未推到 OOM）；按 9.6 KB/G 估算，31 GB 整机约可容 300 万。
+- Go 每 g 总内存 ≈ 2.7 KB，同等物理内存下数量上限约高 **3.6×**。
 
 ---
 
-## 6. 创建吞吐（`co_idle.kl` spawn 阶段）
+## 6. 创建吞吐（`co_idle.kl`，双口径）
 
-速率 ≈ `N / (墙钟 − sleep)`；Koala `co_idle.kl` 的 sleep = `200 + N/100` ms，扣除后仍含 park/唤醒/回收，故为**下界**。Go sleep 固定 200 ms。
+> **口径修正（issue #143，2026-12-08）**：旧表用 `N/(墙钟−sleep)`，让 Koala 承担 park/唤醒/退出回收，而 Go 的 `co_idle.go` 在 sleep 后直接退出、**弃置 parked goroutine 不回收**——两侧不对等。现以程序内计时的**纯 spawn** 为准，全生命周期数字仅作参考。
 
-| 协程数 | Koala 创建速率 | Go 创建速率 |
+**纯 spawn**（spawn 循环内 `time.monotonic` 计时，10 万 G，3 次中位）：
+
+| 口径 | Koala | Go | 对比 |
+|---|---|---|---|
+| 纯 spawn（THREADS=2，全部 G 存活） | 4.1 µs/G ≈ **24.5 万/s** | ≈ 56–61 万/s | **Go ≈ 2.5×** |
+| 纯 spawn（THREADS=1，无 worker） | 3.3 µs/G ≈ 30 万/s | — | — |
+| 稳态串行 spawn-join（单 M，池复用） | 1.65 µs/G ≈ **60 万/s** | — | 与 Go 相当 |
+
+**全生命周期参考**（旧口径 `N/(墙钟−sleep)`，含 park/唤醒/回收；Go 侧不含回收，**不可直接比**）：
+
+| 协程数 | Koala | Go（不含回收） |
 |---|---|---|
-| 10 万 | ≈ 10 万/s | ≈ 53 万/s |
-| 50 万 | ≈ 10 万/s | — |
-| 100 万 | ≈ 12 万/s | ≈ 62 万/s |
-| 400 万 | — | ≈ 59 万/s |
+| 10 万 | ≈ 7.9 万/s | ≈ 24 万/s |
+| 50 万 | ≈ 10.1 万/s | — |
+| 100 万 | ≈ 9.9 万/s | ≈ 61 万/s |
+| 150 万 | ≈ 10.5 万/s | — |
+| 400 万 | — | ≈ 56 万/s |
 
-> Go 创建吞吐约 **5×** 于 Koala：Go goroutine 创建为轻量 runtime 调用；Koala 每 task 需 mmap 栈 + 建调度节点 + Fiber 上下文。
+> 纯 spawn 的 2.5× 差距主要来自逐 G mmap+guard（≈1.5 µs）与 wakep futex（≈0.8 µs）；Go 栈来自 per-P 缓存，创建无 syscall。每 G 成本拆解与优化候选（池跨 P 平衡、wakep 节流、回收部分清零等，已量化、**暂不实施**）见 issue #143。
 
 ---
 
 ## 7. 公平性说明
 
-- **单 P 对齐**：Koala `KOALA_THREADS=1` ↔ Go `GOMAXPROCS(1)`，均单核协作式，排除多核调度差异。
+- **单 P 对齐**：切换/计算 Koala `KOALA_THREADS=1` ↔ Go `GOMAXPROCS(1)`，均单核协作式，排除多核调度差异。
+- **内存项 THREADS=2 的说明**：Koala 的 `time.sleep` 是阻塞 syscall，单 M 时 G 从未运行（页首②），必须 ≥2 个 M 才能测真 parked；Go 的 sleep 走 timer 不占 P。额外 worker M 主要承担 park，spawn 主路径仍在 main M，但创建速率可能略受益于双 M，故仍按**下界**口径解读。
+- **退出语义差异**：Go main 返回即退出（弃置 parked g，不付回收成本）；Koala 等所有 G 结束才退出（「process does not end while a G is alive」）。涉及退出段的对比须注明口径（§6）。
 - **仅 release JIT**：Koala 取 release 构建 + JIT（计算基准开全优化），代表其生产最佳模式；不与 debug/解释器混比。
-- **计时口径**：切换用程序内 `time.monotonic`（排除编译/启动）；计算用墙钟中位扣 noop 基线（§11）；内存用峰值 RSS。
-- **栈模型差异**：Koala 固定 8 KB 栈 vs Go 2 KB 可增长栈，是内存/上限差异的主因，属设计取舍而非优化不足。
+- **计时口径**：切换用程序内 `time.monotonic`（排除编译/启动）；计算用墙钟中位扣 noop 基线（§11）；内存用峰值 VmRSS/VmPTE 采样。
+- **栈模型差异**：Koala task 固定预留 512K C 栈 + 2M VM 栈槽（按需触页）vs Go 2 KB 可增长栈，是内存/上限差异的主因，属设计取舍而非优化不足。
 
 ---
 
 ## 8. 总结
 
-1. **切换 ≈ 平手**：M:N 调度器使 Koala 切换 ≈ 70 ns，与 Go ≈ 66 ns 相当，旧「2.5× 快」不再成立。
-2. **内存/数量/创建 Go 领先**：Go 栈可增长（2.68 KB/g）+ 轻量创建，内存省 1.7×、创建快 5×、数量上限高。
-3. **计算互有胜负**：JIT 全优化下 fib/ack（递归/分支）Koala 胜，tak Go 胜，纯循环平手。
-4. **原生/runtime 负载 Go 领先（差距收敛中）**：alloc/map/str 受 runtime 与 GC 主导；S1 使 str_concat ≈ 平手、M1 使 map_ops 由 3.33× 收至 ≈ 2.9×（见 §13），alloc 仍 Go 快 ~2.6×。
-5. **取舍**：Koala 固定栈 + M:N 利于确定性切换与简单实现；Go 可增长栈 + 成熟 runtime 利于海量轻量协程。
+1. **切换 ≈ 平手**：Koala ≈ 69.9 ns vs Go ≈ 69 ns（1.01×，噪声内），旧「2.5× 快」不再成立。
+2. **内存/数量/创建 Go 领先**：RSS 口径 Go 省 1.7×（4.57 vs 2.68 KB/G）；计入页表后总内存 Go 省 3.6×（9.6 vs 2.7 KB/G），数量上限同比例更高；创建纯 spawn 快约 2.5×（稳态复用路径 Koala 与 Go 相当，见 §6）。
+3. **计算互有胜负**：JIT 全优化下 fib（1.23×）/ack（2.27×）Koala 胜，tak Go 胜（1.40×），纯循环平手。
+4. **原生/runtime 负载 Go 领先（str_concat 已反超）**：alloc/map 受 runtime 与 GC 主导，Go 快 2.5–2.8×（M1 使 map_ops 由 3.33× 收至 2.81×）；S1 零拷贝使 str_concat Koala 反超 1.39×（见 §13）。
+5. **取舍与后续杠杆**：Koala 固定栈 + M:N 利于确定性切换与简单实现，代价是页表预留与较重的创建路径；Go 可增长栈 + 成熟 runtime 利于海量轻量协程。Koala 侧后续杠杆：每 G ~0.5 KB 堆瘦身（slim KoalaState/CallFrame、slab）、页表（更小栈/大页）、创建路径轻量化。
 
 ---
 
@@ -132,37 +152,40 @@
 cmake -G Ninja -B build/release -DCMAKE_BUILD_TYPE=release -DSKIP_TESTS=ON
 cmake --build build/release --target koala_out koalac_out -j22
 
-# 环境（std 库路径 + release 动态库 + 同构建 koalac）
+# 环境（std 库路径 + release 动态库前置，避免误载旧安装库）
 source env.sh
 export LD_LIBRARY_PATH=$PWD/build/release/lib:$LD_LIBRARY_PATH
-export PATH=$PWD/build/release/bin:$PATH
+K=$PWD/build/release/bin/koala
 
 # §3 切换（单 P）
-KOALA_THREADS=1 KOALA_CO_STATS=1 koala bench/co_switch.kl   # ns/switch = elapsed_ns / switches
+KOALA_THREADS=1 KOALA_CO_STATS=1 $K bench/co_switch.kl     # ns/switch = elapsed_ns / switches
 go run bench/go/co_switch.go                               # 直接打印 ns_per_switch
 
-# §4–6 内存/上限/创建（sed 改 N；guard-off 加 KOALA_CO_GUARD=0）
-sed 's/const N = 100000/const N = 500000/' bench/co_idle.kl > /tmp/idle.kl
-KOALA_THREADS=1 KOALA_CO_STATS=1 KOALA_GC_PARK=1000000000 /usr/bin/time -v koala /tmp/idle.kl
-/usr/bin/time -v go run bench/go/co_idle.go
+# §4–6 内存/上限/创建（sed 改 N；真 parked 必须 THREADS>=2，见页首②）
+sed 's/const N = 100000/const N = 1000000/' bench/co_idle.kl > /tmp/idle.kl
+KOALA_THREADS=2 KOALA_GC_PARK=1000000000 KOALA_CO_STATS=1 $K /tmp/idle.kl &
+# 在 sleep 期间以 0.3s 间隔采样 /proc/<pid>/status 的 VmRSS/VmPTE 峰值；
+# 不要在 "parked" 打印后采样——那时 G 已在被唤醒、region 在回收。
+go build -o /tmp/idle_go bench/go/co_idle.go && /tmp/idle_go   # 同样采样峰值 RSS
 
 # §11–12 计算（预编译隔离编译开销，release JIT 全优化）
-koala -c --domtree --unroll --recursive-self-inline -o /tmp/fib.klc bench/fib.kl
-koala /tmp/fib.kl                                          # 墙钟中位（5 次）扣 noop 基线
+$K -c --domtree --unroll --recursive-self-inline -o /tmp/fib.klc bench/fib.kl
+$K /tmp/fib.klc                                            # 墙钟中位（5 次）扣 noop 基线
 go build -o /tmp/fib_go bench/go/fib.go && /tmp/fib_go
 ```
 
-> 计时取中位（JIT/Go 5 次）；noop 基线 = 空 `main` 的 `.klc` / Go 二进制墙钟。`vm.max_map_count` 需 ≥ 1048576 以复现 §5 guard-on 上限。
+> 计时取中位（JIT/Go 各 5 次，交错运行抑制漂移）；noop 基线 = 空 `main` 的 `.klc` / Go 二进制墙钟（本次 K 7 ms / G 5 ms，含 shell fork 开销）。必须用 `build/release/bin/koala` 且 `build/release/lib` 前置——PATH 上的安装副本与 `env.sh` 的 `~/.local/lib` 可能是旧库。
 
 ---
 
 ## 10. 局限与口径
 
-- **单机刷新**：22 核 / 31 GB 本机，中位数抑制抖动；绝对值随机器/负载变化。
-- **noop 基线**：本次 Koala ≈ 4.1 ms、Go ≈ 1.2 ms（预编译 `.klc` + 热缓存），低于旧报告（8.8 / 4.7 ms）；纯计算 = 墙钟 − 基线。
-- **§6 创建速率为下界**：`墙钟 − sleep` 仍含 park/唤醒/回收，非纯 spawn。
-- **上限未推到 OOM**：guard-off ≥ 110 万、Go ≥ 400 万均为「已成功且仍有余量」，非真实极限。
-- **仅单 P**：`KOALA_THREADS=1` 公平对比；多 P work-stealing 扩展性未测。
+- **单机刷新**：22 核 / 31 GB 本机（桌面进程占 ~10 GB），中位数抑制抖动；绝对值随机器/负载变化。
+- **noop 基线**：本次 Koala ≈ 7 ms、Go ≈ 5 ms（预编译 `.klc` + 热缓存；计时含 ~1–2 ms shell fork 开销，高于上一版的 4.1 / 1.2 ms）；纯计算 = 墙钟 − 基线，两侧同口径。
+- **§6 双口径**：纯 spawn 用程序内计时；全生命周期参考值含 park/唤醒/回收，且 Go 退出不回收 parked g，两侧不可直接比（issue #143）。
+- **上限未推到 OOM**：Koala ≥ 150 万（受本机可用 19 GB 约束的安全规模）、Go ≥ 400 万均为「已成功且仍有余量」，非真实极限。
+- **内存为峰值采样**：0.3 s 间隔采 VmRSS/VmPTE，可能略低估瞬时峰值；100 万 G 的每 region 驻留页数已用 pagemap 交叉验证（issue #142）。
+- **切换/计算仅单 P**：`KOALA_THREADS=1` 公平对比；多 P work-stealing 扩展性未测。内存项 THREADS=2 的公平性说明见 §7。
 - **仅 release JIT**：不含 debug/解释器；计算基准开全优化（`--domtree --unroll --recursive-self-inline`）。
 - **基准规模固定**：fib(40)、ack(3,10)、tak(32,16,8)、loop-sum/sum 1e8、alloc_list 2M、alloc_obj/map_ops 1M、str_concat 20000。
 
@@ -171,19 +194,19 @@ go build -o /tmp/fib_go bench/go/fib.go && /tmp/fib_go
 ## 11. JIT 计算基准（Koala release JIT vs Go AOT）
 
 ### 11.1 方法
-`koala -c --domtree --unroll --recursive-self-inline -o x.klc bench/x.kl` 预编译隔离编译开销，运行 `.klc`（JIT 开）；墙钟中位（5 次）扣 noop 基线（Koala 4.12 ms / Go 1.22 ms）得**纯计算**。Go 为 `go build` AOT 二进制。
+`koala -c --domtree --unroll --recursive-self-inline -o x.klc bench/x.kl` 预编译隔离编译开销，运行 `.klc`（JIT 开）；墙钟中位（5 次，K/G 交错）扣 noop 基线（Koala 7 ms / Go 5 ms）得**纯计算**。Go 为 `go build` AOT 二进制。
 
 ### 11.2 结果（纯计算，ms）
 
 | 基准 | Koala release JIT | Go AOT | 对比 |
 |---|---|---|---|
-| fib(40) | 286.8 | 362.8 | **Koala 1.26×** |
-| ack(3,10) | 90.0 | 192.5 | **Koala 2.14×** |
-| tak(32,16,8) | 71.0 | 48.9 | **Go 1.45×** |
-| loop-sum 1e8 | 22.0 | 23.0 | ≈ 平手 |
-| sum 1e8 | 24.5 | 23.6 | ≈ 平手 |
+| fib(40) | 288 | 355 | **Koala 1.23×** |
+| ack(3,10) | 86 | 195 | **Koala 2.27×** |
+| tak(32,16,8) | 73 | 52 | **Go 1.40×** |
+| loop-sum 1e8 | 24 | 26 | ≈ 平手 |
+| sum 1e8 | 28 | 27 | ≈ 平手 |
 
-> 原始墙钟（含启动，ms）：fib K290.9 / Go364.0；ack K94.2 / Go193.7；tak K75.2 / Go50.1；loop-sum K26.1 / Go24.2；sum K28.6 / Go24.8。
+> 原始墙钟（含启动，ms，中位）：fib K295 / Go360；ack K93 / Go200；tak K80 / Go57；loop-sum K31 / Go31；sum K35 / Go32。
 
 ### 11.3 正确性（Koala 与 Go 输出逐位一致）
 
@@ -195,8 +218,8 @@ go build -o /tmp/fib_go bench/go/fib.go && /tmp/fib_go
 | loop-sum / sum | 5000000050000000 |
 
 ### 11.4 分析
-- **fib / ack（递归 + 分支）**：Koala JIT 胜（1.26× / 2.14×）。递归自内联 + 支配树 + 展开使热递归路径接近原生。
-- **tak（三分支递归）**：Go 胜 1.45×；其分支结构 Go AOT 编译更优，Koala JIT 收益有限。
+- **fib / ack（递归 + 分支）**：Koala JIT 胜（1.23× / 2.27×）。递归自内联 + 支配树 + 展开使热递归路径接近原生。
+- **tak（三分支递归）**：Go 胜 1.40×；其分支结构 Go AOT 编译更优，Koala JIT 收益有限。
 - **loop-sum / sum（纯循环）**：≈ 平手；JIT 与 AOT 都生成紧循环，差异在噪声内。
 - 全优化对纯循环增益最大（解释器 → JIT 可达 10×+），对递归次之；本表仅列 release JIT 终态。
 
@@ -209,16 +232,16 @@ go build -o /tmp/fib_go bench/go/fib.go && /tmp/fib_go
 
 ### 12.2 结果（纯计算，ms）
 
-> 本表为 **S1/M1 优化前基线**；优化后进展与受控 A/B 见 §13。
+> 本表为**含 S1/M1 优化的当前基线**（2026-12-08 重测）；优化前数据与受控 A/B 过程见 §13。
 
 | 基准 | Koala release JIT | Go AOT | 对比 |
 |---|---|---|---|
-| alloc_list 2M | 63.2 | 23.9 | **Go 2.65×** |
-| alloc_obj 1M | 166.4 | 61.9 | **Go 2.69×** |
-| map_ops 1M | 398.1 | 119.6 | **Go 3.33×** |
-| str_concat 20000 | 105.2 | 25.2 | **Go 4.17×** |
+| alloc_list 2M | 63 | 24 | **Go 2.63×** |
+| alloc_obj 1M | 176 | 70 | **Go 2.51×** |
+| map_ops 1M | 377 | 134 | **Go 2.81×** |
+| str_concat 20000 | 18 | 25 | **Koala 1.39×** |
 
-> 原始墙钟（ms）：alloc_list K67.4 / Go25.1；alloc_obj K170.5 / Go63.2；map_ops K402.2 / Go120.8；str_concat K109.3 / Go26.5。
+> 原始墙钟（ms，中位）：alloc_list K70 / Go29；alloc_obj K183 / Go75；map_ops K384 / Go139；str_concat K25 / Go30。
 
 ### 12.3 正确性（Koala 与 Go 输出逐位一致）
 
@@ -229,9 +252,9 @@ go build -o /tmp/fib_go bench/go/fib.go && /tmp/fib_go
 | str_concat | 20000 |
 
 ### 12.4 分析
-- 分配/哈希/字符串由 **runtime 与 GC** 主导，JIT 几乎不增益（≈ 解释器）；Go 成熟 runtime 领先 **2.6–4.2×**。
-- `alloc_obj` Koala ≈ 166 ms（旧 co 报告 ≈ 88 ms）：当前 GC 对象分配路径更重，差距拉大。
-- `str_concat` O(N²) 拷贝 + 大量临时串；**S1 已去掉 scratch 二次拷贝（4.42×，≈ 平手 Go，见 §13.1）**，剩余 O(N²) 需可变缓冲/rope。
+- 分配/哈希由 **runtime 与 GC** 主导，JIT 几乎不增益（≈ 解释器）；Go 成熟 runtime 领先 **2.5–2.8×**（map_ops 经 M1 由 3.33× 收至 2.81×）。
+- `alloc_obj` Koala ≈ 176 ms：GC 对象分配路径仍重，是后续 A1/A2（GC 单 P 快路径）的目标。
+- `str_concat` **S1 零拷贝后 Koala 18 ms vs Go 25 ms，反超 1.39×**（优化前 105 ms，Go 4.17×，见 §13.1）。仍是 O(N²) 拷贝（不可变串语义），更大 N 下优势可能变化；进一步需可变缓冲/rope。
 
 ### 12.5 GC 行为（更新）
 - `str_concat` N=50000（≈ 1.25 GB churn）：**Koala release JIT 成功**（rc=0，输出 50000），无 GC-max panic。
@@ -241,7 +264,7 @@ go build -o /tmp/fib_go bench/go/fib.go && /tmp/fib_go
 
 ## 13. Runtime 热点优化（S1 / M1，已提交）
 
-> §12.2 为优化前基线。本节记录两项经 callgrind 定位、受控 A/B 验证的 runtime 热点优化（仅改 `src/objects/`，零编译器影响）。
+> **历史记录**：本节记录两项经 callgrind 定位、受控 A/B 验证的 runtime 热点优化（仅改 `src/objects/`，零编译器影响）。当时（2026-12-06）§12.2 为优化前基线；本次刷新后 §12.2 已是优化后数字，下文保留优化前的对照数据与验证过程。
 
 ### 13.1 S1 — str_concat 零拷贝（`strobj.c::_str_add`）
 - **改动**：拼接结果直接写入 `gc_alloc_bytes` 缓冲，去掉临时 `Buffer` scratch 与 `kl_val_str_from_buf` 的二次 memcpy；`nchars`/`ascii` 由两操作数继承（拼接不改变字符数与 ASCII 性）。

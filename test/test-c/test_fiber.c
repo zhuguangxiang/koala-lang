@@ -10,7 +10,9 @@
 
 #include "fiber.h"
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "testhelp.h"
 
 static FiberContext main_ctx;
@@ -194,14 +196,53 @@ static void test_pool(void)
     kl_region_pool_fini(&pool);
 }
 
+/* ---------- C-stack top and VM-stack base share one page ---------- */
+
+static void test_shared_page(void)
+{
+    size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    Region *r = kl_region_new();
+    uintptr_t mid = (uintptr_t)r->mid;
+    test_cond("mid is 16-byte aligned inside a page",
+              (mid & 15) == 0 && (mid & (page - 1)) != 0);
+    test_cond("last C-stack byte and first VM-stack byte share a page",
+              ((mid - 1) & ~(page - 1)) == (mid & ~(page - 1)));
+    kl_region_recycle(&pool, r);
+    kl_region_pool_fini(&pool);
+}
+
+/* ---------- main-G region: KOALA_MAIN_CSTACK, never pooled ---------- */
+
+static void test_main_region(void)
+{
+    Region *m = kl_region_new_main();
+    Region *t = kl_region_new();
+    /* c_size/vm_size are usable sizes: the shared page splits page/4 off
+     * the C stack onto the VM stack, so check the configured sum instead */
+    test_cond("main region honors KOALA_MAIN_CSTACK (1M, task stays 512K)",
+              m->c_size + m->vm_size == 1024 * 1024 + 2 * 1024 * 1024 &&
+                  m->c_size != t->c_size);
+    test_cond("main region layout: guard + C stack + VM stack",
+              m->mid == m->lo + m->guard + m->c_size && m->hi == m->mid + m->vm_size);
+    test_cond("main region flagged no_pool, task region not", m->no_pool == 1 && t->no_pool == 0);
+    kl_region_recycle(&pool, m);
+    test_cond("recycled main region is not pooled", pool.count == 0 && pool.free == NULL);
+    kl_region_recycle(&pool, t);
+    kl_region_pool_fini(&pool);
+}
+
 int main(void)
 {
+    /* before the first kl_co_config: a small main stack, distinct from tasks */
+    setenv("KOALA_MAIN_CSTACK", "1M", 1);
     test_one_shot();
     test_ping_pong();
     test_locals();
     test_deep_recursion();
     test_many();
     test_pool();
+    test_shared_page();
+    test_main_region();
     test_report();
     return __failed_tests ? 1 : 0;
 }

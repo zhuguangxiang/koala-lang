@@ -1,6 +1,6 @@
 // RUN: env KOALA_JIT=0 koala %s ++ --no-inline | filecheck %s
 // RUN: koalac %s --cgen --tail-call --write-klc -o %t.klc
-// RUN: sh -c 'exec env KOALA_CO_CSTACK=256K KOALA_JIT=0 koala "$1"' _ %t.klc 2>&1 | filecheck %s --check-prefix=BOUNDS
+// RUN: sh -c 'exec env KOALA_MAIN_CSTACK=256K KOALA_JIT=0 koala "$1"' _ %t.klc 2>&1 | filecheck %s --check-prefix=BOUNDS
 
 func depth(n int) int {
     if n == 0 { return 0 }
