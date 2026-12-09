@@ -2,7 +2,7 @@
 
 // Slot indexes of methods inherited from traits of an *external* module.
 //
-// `Conn` below has the same shape as `std/socket.Conn`: it inherits several
+// `Conn` below has the same shape as `koala/socket.Conn`: it inherits several
 // std/io traits and adds methods of its own. An object's runtime itable is
 // laid out in the slot space of the receiver's *static* type, so a call
 // through `Conn` must be resolved in Conn's own slot table:

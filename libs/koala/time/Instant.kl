@@ -1,0 +1,109 @@
+
+/// A point in time on a specific clock.
+///
+/// Create instants with `time.now()` (realtime) or `time.monotonic()`.
+/// Arithmetic with `Duration` and comparisons work only between instants of
+/// the same clock; mixing clocks panics.
+pub class Instant {
+    /// Nanoseconds since the epoch of `clock`.
+    let epoch_ns int
+
+    /// Identifier of the clock this instant belongs to.
+    let clock int
+
+    /// Create an instant from a raw nanosecond timestamp and clock id;
+    /// prefer `time.now()` and `time.monotonic()`.
+    pub func __init__(ns int, clock int) {
+        epoch_ns = ns
+        self.clock = clock
+    }
+
+    /// Create a realtime (`CLOCK_REALTIME`) instant from Unix nanoseconds.
+    ///
+    /// The controlled counterpart to `to_unix_ns()`: it hides the clock id — a
+    /// private detail of `koala/time` — from callers that only want a wall-clock
+    /// instant at a given epoch timestamp.
+    pub static func from_unix_ns(ns int) Instant {
+        return Instant(ns, CLOCK_REALTIME)
+    }
+
+    /// Return a new instant shifted forward by the duration `d` (`self + d`).
+    pub func __add__(d Duration) Instant {
+        return Instant(epoch_ns + d.ns, clock)
+    }
+
+    /// Return a new instant shifted backward by the duration `d` (`self - d`).
+    pub func __sub__(d Duration) Instant {
+        return Instant(epoch_ns - d.ns, clock)
+    }
+
+    /// Return the elapsed duration between two instants of the same clock
+    /// (`self - other`); positive when `self` is later than `other`.
+    pub func diff(other Instant) Duration {
+        if clock != other.clock {
+            panic("cannot diff Instants from different clocks")
+        }
+        return Duration(epoch_ns - other.epoch_ns)
+    }
+
+    // comparisons
+    /// Return true if `self == other`.
+    pub func __eq__(other Instant) bool {
+        if clock != other.clock { panic("cannot compare Instants from different clocks") }
+        return epoch_ns == other.epoch_ns
+    }
+
+    /// Return true if `self != other`.
+    pub func __ne__(other Instant) bool {
+        if clock != other.clock { panic("cannot compare Instants from different clocks") }
+        return epoch_ns != other.epoch_ns
+    }
+
+    /// Return true if `self < other`.
+    pub func __lt__(other Instant) bool {
+        if clock != other.clock { panic("cannot compare Instants from different clocks") }
+        return epoch_ns < other.epoch_ns
+    }
+
+    /// Return true if `self <= other`.
+    pub func __le__(other Instant) bool {
+        if clock != other.clock { panic("cannot compare Instants from different clocks") }
+        return epoch_ns <= other.epoch_ns
+    }
+
+    /// Return true if `self > other`.
+    pub func __gt__(other Instant) bool {
+        if clock != other.clock { panic("cannot compare Instants from different clocks") }
+        return epoch_ns > other.epoch_ns
+    }
+
+    /// Return true if `self >= other`.
+    pub func __ge__(other Instant) bool {
+        if clock != other.clock { panic("cannot compare Instants from different clocks") }
+        return epoch_ns >= other.epoch_ns
+    }
+
+    /// Return nanoseconds since the Unix epoch; meaningful for realtime instants only.
+    pub func to_unix_ns() int64 { return epoch_ns }
+
+    /// Return whole milliseconds since the Unix epoch.
+    pub func to_unix_ms() int64 { return epoch_ns / 1_000_000 }
+
+    /// Return whole seconds since the Unix epoch.
+    pub func to_unix_secs() int64 { return epoch_ns / 1_000_000_000 }
+
+    /// Format the instant for display.
+    //  Produces a textual representation like `Instant(epoch_ns=123, clock=0)`.
+    pub func fmt(f Formatter) {
+        f.write_fmt("Instant(epoch_ns={:d}, clock={:d})", epoch_ns, clock)
+    }
+
+    /// Convert the instant to a string.
+    ///
+    /// This is a plain method, NOT a `ToString` conformance (so `str(i)` is a compile error):
+    /// the result is the debug-oriented form `Instant(epoch_ns=..., clock=...)`, same shape as `fmt`.
+    /// Use `to_unix_ns()` for the raw numeric timestamp.
+    pub func to_str() str {
+        return format("Instant(epoch_ns={:d}, clock={:d})", epoch_ns, clock)
+    }
+}

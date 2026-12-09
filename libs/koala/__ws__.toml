@@ -1,0 +1,32 @@
+[workspace]
+name = "koala.koala"
+version = "0.1.0"
+packages = [
+    "argparse",
+    "base64",
+    "binary",
+    "collections",
+    "crypto",
+    "csv",
+    "datetime",
+    "gzip",
+    "http",
+    "itertools",
+    "json",
+    "logging",
+    "math",
+    "random",
+    "re",
+    "readline",
+    "shlex",
+    "socket",
+    "sqlite3",
+    "tarfile",
+    "time",
+    "tls",
+    "toml",
+    "uuid",
+    "wombat",
+    "zipfile",
+    "zlib",
+]

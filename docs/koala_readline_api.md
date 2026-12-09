@@ -30,7 +30,7 @@ func main() {
 }
 ```
 
-Two complete examples are in `demo/`:
+Two complete examples are in `examples/`:
 
 - `readline_demo.kl` has a colored prompt, a history kept between runs, Tab
   completion of the commands and history numbers, and a startup hook that

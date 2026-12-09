@@ -94,6 +94,8 @@ endif()
 set(KOALA_SHARED_SOURCES
     # native packages resolve the utf8_* rune API from libkoala.so
     common/utf8.c
+    # native packages (koala/collections) resolve the ring_* API from libkoala.so
+    common/ring.c
     objects/boolobj.c
     objects/floatobj.c
     objects/funcobj.c
@@ -127,19 +129,10 @@ set(KOALA_SHARED_SOURCES
     modules/builtin.c
     modules/fs.c
     modules/os.c
-    modules/time.c
     modules/sys.c
     modules/gc.c
-    modules/math.c
     modules/co/co.c
     modules/co/mutex.c
-    modules/collections.c
-    objects/collections/bitsetobj.c
-    objects/collections/stackobj.c
-    objects/collections/queueobj.c
-    objects/collections/linkedlistobj.c
-    objects/collections/dequeobj.c
-    modules/socket.c
     )
 
 add_library(koala SHARED ${KOALA_SHARED_SOURCES})

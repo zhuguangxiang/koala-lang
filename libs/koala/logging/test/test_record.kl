@@ -1,0 +1,45 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+import "std/ut"
+import "koala/logging"
+
+@test
+func test_record_fields() {
+    let xs = list[logging.Attr]()
+    xs.append(logging.Attr("k", "v"))
+    let r = logging.Record(logging.INFO, "hello", xs)
+
+    ut.assert_eq(r.level, logging.INFO)
+    ut.assert_eq(r.msg, "hello")
+    ut.assert_true(r.attrs != nil)
+
+    let a = r.attrs!
+    ut.assert_eq(a.len(), 1)
+    ut.assert_eq(a[0].key, "k")
+    ut.assert_eq(a[0].value, "v")
+}
+
+@test
+func test_record_no_attrs_by_default() {
+    let r = logging.Record(logging.WARN, "w")
+    ut.assert_eq(r.level, logging.WARN)
+    ut.assert_eq(r.msg, "w")
+    ut.assert_true(r.attrs == nil)
+}
+
+@test
+func test_record_attrs_order_preserved() {
+    let xs = list[logging.Attr]()
+    xs.append(logging.Attr("a", "1"))
+    xs.append(logging.Attr("b", "2"))
+    xs.append(logging.Attr("c", "3"))
+    let r = logging.Record(logging.ERROR, "e", xs)
+
+    let a = r.attrs!
+    ut.assert_eq(a[0].key, "a")
+    ut.assert_eq(a[1].key, "b")
+    ut.assert_eq(a[2].key, "c")
+}

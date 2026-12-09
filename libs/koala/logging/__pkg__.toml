@@ -1,0 +1,5 @@
+[package]
+name = "koala/logging"
+version = "0.1.0"
+dependencies = ["koala/datetime", "koala/time"]
+natives = []

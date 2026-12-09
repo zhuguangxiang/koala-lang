@@ -16,7 +16,7 @@
 
 import "std/ut"
 import "std/fs"
-import "std/time"
+import "koala/time"
 
 // ---------- 1. str(x)：ToString ----------
 

@@ -71,14 +71,14 @@ static void setup_default_koala_path(void)
     buf_write_str(&path, "./");
 
     // Standard library sits next to libkoala.so in <prefix>/lib; third-party
-    // packages live in <prefix>/lib/koala-packages (Python-like layout).
+    // packages live in <prefix>/lib/third-packages (Python-like layout).
     buf_write_char(&path, ':');
     buf_write_str(&path, BUF_STR(exe));
     buf_write_str(&path, "/../lib/");
 
     buf_write_char(&path, ':');
     buf_write_str(&path, BUF_STR(exe));
-    buf_write_str(&path, "/../lib/koala-packages/");
+    buf_write_str(&path, "/../lib/third-packages/");
 
     FINI_BUF(exe);
 

@@ -1,5 +1,0 @@
-[package]
-name = "std/socket"
-version = "0.1.0"
-dependencies = ["std/io", "std/os"]
-natives = []

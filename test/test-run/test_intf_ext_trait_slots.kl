@@ -1,6 +1,6 @@
 // RUN: koala %s ++ --dump=no-opt-ir | filecheck %s
 // Slot indexes of methods called through an *external* trait that itself
-// inherits other external traits: `std/socket.Conn : io.Reader & io.Writer &
+// inherits other external traits: `koala/socket.Conn : io.Reader & io.Writer &
 // io.Closable`. The calls are resolved in Conn's own slot table, built from its
 // lro with the inherited copies skipped (see _add_all_intf_to_trait()):
 //
@@ -13,7 +13,7 @@
 // `use()` is never called: a real Conn needs a socket, the IR is what is checked.
 
 import "std/io"
-import "std/socket" as so
+import "koala/socket" as so
 
 func use(c so.Conn) {
     // methods inherited from the std/io base traits
@@ -41,22 +41,22 @@ func use(c so.Conn) {
 
 print("ok")
 
-// CHECK-LABEL: func @use(%c std/socket.Conn)
-// CHECK: call @std/socket.Conn:read [intf-index = 0], %c std/socket.Conn
-// CHECK: call @std/socket.Conn:write [intf-index = 1], %c std/socket.Conn
-// CHECK: call @std/socket.Conn:write_str [intf-index = 2], %c std/socket.Conn
-// CHECK: call @std/socket.Conn:flush [intf-index = 3], %c std/socket.Conn
-// CHECK: call @std/socket.Conn:close [intf-index = 4], %c std/socket.Conn
-// CHECK: call @std/socket.Conn:socket_type [intf-index = 7], %c std/socket.Conn
-// CHECK: call @std/socket.Conn:take_error [intf-index = 11], %c std/socket.Conn
-// CHECK: call @std/socket.Conn:read_exact [intf-index = 12], %c std/socket.Conn
-// CHECK: call @std/socket.Conn:read_to_end [intf-index = 13], %c std/socket.Conn
-// CHECK: upcast_intf %c std/socket.Conn [intf-table-index = 1] to std/io.Reader
+// CHECK-LABEL: func @use(%c koala/socket.Conn)
+// CHECK: call @koala/socket.Conn:read [intf-index = 0], %c koala/socket.Conn
+// CHECK: call @koala/socket.Conn:write [intf-index = 1], %c koala/socket.Conn
+// CHECK: call @koala/socket.Conn:write_str [intf-index = 2], %c koala/socket.Conn
+// CHECK: call @koala/socket.Conn:flush [intf-index = 3], %c koala/socket.Conn
+// CHECK: call @koala/socket.Conn:close [intf-index = 4], %c koala/socket.Conn
+// CHECK: call @koala/socket.Conn:socket_type [intf-index = 7], %c koala/socket.Conn
+// CHECK: call @koala/socket.Conn:take_error [intf-index = 11], %c koala/socket.Conn
+// CHECK: call @koala/socket.Conn:read_exact [intf-index = 12], %c koala/socket.Conn
+// CHECK: call @koala/socket.Conn:read_to_end [intf-index = 13], %c koala/socket.Conn
+// CHECK: upcast_intf %c koala/socket.Conn [intf-table-index = 1] to std/io.Reader
 // CHECK: call @std/io.Reader:read [intf-index = 0]
-// CHECK: upcast_intf %c std/socket.Conn [intf-table-index = 2] to std/io.Writer
+// CHECK: upcast_intf %c koala/socket.Conn [intf-table-index = 2] to std/io.Writer
 // CHECK: call @std/io.Writer:write_str [intf-index = 1]
 // CHECK: call @std/io.Writer:flush [intf-index = 2]
-// CHECK: upcast_intf %c std/socket.Conn [intf-table-index = 3] to std/io.Closable
+// CHECK: upcast_intf %c koala/socket.Conn [intf-table-index = 3] to std/io.Closable
 // CHECK: call @std/io.Closable:close [intf-index = 0]
 
 // CHECK: {{^}}ok{{$}}

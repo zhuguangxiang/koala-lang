@@ -2,7 +2,7 @@
 // A trait together with its type arguments is a valid generic type argument,
 // e.g. Stack[Sequence[int]] holds any Sequence[int] implementation.
 
-import "std/collections" as co
+import "koala/collections" as co
 
 // heterogeneous concrete types behind one interface type parameter
 func main() {

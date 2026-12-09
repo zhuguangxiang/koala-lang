@@ -44,7 +44,7 @@ func tuple_to_str_dead_native() {
     // CHECK: 'to_str' is not found in instance of class 'tuple[int64, int64]'
 }
 
-import "std/time"
+import "koala/time"
 
 func str_slice_banned() {
     print(str(slice(1, 5, 2)))
@@ -58,10 +58,10 @@ func str_range_banned() {
 
 func str_duration_banned() {
     print(str(time.Duration.from_secs(1)))
-    // CHECK: Incompatible type: expected 'std/builtin.ToString', but got 'std/time.Duration'.
+    // CHECK: Incompatible type: expected 'std/builtin.ToString', but got 'koala/time.Duration'.
 }
 
 func str_instant_banned() {
     print(str(time.Instant(0, 0)))
-    // CHECK: Incompatible type: expected 'std/builtin.ToString', but got 'std/time.Instant'.
+    // CHECK: Incompatible type: expected 'std/builtin.ToString', but got 'koala/time.Instant'.
 }

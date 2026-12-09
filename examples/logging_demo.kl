@@ -1,0 +1,46 @@
+/*
+ * logging_demo.kl — koala/logging 用法示例。
+ */
+
+import "koala/logging"
+
+func main() {
+    // 1. Default logger: stderr, INFO threshold
+    logging.info("demo started")
+
+    // 2. Below threshold: fast path, no Record constructed
+    logging.debug("not shown at INFO level")
+
+    // 3. Lower the global threshold
+    logging.get_default().set_level(logging.DEBUG)
+    logging.debug("shown after lowering the level")
+
+    // 4. Resident fields: assigned once, attached to every record
+    let base = list[logging.Attr]()
+    base.append(logging.Attr("service", "demo"))
+    base.append(logging.Attr("pid", "1234"))
+    logging.get_default().set_attrs(base)
+    logging.info("request received")
+
+    //-----------------------------------------------------------------
+
+    // 5. File output with its own logger
+    let f = logging.FileHandler("demo.log")
+
+    let flog = logging.Logger(f, logging.TextFormatter())
+    flog.set_attrs(base)
+    flog.debug("debug to file")
+    flog.info("info to file")
+
+
+    //-----------------------------------------------------------------
+
+    // 6. Multi output: terminal and file in one logger
+    let hs = list[logging.Handler]()
+    hs.append(logging.DefaultHandler())
+    hs.append(logging.FileHandler("both.log"))
+    let both = logging.Logger(logging.MultiHandler(hs), logging.TextFormatter())
+    both.info("to terminal and both.log")
+
+    f.close()
+}

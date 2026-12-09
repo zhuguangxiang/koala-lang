@@ -8,7 +8,7 @@ print(ok)
 print(sys.version)
 print(sys.path)
 
-import "std/time"
+import "koala/time"
 print(time.now())
 
 func test() {

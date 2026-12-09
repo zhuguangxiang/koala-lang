@@ -4,7 +4,9 @@
  */
 
 #include <dlfcn.h>
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include "args.h"
@@ -235,17 +237,75 @@ static const char *native_suffix(void)
 #endif
 }
 
+/* Locate 'libname' for a 'link' entry without relying on LD_LIBRARY_PATH:
+ * first next to the .klc that links it (build and install layouts keep the
+ * .so beside the .klc), then along KOALA_PATH under the package's namespace
+ * directory and at the root itself. Returns a malloc'd path, or NULL to
+ * fall back to the dynamic loader's own search.
+ */
+static char *_find_native_lib(const char *libname, const char *klc_path, char *pkg_name)
+{
+    char buf[PATH_MAX];
+
+    if (klc_path) {
+        const char *slash = strrchr(klc_path, '/');
+        if (slash) {
+            snprintf(buf, sizeof(buf), "%.*s/%s", (int)(slash - klc_path), klc_path, libname);
+            if (!access(buf, R_OK)) return strdup(buf);
+        }
+    }
+
+    char *koala_path = getenv("KOALA_PATH");
+    if (!koala_path) return NULL;
+
+    // namespace directory = first segment of the package path ("koala/tls" -> "koala/")
+    char ns[256];
+    const char *slash = strchr(pkg_name, '/');
+    if (slash)
+        snprintf(ns, sizeof(ns), "%.*s/", (int)(slash - pkg_name), pkg_name);
+    else
+        ns[0] = '\0';
+
+    char *paths = strdup(koala_path);
+    if (!paths) return NULL;
+    char *found = NULL;
+    for (char *tok = strtok(paths, ":"); tok; tok = strtok(NULL, ":")) {
+        if (!*tok) continue;
+        if (ns[0]) {
+            snprintf(buf, sizeof(buf), "%s/%s%s", tok, ns, libname);
+            if (!access(buf, R_OK)) {
+                found = strdup(buf);
+                break;
+            }
+        }
+        snprintf(buf, sizeof(buf), "%s/%s", tok, libname);
+        if (!access(buf, R_OK)) {
+            found = strdup(buf);
+            break;
+        }
+    }
+    free(paths);
+    return found;
+}
+
 /* 'link "xx"' must load and export <pkg>_native_lib_init; natives that are
  * merely unimplemented get 'not_impl' (DESIGN §7.1). */
-static void _load_native(ModuleObject *mo, char *name, char *pkg_name)
+static void _load_native(ModuleObject *mo, char *name, char *pkg_name, char *klc_path)
 {
     char libname[256];
     snprintf(libname, sizeof(libname), "lib%s%s", name, native_suffix());
 
     char *filename = NULL;
-    if (strcmp(name, "koala")) filename = libname;
+    char *found = NULL;
+
+    if (strcmp(name, "koala")) {
+        found = _find_native_lib(libname, klc_path, pkg_name);
+        filename = found ? found : libname;
+    }
 
     void *handle = dlopen(filename, RTLD_LAZY | RTLD_LOCAL);
+    free(found);
+
     if (!handle) {
         char *err = dlerror();
         if (!err) err = "unknown error";
@@ -348,7 +408,7 @@ static Object *_load_module(char *path)
     vector_foreach(link_index, links) {
         if (link_index == 0) continue;
         KlcConst *kc = klc_get_rt_const(klc, link_index);
-        _load_native(mo, kc->sval, pkg_name);
+        _load_native(mo, kc->sval, pkg_name, klc->path);
     }
 
     // process code objects

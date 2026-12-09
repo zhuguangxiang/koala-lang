@@ -15,7 +15,7 @@ It is built on three non‑negotiable principles:
 
 ## A taste of Koala
 
-Every example below is runnable — they live in [`examples/`](examples) and only use the standard library: `koala examples/tour.kl`, `examples/generics.kl`, `examples/traits.kl`, `examples/lambdas.kl`. The rest of `examples/` is `func_type.kl` and `simple_algo.kl`; `examples/demo/` is the workspace/native demo workspace.
+Every example below is runnable — they live in [`examples/`](examples). The language tour (`koala examples/tour.kl`, `examples/generics.kl`, `examples/traits.kl`, `examples/lambdas.kl`, `func_type.kl`, `simple_algo.kl`) only uses the standard library; the package demos (`csv2lines.kl`, `logging_demo.kl`, `readline_demo.kl`, `sqlite3_demo.kl`, `rest_client.kl` with `rest_server.py`) show the official `koala/*` packages. `examples/demo/` is the workspace/native demo workspace.
 
 ```kl
 // Generics with trait bounds — the type argument is inferred at the call site.

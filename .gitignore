@@ -20,3 +20,4 @@ bench/*.klc
 .vscode/*.json
 examples/demo/.chat_history
 examples/demo/chat_sessions/main.json
+.github/

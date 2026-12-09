@@ -1,0 +1,20 @@
+[package]
+name = "koala/collections"
+version = "0.1.0"
+files = ["*.kl"]
+excludes = []
+# std/builtin is auto-imported by the compiler and resolved through KOALA_PATH
+dependencies = []
+natives = []
+
+[native]
+name = "koala_collections"
+sources = [
+    "native/collections.c",
+    "native/bitsetobj.c",
+    "native/stackobj.c",
+    "native/queueobj.c",
+    "native/linkedlistobj.c",
+    "native/dequeobj.c",
+]
+cflags = ["-O2"]

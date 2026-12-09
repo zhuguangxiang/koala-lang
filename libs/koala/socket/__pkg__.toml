@@ -1,0 +1,11 @@
+[package]
+name = "koala/socket"
+version = "0.1.0"
+# std/io and std/os stay in the std workspace, resolved through KOALA_PATH
+dependencies = []
+natives = []
+
+[native]
+name = "koala_socket"
+sources = ["native/socket.c"]
+cflags = ["-O2"]

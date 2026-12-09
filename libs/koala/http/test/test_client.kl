@@ -1,0 +1,65 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+// Live HTTP tests against www.163.com (fast from CN; example.com took
+// ~1.3 s per request). Tests skip when the network is unreachable so
+// the suite still passes offline. 163's WAF rejects requests without a
+// User-Agent; the client sends a default one (see client.kl).
+
+import "std/ut"
+from "koala/http" import Url, get, post
+
+@test
+func test_get_163_com() {
+    let u = Url.parse("https://www.163.com/")!
+    let r = get(u)
+    if r == nil { return }
+
+    ut.assert_eq(r.status(), 200)
+    ut.assert_true(r.body().len() > 0)
+    ut.assert_true(r.header("Content-Type") != nil)
+}
+
+@test
+func test_get_http_163_com() {
+    // Plain HTTP: same server, no TLS. Verifies the TcpConn path.
+    let u = Url.parse("http://www.163.com/")!
+    let r = get(u)
+    if r == nil { return }
+
+    ut.assert_eq(r.status(), 200)
+    ut.assert_true(r.body().len() > 0)
+}
+
+@test
+func test_get_redirect() {
+    // 163 answers unknown paths with a 302 back to the home page (it
+    // has no plain 404). The client does not follow redirects, so the
+    // raw 302 and its Location field are what we assert on.
+    let u = Url.parse("https://www.163.com/this-path-does-not-exist-koala")!
+    let r = get(u)
+    if r == nil { return }
+
+    ut.assert_eq(r.status(), 302)
+    ut.assert_true(r.header("Location") != nil)
+}
+
+@test
+func test_post_163_com() {
+    let u = Url.parse("https://www.163.com/")!
+    let r = post(u, "hello".to_bytes())
+    if r == nil { return }
+
+    // 163 answers POST / with 405; any 4xx confirms the request went
+    // out and a response came back.
+    ut.assert_true(r.status() >= 400)
+}
+
+@test
+func test_connect_refused() {
+    let u = Url.parse("http://127.0.0.1:1/")!
+    let r = get(u)
+    ut.assert_true(r == nil)
+}

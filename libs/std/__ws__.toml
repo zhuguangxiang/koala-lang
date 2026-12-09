@@ -8,11 +8,7 @@ packages = [
     "os",
     "sys",
     "gc",
-    "time",
     "ut",
     "prelude",
-    "collections",
-    "socket",
-    "math",
     "co",
 ]

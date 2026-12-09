@@ -5,7 +5,7 @@
 // silently copy at O(n) per element. `ll[a:b]` must therefore be a
 // *compile-time* error, not a runtime one. `ll[i]` (indexing) is unaffected.
 
-import "std/collections" as co
+import "koala/collections" as co
 
 func main() {
     let ll = co.LinkedList[int]()

@@ -1,0 +1,12 @@
+
+[package]
+name = "koala/math"
+version = "0.1.0"
+dependencies = []
+natives = []
+
+[native]
+name = "koala_math"
+sources = ["native/math.c"]
+cflags = ["-O2"]
+link = ["m"]
