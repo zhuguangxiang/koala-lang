@@ -20,6 +20,7 @@ packages = [
     "readline",
     "shlex",
     "socket",
+    "sse",
     "sqlite3",
     "tarfile",
     "time",
