@@ -5,11 +5,11 @@
 
 #include "buffer.h"
 #include "bytesobj.h"
-#include "excobj.h"
 #include "gc.h"
 #include "listobj.h"
 #include "object.h"
 #include "shadowstack.h"
+#include "abstract.h"
 #include "str.h"
 #include "tupleobj.h"
 #include "utf8.h"

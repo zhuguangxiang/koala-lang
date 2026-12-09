@@ -481,7 +481,26 @@ extern TypeObject bfloat16_type;
 
 extern TypeObject fmt_type;
 
-TypeObject *kl_typeof(TValue *val);
+/* tag -> primitive type map, single exported copy defined in typeobj.c */
+extern TypeObject *kl_tag_types[];
+#define KL_TAG_TYPES_LEN (TAG_BFLOAT16 + 1)
+
+static inline TypeObject *kl_typeof(TValue *val)
+{
+    if (is_intf(val)) {
+        IntfTable *itab = val->itab;
+        return itab->tp;
+    }
+
+    if (is_ref(val)) {
+        Object *obj = to_obj(val);
+        return OB_TYPE(obj);
+    }
+
+    ASSERT(val->tag < KL_TAG_TYPES_LEN);
+    return kl_tag_types[val->tag];
+}
+
 void kl_init_type(TypeObject *tp);
 void kl_fini_static_types(void);
 TypeObject *kl_new_type(char *name, int flags);
@@ -729,31 +748,7 @@ int kl_reg_func(NativeLib *lib, char *name, NativeFunc fn);
 int kl_reg_meth(NativeLib *lib, char *cls, char *meth, NativeFunc fn);
 int kl_reg_type(NativeLib *lib, TypeObject *tp);
 
-/*---------------------------------------------------------------------------+
- |  Call code, cfunc and slot                                                |
- +---------------------------------------------------------------------------*/
-
 TValue kl_call_code(Object *code, TValue *args, int nargs);
-TValue kl_call_slot(TValue *args, int nargs, int slotid);
-TValue kl_call_intf(TValue *args, int nargs, int intf_idx);
-
-#include "slotcalls.h"
-
-static inline int kl_is_seq(Object *self)
-{
-    TypeObject *tp = OB_TYPE(self);
-    ASSERT(tp);
-    if (tp->slots[SLOT_GET_ITEM] && tp->slots[SLOT_LEN]) return 1;
-    return 0;
-}
-
-static inline int kl_is_iter(Object *self)
-{
-    TypeObject *tp = OB_TYPE(self);
-    ASSERT(tp);
-    if (tp->slots[SLOT_ITER]) return 1;
-    return 0;
-}
 
 #ifdef __cplusplus
 }

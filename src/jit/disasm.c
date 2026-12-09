@@ -12,11 +12,10 @@
  * class. Intel syntax, self-contained, no dependency on libparser.
  */
 
-#include "disasm.h"
-#include "cpu_x86_64_ops.h"
-
+#include "jit/disasm.h"
 #include <stdio.h>
 #include <string.h>
+#include "jit/cpu_x86_64_ops.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -82,25 +81,25 @@ typedef struct {
 } X86OpDef;
 
 static const X86OpDef ops[] = {
-#define X(name, op, mask, enc, mn) {op, mask, enc, mn},
+#define X(name, op, mask, enc, mn) { op, mask, enc, mn },
     X86_OPS_LIST
 #undef X
 };
 
 static const X86OpDef ops0f[] = {
-#define X(name, op, mask, enc, mn) {op, mask, enc, mn},
+#define X(name, op, mask, enc, mn) { op, mask, enc, mn },
     X86_OPS_0F_LIST
 #undef X
 };
 
 static const X86OpDef ops_sse[] = {
-#define X(name, op, mask, enc, mn) {op, mask, enc, mn},
+#define X(name, op, mask, enc, mn) { op, mask, enc, mn },
     X86_OPS_SSE_LIST
 #undef X
 };
 
 static const X86OpDef ops_sse66[] = {
-#define X(name, op, mask, enc, mn) {op, mask, enc, mn},
+#define X(name, op, mask, enc, mn) { op, mask, enc, mn },
     X86_OPS_SSE66_LIST
 #undef X
 };
@@ -122,7 +121,7 @@ typedef struct {
     int bad;
     int rex; /* REX byte, or 0 when absent */
     int rex_w, rex_r, rex_x, rex_b;
-    int f2; /* F2 mandatory prefix (SSE2 scalar double) */
+    int f2;  /* F2 mandatory prefix (SSE2 scalar double) */
     int p66; /* 66 mandatory prefix (ucomisd, movq) */
 } Dis;
 
@@ -206,8 +205,8 @@ static void fmt_imm32(Dis *d, uint32_t imm, char *out, size_t outsz)
         snprintf(out, outsz, "0x%x", imm);
 }
 
-size_t jit_disasm_one(const uint8_t *p, size_t avail, size_t off, char *out,
-                      size_t outsz, size_t *jtarget)
+size_t jit_disasm_one(const uint8_t *p, size_t avail, size_t off, char *out, size_t outsz,
+                      size_t *jtarget)
 {
     Dis d;
     memset(&d, 0, sizeof(d));
@@ -244,8 +243,7 @@ size_t jit_disasm_one(const uint8_t *p, size_t avail, size_t off, char *out,
         if (d.f2)
             def = find_op(ops_sse, sizeof(ops_sse) / sizeof(ops_sse[0]), (uint8_t)opcode);
         else if (d.p66)
-            def = find_op(ops_sse66, sizeof(ops_sse66) / sizeof(ops_sse66[0]),
-                          (uint8_t)opcode);
+            def = find_op(ops_sse66, sizeof(ops_sse66) / sizeof(ops_sse66[0]), (uint8_t)opcode);
         else
             def = find_op(ops0f, sizeof(ops0f) / sizeof(ops0f[0]), (uint8_t)opcode);
     } else {
@@ -295,8 +293,7 @@ size_t jit_disasm_one(const uint8_t *p, size_t avail, size_t off, char *out,
             if (mod == 3)
                 snprintf(out, outsz, "%s %s, %s", mn, rmstr, immstr);
             else
-                snprintf(out, outsz, "%s %s %s, %s", mn, sz_prefix(&d), rmstr,
-                         immstr);
+                snprintf(out, outsz, "%s %s %s, %s", mn, sz_prefix(&d), rmstr, immstr);
             break;
 
         case X86_ENC_ALU_RM_IMM32:
@@ -309,15 +306,13 @@ size_t jit_disasm_one(const uint8_t *p, size_t avail, size_t off, char *out,
             if (mod == 3)
                 snprintf(out, outsz, "%s %s, %s", mn, rmstr, immstr);
             else
-                snprintf(out, outsz, "%s %s %s, %s", mn, sz_prefix(&d), rmstr,
-                         immstr);
+                snprintf(out, outsz, "%s %s %s, %s", mn, sz_prefix(&d), rmstr, immstr);
             break;
 
         case X86_ENC_REG_IMM64: {
             reg = (opcode & 7) + (d.rex_b ? 8 : 0);
             uint64_t imm64 = rd_u64(&d);
-            snprintf(out, outsz, "%s %s, 0x%lx", mn, reg64(reg),
-                     (unsigned long)imm64);
+            snprintf(out, outsz, "%s %s, 0x%lx", mn, reg64(reg), (unsigned long)imm64);
             break;
         }
 
@@ -369,8 +364,7 @@ size_t jit_disasm_one(const uint8_t *p, size_t avail, size_t off, char *out,
         case X86_ENC_SETCC:
             mm = rd_u8(&d);
             rm = (mm & 7) + (d.rex_b ? 8 : 0);
-            snprintf(out, outsz, "%s%s %s", mn, cc_suffix[opcode & 15],
-                     reg8(rm, d.rex != 0));
+            snprintf(out, outsz, "%s%s %s", mn, cc_suffix[opcode & 15], reg8(rm, d.rex != 0));
             break;
 
         case X86_ENC_MOVZX:
@@ -379,11 +373,9 @@ size_t jit_disasm_one(const uint8_t *p, size_t avail, size_t off, char *out,
             reg = ((mm >> 3) & 7) + (d.rex_r ? 8 : 0);
             rm = (mm & 7) + (d.rex_b ? 8 : 0);
             if (mod == 3)
-                snprintf(out, outsz, "%s %s, %s", mn, reg64(reg),
-                         reg8(rm, d.rex != 0));
+                snprintf(out, outsz, "%s %s, %s", mn, reg64(reg), reg8(rm, d.rex != 0));
             else
-                snprintf(out, outsz, "%s %s, byte [%s]", mn, reg64(reg),
-                         reg64(rm));
+                snprintf(out, outsz, "%s %s, byte [%s]", mn, reg64(reg), reg64(rm));
             break;
 
         case X86_ENC_JMP_REL32: {
@@ -397,8 +389,7 @@ size_t jit_disasm_one(const uint8_t *p, size_t avail, size_t off, char *out,
         case X86_ENC_JCC_REL32: {
             int32_t rel = (int32_t)rd_u32(&d);
             size_t target = d.off + d.pos + (int64_t)rel;
-            snprintf(out, outsz, "%s%s 0x%zx", mn, cc_suffix[opcode & 15],
-                     target);
+            snprintf(out, outsz, "%s%s 0x%zx", mn, cc_suffix[opcode & 15], target);
             if (jtarget) *jtarget = target;
             break;
         }

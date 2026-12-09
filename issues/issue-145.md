@@ -46,7 +46,7 @@
 <details>
 <summary><b>📊 三轮实验与测量结论（2026-12-08，均已回退）</b></summary>
 
-- **primitive 数值快路径**（`slotcalls.h` 的 `kl_num_fast_arith` / `kl_num_fast_cmp`）：
+- **primitive 数值快路径**（`abstract.h` 的 `kl_num_fast_arith` / `kl_num_fast_cmp`）：
   覆盖内建 int/uint/float 泛型算术/比较，收益不足，已回退。
 - **A' 内建 list/dict 直调**（导出 `kl_list_getitem/setitem`、`kl_dict_getitem/setitem`，
   `eval.c` 加 `jit_fast_subscript`，`is_ref` + 精确 `IS_LIST`/`IS_DICT` 守卫）：

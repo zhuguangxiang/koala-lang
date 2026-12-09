@@ -19,12 +19,11 @@
  * link the compiler's parser library (which owns __op_names/__op_formats).
  */
 
-#include "printer.h"
-#include "disasm.h"
-#include "opcode.h"
-
+#include "jit/printer.h"
 #include <stdlib.h>
 #include <string.h>
+#include "jit/disasm.h"
+#include "opcode.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -54,8 +53,7 @@ static const OpFormat jit_op_formats[] = {
 const char *jit_op_name(uint32_t insn) { return jit_op_names[insn >> 24]; }
 
 /* Decode one bytecode word into an IR-style instruction text. */
-static void format_insn_text(uint32_t insn, uint32_t payload, int pc, char *out,
-                             size_t outsz)
+static void format_insn_text(uint32_t insn, uint32_t payload, int pc, char *out, size_t outsz)
 {
     OpCode op = (OpCode)(insn >> 24);
     OpFormat fmt = jit_op_formats[op];
@@ -139,11 +137,10 @@ static void format_insn_text(uint32_t insn, uint32_t payload, int pc, char *out,
             rd = (insn >> 8) & 0xFFF;
             int nargs = insn & 0xFF;
             if (rd == 0xFFF)
-                snprintf(out, outsz, "%s #%d, flag=%d, entry=%u", nm, nargs, flg,
-                         payload);
+                snprintf(out, outsz, "%s #%d, flag=%d, entry=%u", nm, nargs, flg, payload);
             else
-                snprintf(out, outsz, "r%d = %s #%d, flag=%d, entry=%u", rd, nm,
-                         nargs, flg, payload);
+                snprintf(out, outsz, "r%d = %s #%d, flag=%d, entry=%u", rd, nm, nargs, flg,
+                         payload);
             break;
         }
 
@@ -155,8 +152,7 @@ static void format_insn_text(uint32_t insn, uint32_t payload, int pc, char *out,
 
 static int is_jump_fmt(OpFormat fmt)
 {
-    return fmt == FORMAT_JMP || fmt == FORMAT_ROff2 || fmt == FORMAT_RROff ||
-           fmt == FORMAT_RImmOff;
+    return fmt == FORMAT_JMP || fmt == FORMAT_ROff2 || fmt == FORMAT_RROff || fmt == FORMAT_RImmOff;
 }
 
 static int jump_target(uint32_t insn, int pc, OpFormat fmt)
@@ -164,10 +160,15 @@ static int jump_target(uint32_t insn, int pc, OpFormat fmt)
     int off;
     switch (fmt) {
         case FORMAT_JMP:
-        case FORMAT_ROff2: off = (int16_t)(insn & 0xFFFF); break;
+        case FORMAT_ROff2:
+            off = (int16_t)(insn & 0xFFFF);
+            break;
         case FORMAT_RROff:
-        case FORMAT_RImmOff: off = (int8_t)(insn & 0xFF); break;
-        default: return -1;
+        case FORMAT_RImmOff:
+            off = (int8_t)(insn & 0xFF);
+            break;
+        default:
+            return -1;
     }
     return pc + 1 + off;
 }
@@ -180,24 +181,20 @@ static int is_ret_op(OpCode op)
 /* One line per native instruction in [from, to): hex bytes + disassembly.
  * Branch targets are mapped back to the IR block label when they land on a
  * known pc, or annotated as the function entry / error epilogue. */
-static void print_native_range(FILE *fp, const uint8_t *code, size_t from,
-                               size_t to, const size_t *pc_map, int n,
-                               size_t err_off)
+static void print_native_range(FILE *fp, const uint8_t *code, size_t from, size_t to,
+                               const size_t *pc_map, int n, size_t err_off)
 {
     size_t cur = from;
     while (cur < to) {
         char asm_text[128];
         size_t jt = SIZE_MAX;
-        size_t ilen =
-            jit_disasm_one(code + cur, to - cur, cur, asm_text,
-                           sizeof(asm_text), &jt);
+        size_t ilen = jit_disasm_one(code + cur, to - cur, cur, asm_text, sizeof(asm_text), &jt);
         if (ilen > to - cur) ilen = to - cur;
 
         char hex[64];
         int hp = 0;
         for (size_t k = 0; k < ilen; k++)
-            hp += snprintf(hex + hp, sizeof(hex) - hp, "%s%02x",
-                           k ? " " : "", code[cur + k]);
+            hp += snprintf(hex + hp, sizeof(hex) - hp, "%s%02x", k ? " " : "", code[cur + k]);
 
         char note[40];
         note[0] = '\0';
@@ -216,15 +213,13 @@ static void print_native_range(FILE *fp, const uint8_t *code, size_t from,
             }
         }
 
-        fprintf(fp, "%*s;;   %-*s  %s%s\n", NOTE_COL, "", HEX_WIDTH, hex,
-                asm_text, note);
+        fprintf(fp, "%*s;;   %-*s  %s%s\n", NOTE_COL, "", HEX_WIDTH, hex, asm_text, note);
         cur += ilen ? ilen : 1;
     }
 }
 
-void jit_print_code(const char *name, const uint32_t *insns, int n,
-                    const size_t *pc_map, const uint8_t *code, size_t code_len,
-                    size_t err_off, FILE *fp)
+void jit_print_code(const char *name, const uint32_t *insns, int n, const size_t *pc_map,
+                    const uint8_t *code, size_t code_len, size_t err_off, FILE *fp)
 {
     if (!name) name = "?";
     if (n <= 0) return;
@@ -236,7 +231,10 @@ void jit_print_code(const char *name, const uint32_t *insns, int n,
     for (int pc = 0; pc < n; pc++) {
         OpCode op = (OpCode)(insns[pc] >> 24);
         OpFormat fmt = jit_op_formats[op];
-        if (fmt == FORMAT_CALL) { pc++; continue; } /* skip the payload word */
+        if (fmt == FORMAT_CALL) {
+            pc++;
+            continue;
+        } /* skip the payload word */
         if (is_jump_fmt(fmt)) {
             int t = jump_target(insns[pc], pc, fmt);
             if (t >= 0 && t < n) leaders[t] = 1;
@@ -246,8 +244,8 @@ void jit_print_code(const char *name, const uint32_t *insns, int n,
         }
     }
 
-    fprintf(fp, "[jit] func @%s {  ;; %d insns, %zu bytes, prologue %zuB\n", name,
-            n, code_len, pc_map[0]);
+    fprintf(fp, "[jit] func @%s {  ;; %d insns, %zu bytes, prologue %zuB\n", name, n, code_len,
+            pc_map[0]);
 
     for (int pc = 0; pc < n; pc++) {
         if (leaders[pc]) fprintf(fp, "  %%bb%d:\n", pc);
@@ -263,8 +261,7 @@ void jit_print_code(const char *name, const uint32_t *insns, int n,
         size_t end = (pc + words < n) ? pc_map[pc + words] : err_off;
         size_t nbytes = end - off;
 
-        fprintf(fp, "        %04d: %-*s ;; +0x%03zx %2zuB\n", pc, OP_WIDTH, text,
-                off, nbytes);
+        fprintf(fp, "        %04d: %-*s ;; +0x%03zx %2zuB\n", pc, OP_WIDTH, text, off, nbytes);
 
         print_native_range(fp, code, off, end, pc_map, n, err_off);
 
@@ -278,14 +275,13 @@ void jit_print_code(const char *name, const uint32_t *insns, int n,
     free(leaders);
 }
 
-void jit_print_bail(const char *name, int pc, uint32_t insn, const char *reason,
-                    FILE *fp)
+void jit_print_bail(const char *name, int pc, uint32_t insn, const char *reason, FILE *fp)
 {
     if (!name) name = "?";
     if (pc >= 0) {
         OpCode op = (OpCode)(insn >> 24);
-        fprintf(fp, "[jit] bail @%s: %s at pc %d (op '%s', insn 0x%08x)\n", name,
-                reason, pc, jit_op_names[op], insn);
+        fprintf(fp, "[jit] bail @%s: %s at pc %d (op '%s', insn 0x%08x)\n", name, reason, pc,
+                jit_op_names[op], insn);
     } else {
         fprintf(fp, "[jit] bail @%s: %s\n", name, reason);
     }

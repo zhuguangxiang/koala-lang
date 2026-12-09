@@ -25,9 +25,9 @@
 | **创建吞吐（纯 spawn）** | ≈ 24.5 万/s（稳态复用 ≈ 60 万/s） | ≈ 56–61 万/s | Go 约 2.5×（口径见 §6） |
 | **递归/分支计算** | fib/ack 胜 Go（1.23× / 2.27×） | tak 胜 Koala（1.40×） | 互有胜负 |
 | **纯循环** | ≈ 平手 | ≈ 平手 | 相当 |
-| **原生/runtime 负载** | alloc 慢 2.5–2.6×；map_ops 慢 1.55× / map_fill 慢 1.10×，map_del 反超 1.12×；str_concat 反超 1.50× | 胜 | Go 领先（map 差距经 dictmap 大幅收敛，见 §13） |
+| **原生/runtime 负载** | alloc 慢 2.4–2.6×；map_ops 慢 1.31× / map_fill 基本平手（1.02×），map_del 反超 1.37×；str_concat 反超 1.60× | 胜 | Go 领先（map 差距经 dictmap 大幅收敛，见 §13） |
 
-**一句话**：栈模型优化（#140/#141/#142）后切换与 Go 平手、真 parked RSS 差距维持 1.7×，但固定栈预留的页表使总内存仍差 3.6×；创建纯 spawn 慢约 2.5×（旧「5–6×」系口径不对等，见 §6）；JIT 全优化在 fib/ack 胜 Go，纯循环平手，tak 与 alloc Go 胜；map 差距经 dictmap（M2）由 2.8× 收至 1.55×、map_del 已反超 1.12×，str_concat 经 S1 零拷贝后 Koala 反超（本次 1.50×）。
+**一句话**：栈模型优化（#140/#141/#142）后切换与 Go 平手、真 parked RSS 差距维持 1.7×，但固定栈预留的页表使总内存仍差 3.6×；创建纯 spawn 慢约 2.5×（旧「5–6×」系口径不对等，见 §6）；JIT 全优化在 fib/ack 胜 Go，纯循环平手，tak 与 alloc Go 胜；map 差距经 dictmap（M2）由 2.8× 收至 1.31×、map_del 已反超 1.37×，str_concat 经 S1 零拷贝后 Koala 反超（本次 1.60×）。
 
 ---
 
@@ -140,7 +140,7 @@
 1. **切换 ≈ 平手**：Koala ≈ 69.9 ns vs Go ≈ 69 ns（1.01×，噪声内），旧「2.5× 快」不再成立。
 2. **内存/数量/创建 Go 领先**：RSS 口径 Go 省 1.7×（4.57 vs 2.68 KB/G）；计入页表后总内存 Go 省 3.6×（9.6 vs 2.7 KB/G），数量上限同比例更高；创建纯 spawn 快约 2.5×（稳态复用路径 Koala 与 Go 相当，见 §6）。
 3. **计算互有胜负**：JIT 全优化下 fib（1.23×）/ack（2.27×）Koala 胜，tak Go 胜（1.40×），纯循环平手。
-4. **原生/runtime 负载 Go 领先（map 差距大幅收敛，str_concat/map_del 已反超）**：alloc 受 runtime 与 GC 主导，Go 快 2.5–2.6×；M2 dictmap 使 map_ops 由 2.81× 收至 1.55×、map_fill 1.10×、map_del Koala 反超 1.12×；S1 零拷贝使 str_concat Koala 反超 1.50×（见 §13）。
+4. **原生/runtime 负载 Go 领先（map 差距大幅收敛，str_concat/map_del 已反超）**：alloc 受 runtime 与 GC 主导，Go 快 2.4–2.6×；M2 dictmap 使 map_ops 由 2.81× 收至 1.31×、map_fill 1.02×、map_del Koala 反超 1.37×；S1 零拷贝使 str_concat Koala 反超 1.60×（见 §13）。
 5. **取舍与后续杠杆**：Koala 固定栈 + M:N 利于确定性切换与简单实现，代价是页表预留与较重的创建路径；Go 可增长栈 + 成熟 runtime 利于海量轻量协程。Koala 侧后续杠杆：每 G ~0.5 KB 堆瘦身（slim KoalaState/CallFrame、slab）、页表（更小栈/大页）、创建路径轻量化。
 
 ---
@@ -228,24 +228,26 @@ go build -o /tmp/fib_go bench/go/fib.go && /tmp/fib_go
 ## 12. Go 主场基准（runtime / 分配 / GC 主导）
 
 ### 12.1 方法
-同 §11（预编译 `.klc`，release JIT 全优化，墙钟中位扣 noop 基线）。这类负载由 runtime 分配/哈希/字符串操作主导，JIT 收益甚微。本次重测（2026-12-09）noop 基线 Koala 7 ms / Go 4 ms。
+同 §11（预编译 `.klc`，release JIT 全优化，墙钟中位扣 noop 基线）。这类负载由 runtime 分配/哈希/字符串操作主导，JIT 收益甚微。本次重测（2026-12-09 第二次，11 轮 K/G 交替取中位）noop 基线 Koala 7 ms / Go 5 ms。
 
 ### 12.2 结果（纯计算，ms）
 
-> 本表为**含 S1/M1/M2（dictmap）优化的当前基线**（2026-12-09 重测）；优化前数据与受控 A/B 过程见 §13。默认列 fast-exit 关闭；**+fast-exit 列**为开启后的纯计算估值（口径见表下注，§13.6）。
+> 本表为**含 S1/M1/M2（dictmap）优化的当前基线**（2026-12-09 第二次重测；代码树另含 slot 调用内联（`abstract.h`，原 `slotcalls.h`）与 `kl_typeof` 内联，二者同会话受控 A/B 墙钟增益 ≈0，见表下会话漂移注）；优化前数据与受控 A/B 过程见 §13。默认列 fast-exit 关闭；**+fast-exit 列**为开启后的纯计算估值（口径见表下注，§13.6）。
 
 | 基准 | Koala release JIT | Koala +fast-exit | Go AOT | 对比（默认） |
 |---|---|---|---|---|
-| alloc_list 2M | 65 | 61（Go 2.44×） | 25 | **Go 2.60×** |
-| alloc_obj 1M | 182 | 150（Go 2.08×） | 72 | **Go 2.53×** |
-| map_ops 1M | 216 | 201（Go 1.45×） | 139 | **Go 1.55×** |
-| map_fill 1M | 128 | 128（Go 1.10×） | 116 | **Go 1.10×** |
-| map_del 1M | 194 | 194（Koala 1.12×） | 218 | **Koala 1.12×** |
-| str_concat 20000 | 18 | 18（Koala 1.50×） | 27 | **Koala 1.50×** |
+| alloc_list 2M | 63 | 59（Go 2.27×） | 26 | **Go 2.42×** |
+| alloc_obj 1M | 173 | 143（Go 2.17×） | 66 | **Go 2.62×** |
+| map_ops 1M | 163 | 148（Go 1.19×） | 124 | **Go 1.31×** |
+| map_fill 1M | 89 | 89（Go 1.02×） | 87 | **Go 1.02×** |
+| map_del 1M | 131 | 131（Koala 1.37×） | 179 | **Koala 1.37×** |
+| str_concat 20000 | 15 | 15（Koala 1.60×） | 24 | **Koala 1.60×** |
 
 > **+fast-exit 列口径**：默认列 − 退出段节省。节省取自同会话 off/on 配对 A/B（issue-153 随机轮序 12 轮：alloc_obj −30 ms、map_ops −15 ms、map_fill/map_del ≈0；2026-12-09 补充 5 轮随机：alloc_list −4 ms、str_concat ≈0）。退出段工作量与机器会话无关（minor fault 两侧逐轮一致，运行期相同），故可叠加到默认基线；±5 ms 内差异视为噪声。增益 ∝ 退出时 GC 对象数而非 dict 体积（§13.6）。
 
-> 原始墙钟（ms，中位）：alloc_list K72 / Go29；alloc_obj K189 / Go76；map_ops K223 / Go143；map_fill K135 / Go120；map_del K201 / Go222；str_concat K25 / Go31。
+> 原始墙钟（ms，中位）：alloc_list K70 / Go31；alloc_obj K180 / Go71；map_ops K170 / Go129；map_fill K96 / Go92；map_del K138 / Go184；str_concat K22 / Go29。
+
+> **会话漂移注**：与上次重测（map_ops Go 1.55× 等）相比，本次比值变化主要来自机器会话漂移——Go 同会话也变快（map_ops 139→124、map_del 218→179 ms）。slot/`kl_typeof` 内联的同会话受控 A/B（hyperfine 20–30 轮交错）**墙钟无可测增益**（callgrind Ir：slot 内联 −7~8%、`kl_typeof` 内联 −1.3~1.6%）；跨会话绝对值与比值变化不可归因于代码改动。
 
 ### 12.3 正确性（Koala 与 Go 输出逐位一致）
 
@@ -258,10 +260,10 @@ go build -o /tmp/fib_go bench/go/fib.go && /tmp/fib_go
 | str_concat | 20000 |
 
 ### 12.4 分析
-- 分配/哈希由 **runtime 与 GC** 主导，JIT 几乎不增益（≈ 解释器）；alloc 系 Go 仍领先 **2.5–2.6×**。
-- **map 系经 M2（dictmap）大幅收敛**：map_ops 2.81× → **1.55×**，map_fill **1.10×** 接近平手，map_del Koala **反超 1.12×**（issue-145 配对 A/B 为 178 vs Go 207 ms，与本次重测同向）。剩余差距主要在 megamorphic `kl_call_cfunc` 分发误预测与 int-key hash 的完整槽位分发（issue-145 候选 b），非表结构本身。
-- `alloc_obj` Koala ≈ 182 ms：GC 对象分配路径仍重，是后续 A1/A2（GC 单 P 快路径）的目标；`--fast-exit` 可再降至 ~150 ms（默认关闭，见 §13.6）。
-- `str_concat` **S1 零拷贝后 Koala 18 ms vs Go 27 ms，反超 1.50×**（优化前 105 ms，Go 4.17×，见 §13.1；上次重测 1.39×，会话噪声）。仍是 O(N²) 拷贝（不可变串语义），更大 N 下优势可能变化；进一步需可变缓冲/rope。
+- 分配/哈希由 **runtime 与 GC** 主导，JIT 几乎不增益（≈ 解释器）；alloc 系 Go 仍领先 **2.4–2.6×**。
+- **map 系经 M2（dictmap）大幅收敛**：map_ops 2.81× → **1.31×**，map_fill **1.02×** 基本平手，map_del Koala **反超 1.37×**（issue-145 配对 A/B 为 178 vs Go 207 ms，同向）。剩余差距主要在 megamorphic `kl_call_cfunc` 分发误预测与 int-key hash 的完整槽位分发（issue-145 候选 b），非表结构本身。
+- `alloc_obj` Koala ≈ 173 ms：GC 对象分配路径仍重，是后续 A1/A2（GC 单 P 快路径）的目标；`--fast-exit` 可再降至 ~143 ms（默认关闭，见 §13.6）。
+- `str_concat` **S1 零拷贝后 Koala 15 ms vs Go 24 ms，反超 1.60×**（优化前 105 ms，Go 4.17×，见 §13.1；历史重测 1.39–1.50×，会话噪声）。仍是 O(N²) 拷贝（不可变串语义），更大 N 下优势可能变化；进一步需可变缓冲/rope。
 
 ### 12.5 GC 行为（更新）
 - `str_concat` N=50000（≈ 1.25 GB churn）：**Koala release JIT 成功**（rc=0，输出 50000），无 GC-max panic。
@@ -289,14 +291,14 @@ go build -o /tmp/fib_go bench/go/fib.go && /tmp/fib_go
 
 ### 13.4 后续杠杆（2026-12-09 状态更新）
 - **Level 2 单态槽 IC**：已实现并实测 ~1.0×（callgrind −5.76% / −2.9% Ir），收益不足**已回退**；primitive / A' 内建快路径亦回退（issue-145）。alloc_list 分发预测已完美，运行时优化无空间，仅编译期去虚化可行时投入（受泛型类型擦除所限）。
-- **int-key 内联 hash**（issue-145 候选 b，低风险，墙钟估 ~10–15%）：dict 调用点绕过 `kl_call_slot` → `kl_call_cfunc` megamorphic 分发，是 map_ops 剩余 1.55× 差距的主要来源。
+- **int-key 内联 hash**（issue-145 候选 b，低风险，墙钟估 ~10–15%）：dict 调用点绕过 `kl_call_slot` → `kl_call_cfunc` megamorphic 分发，是 map_ops 剩余 1.31× 差距的主要来源。
 - **A1/A2**：GC 单 P 快路径、`gc_used_total` 一次计算；**alloc_obj 分级池 / bump 分配**（issue-149，最大潜在、高风险）。
 - **S2**：bytes 用 malloc 替代 calloc；**hashset 迁移 dictmap**（暂缓）。
 - **src/objects 其余 mm_alloc 分类**（暂缓）：hashset/linkedlist/listobj scratch 可改 malloc；strobj/bytesobj scratch 可复用 GC 缓冲；typeobj slots 须保持清零；modobj/funcobj 跨模块不动。
 
 ### 13.5 M2 — dict 紧凑开放寻址表（dictmap，2026-12-08 落地）
 - **改动**：dict 专用 CPython compact 布局——稀疏 `int32` 索引表（`-1` 空 / `-2` tombstone）+ 稠密 append-only `DictMapEntry{hash,key,value}`；插入序由稠密数组天然保证，迭代器存稠密下标（realloc 安全）。`dictobj.c` 全量迁移（删除逐 entry malloc/free 的链式 hashmap），通用链式 hashmap 保留给其他使用者，**hashset 未动**。
-- **效果**（配对 binary+lib A/B，hyperfine 12 轮）：`map_fill` 212.3 → **106.7 ms（1.99×）**、`map_ops` 368.2 → **201.0 ms（1.83×）**；对 Go 差距 map_ops 由 2.7× 收至 1.48×、map_fill 1.06×。本次 §12 重测（中位口径）：map_ops Go 1.55×、map_fill 1.10×、map_del Koala 1.12×，方向一致。
+- **效果**（配对 binary+lib A/B，hyperfine 12 轮）：`map_fill` 212.3 → **106.7 ms（1.99×）**、`map_ops` 368.2 → **201.0 ms（1.83×）**；对 Go 差距 map_ops 由 2.7× 收至 1.48×、map_fill 1.06×。本次 §12 重测（中位口径，2026-12-09 第二次）：map_ops Go 1.31×、map_fill 1.02×、map_del Koala 1.37×，方向一致。
 - **Review 修复**：缩容滞后带 `[size/6, size/4)` 内每删一次全表重建（O(n²)）→ 仅当新表严格更小才 resize；equal 回调重入使缓存槽位失效 → version 计数 + 整体重查；迭代器越界防御。新增 `map_del` 基准守护缩容回归（A/B 178 ms vs Go 207 ms）。
 - **正确性**：`test_ut_dict_compact.kl` 14 例（解释器 / 强制 JIT / ASan 全过）；map_ops/map_fill/map_del 输出与 Go 逐位一致。
 - **剩余瓶颈**：megamorphic 分发误预测 + int-key hash 槽位分发（候选 b），非表结构本身。

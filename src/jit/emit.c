@@ -3,7 +3,7 @@
  * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
  */
 
-#include "emit.h"
+#include "jit/emit.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -61,10 +61,7 @@ void emit_u32(EmitBuf *b, uint32_t v)
 void emit_i32(EmitBuf *b, int32_t v) { emit_u32(b, (uint32_t)v); }
 
 /* Overwrite a little-endian int32 at absolute offset `off` (used for rel32 fixups). */
-void emit_patch_i32(EmitBuf *b, size_t off, int32_t v)
-{
-    memcpy(b->data + off, &v, 4);
-}
+void emit_patch_i32(EmitBuf *b, size_t off, int32_t v) { memcpy(b->data + off, &v, 4); }
 
 /* REX prefix 0100WRXB = 0x40|W<<3|R<<2|X<<1|B: W=64-bit, R/X/B extend reg/index/base. */
 static void emit_rex(EmitBuf *b, int w, int r, int x, int bb)

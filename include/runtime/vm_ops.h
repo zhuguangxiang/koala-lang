@@ -597,6 +597,7 @@ TARGET(OP_TAIL_CALL) {
     ASSERT(ks->stack_top <= ks->stack_base + ks->stack_size);
 
     jit_count_call(callee_co);
+
     while (callee_co->jit && jit_params_ok(regs, imm)) {
         // the frame is linked already; an error has been traced by the helper
         callee_co->jit->fn(regs, &result, ks);
@@ -2186,8 +2187,7 @@ TARGET(OP_DYNAMIC_CAST) {
 
     if (!itab) {
         SAVE_PC();
-        raise_exc_fmt("type '%s' does not implement trait '%.*s'", tp->name, (int)name_len,
-                      name);
+        raise_exc_fmt("type '%s' does not implement trait '%.*s'", tp->name, (int)name_len, name);
         goto error;
     }
 

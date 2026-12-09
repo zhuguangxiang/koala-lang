@@ -5,10 +5,10 @@
 
 #include "tupleobj.h"
 #include "buffer.h"
-#include "excobj.h"
 #include "gc.h"
 #include "listobj.h"
 #include "shadowstack.h"
+#include "abstract.h"
 
 #ifdef __cplusplus
 extern "C" {

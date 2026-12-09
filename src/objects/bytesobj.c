@@ -7,11 +7,11 @@
 #include "bytesobj.h"
 #include <string.h>
 #include "buffer.h"
-#include "excobj.h"
 #include "gc.h"
 #include "hashmap.h"
 #include "listobj.h"
 #include "shadowstack.h"
+#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus

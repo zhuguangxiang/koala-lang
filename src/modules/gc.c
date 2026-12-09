@@ -10,10 +10,11 @@
  * built into every version. It is printed to stderr through GCHooks.
  */
 
-#include "gcmodule.h"
+#include "gc.h"
 #include <strings.h>
 #include "dictobj.h"
-#include "gc.h"
+#include "gcmodule.h"
+#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus

@@ -4,12 +4,10 @@
  */
 
 #include <math.h>
-#include <pthread.h>
-#include "excobj.h"
 #include "jit/jit.h"
-#include "modobj.h"
 #include "opcode_only.h"
 #include "safepoint.h"
+#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -316,104 +314,12 @@ TValue kl_call_code(Object *code, TValue *args, int nargs)
     return result;
 }
 
-static inline void _incr_stack_top(KoalaState *ks)
-{
-    int max_call_args = ks->cf->code->cs.max_call_args;
-    ks->stack_top += max_call_args;
-}
-
-static inline void _decr_stack_top(KoalaState *ks)
-{
-    int max_call_args = ks->cf->code->cs.max_call_args;
-    ks->stack_top -= max_call_args;
-}
-
-static TValue kl_call_cfunc(Object *code, TValue *args, int nargs)
-{
-    ASSERT(IS_CFUNC(code));
-    CFuncObject *cfunc = (CFuncObject *)code;
-    Object *owner = cfunc->owner;
-    if (IS_MODULE(owner) || cfunc->not_impl) {
-        TValue fn_val = obj_value(code);
-        return cfunc->func(&fn_val, args, nargs);
-    }
-
-    ASSERT(IS_TYPE(owner, &type_type));
-    ASSERT(!cfunc->not_impl);
-    if (cfunc->is_static) {
-        /* static native method: caller passes no 'self', pass the owner type as self */
-        TValue tp_val = obj_value(owner);
-        return cfunc->func(&tp_val, args, nargs);
-    }
-    ASSERT(nargs >= 1);
-    return cfunc->func(args, args + 1, nargs - 1);
-}
-
-TValue kl_call_slot(TValue *args, int nargs, int slotid)
-{
-    ASSERT(slotid < SLOT_MAX);
-
-    TValue *self = &args[0];
-    TypeObject *tp = kl_typeof(self);
-    ASSERT(tp);
-
-    Object *fn = tp->slots[slotid];
-    if (!fn) {
-        raise_exc_fmt("%s: slot %d is not implmented", tp->name, slotid);
-        return error_value;
-    }
-
-    TValue ret;
-
-    KoalaState *ks = __ks();
-
-    // TODO: when load module, need to call slot func
-    if (ks->cf) _incr_stack_top(ks);
-
-    if (IS_CFUNC(fn)) {
-        ret = kl_call_cfunc(fn, args, nargs);
-    } else {
-        ASSERT(ks->cf && IS_CODE(fn));
-        ret = kl_call_code(fn, args, nargs);
-    }
-
-    if (ks->cf) _decr_stack_top(ks);
-
-    return ret;
-}
-
-static Object *_get_intf_func(TValue *intf, int func_idx)
-{
-    ASSERT(is_intf(intf));
-    IntfTable *itab = intf->itab;
-    ASSERT(itab);
-    ASSERT(func_idx >= 0 && func_idx < itab->num_funcs);
-    return itab->methods[func_idx];
-}
-
-TValue kl_call_intf(TValue *args, int nargs, int intf_idx)
-{
-    ASSERT(nargs >= 1);
-    TValue *self = &args[0];
-    Object *fn = _get_intf_func(self, intf_idx);
-    if (!fn) {
-        raise_exc_fmt("intf %d is not implemented", intf_idx);
-        return error_value;
-    }
-
-    if (IS_CFUNC(fn)) {
-        return kl_call_cfunc(fn, args, nargs);
-    } else {
-        ASSERT(IS_CODE(fn));
-        return kl_call_code(fn, args, nargs);
-    }
-}
-
 /* ===========================================================================
  * JIT runtime helpers (v1). Grouped here at the end of the file. The only JIT
  * touch-points above are: the jit/jit.h include, the jit_params_scalar forward
  * declaration, and the compile-once / native-dispatch block inside kl_call_code.
- * =========================================================================== */
+ * ===========================================================================
+ */
 
 /* Baseline JIT entry guard: run native code when every argument is a value the
  * compiled opcodes can handle — a scalar (int/uint/bool/float) or a reference
@@ -696,6 +602,7 @@ TValue kl_jit_num_cmp(TValue *a, TValue *b, int slot, uint32_t pc)
     if (is_error(&ret)) trace_here(ks->cf);
     return ret;
 }
+
 #undef JIT_NUM_CMP_CASES
 
 /* ---- A group: object / container / string / IO helpers ---- */

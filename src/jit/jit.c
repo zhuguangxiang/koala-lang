@@ -23,12 +23,11 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include "args.h"
-#include "emit.h"
-#include "modobj.h"
+#include "jit/emit.h"
+#include "jit/printer.h"
 #include "opcode_only.h"
-#include "printer.h"
 #include "safepoint.h"
-#include "vm.h"
+#include "abstract.h"
 
 #ifdef __cplusplus
 extern "C" {

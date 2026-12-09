@@ -7,10 +7,10 @@
 #include "bytebuf.h"
 #include "bytesobj.h"
 #include "dictobj.h"
-#include "excobj.h"
 #include "hashset.h"
 #include "listobj.h"
 #include "rangeobj.h"
+#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus

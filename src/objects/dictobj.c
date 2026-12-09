@@ -4,10 +4,10 @@
  */
 
 #include "dictobj.h"
-#include "excobj.h"
 #include "gc.h"
 #include "listobj.h"
 #include "shadowstack.h"
+#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus

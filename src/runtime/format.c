@@ -5,6 +5,7 @@
 
 #include "buffer.h"
 #include "common.h"
+#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus

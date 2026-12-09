@@ -5,9 +5,9 @@
 
 #include "bytebuf.h"
 #include "bytesobj.h"
-#include "excobj.h"
 #include "gc.h"
 #include "shadowstack.h"
+#include "abstract.h"
 
 #ifdef __cplusplus
 extern "C" {

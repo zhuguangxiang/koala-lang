@@ -62,16 +62,16 @@ typedef enum {
  |  (spl/bpl/sil/dil require REX; otherwise ah/ch/dh/bh).              |
  + ------------------------------------------------------------------ */
 #define X86_REG_LIST \
-    X(0,  "rax", "al",   "al")   \
-    X(1,  "rcx", "cl",   "cl")   \
-    X(2,  "rdx", "dl",   "dl")   \
-    X(3,  "rbx", "bl",   "bl")   \
-    X(4,  "rsp", "spl",  "ah")   \
-    X(5,  "rbp", "bpl",  "ch")   \
-    X(6,  "rsi", "sil",  "dh")   \
-    X(7,  "rdi", "dil",  "bh")   \
-    X(8,  "r8",  "r8b",  "r8b")  \
-    X(9,  "r9",  "r9b",  "r9b")  \
+    X(0, "rax", "al", "al") \
+    X(1, "rcx", "cl", "cl") \
+    X(2, "rdx", "dl", "dl") \
+    X(3, "rbx", "bl", "bl") \
+    X(4, "rsp", "spl", "ah") \
+    X(5, "rbp", "bpl", "ch") \
+    X(6, "rsi", "sil", "dh") \
+    X(7, "rdi", "dil", "bh") \
+    X(8, "r8", "r8b", "r8b") \
+    X(9, "r9", "r9b", "r9b") \
     X(10, "r10", "r10b", "r10b") \
     X(11, "r11", "r11b", "r11b") \
     X(12, "r12", "r12b", "r12b") \
@@ -81,38 +81,35 @@ typedef enum {
 
 /* XMM registers: X(index, name). */
 #define X86_XMM_LIST \
-    X(0, "xmm0") X(1, "xmm1") X(2, "xmm2") X(3, "xmm3") \
-    X(4, "xmm4") X(5, "xmm5") X(6, "xmm6") X(7, "xmm7") \
-    X(8, "xmm8") X(9, "xmm9") X(10, "xmm10") X(11, "xmm11") \
-    X(12, "xmm12") X(13, "xmm13") X(14, "xmm14") X(15, "xmm15")
+    X(0, "xmm0") \
+    X(1, "xmm1") X(2, "xmm2") X(3, "xmm3") X(4, "xmm4") X(5, "xmm5") X(6, "xmm6") X(7, "xmm7") \
+        X(8, "xmm8") X(9, "xmm9") X(10, "xmm10") X(11, "xmm11") X(12, "xmm12") X(13, "xmm13") \
+            X(14, "xmm14") X(15, "xmm15")
 
 /* ------------------------------------------------------------------ +
  |  Condition codes: X(cc, suffix) — low nibble of Jcc/SETcc           |
  + ------------------------------------------------------------------ */
 #define X86_CC_LIST \
-    X(0x0, "o")  X(0x1, "no") X(0x2, "b")  X(0x3, "ae") \
-    X(0x4, "e")  X(0x5, "ne") X(0x6, "be") X(0x7, "a")  \
-    X(0x8, "s")  X(0x9, "ns") X(0xA, "p")  X(0xB, "np") \
-    X(0xC, "l")  X(0xD, "ge") X(0xE, "le") X(0xF, "g")
+    X(0x0, "o") \
+    X(0x1, "no") X(0x2, "b") X(0x3, "ae") X(0x4, "e") X(0x5, "ne") X(0x6, "be") X(0x7, "a") \
+        X(0x8, "s") X(0x9, "ns") X(0xA, "p") X(0xB, "np") X(0xC, "l") X(0xD, "ge") X(0xE, "le") \
+            X(0xF, "g")
 
 /* ------------------------------------------------------------------ +
  |  ALU group: X(op, mnemonic) — opcode 03+op*8 and the /reg field of 81|
  + ------------------------------------------------------------------ */
 #define X86_ALU_LIST \
-    X(0, "add") X(1, "or")  X(2, "adc") X(3, "sbb") \
-    X(4, "and") X(5, "sub") X(6, "xor") X(7, "cmp")
+    X(0, "add") X(1, "or") X(2, "adc") X(3, "sbb") X(4, "and") X(5, "sub") X(6, "xor") X(7, "cmp")
 
 /* ------------------------------------------------------------------ +
  |  F7 unary group: X(reg_field, mnemonic) — sparse, indexed by /reg    |
  + ------------------------------------------------------------------ */
-#define X86_GRP_F7_LIST \
-    X(2, "not") X(3, "neg") X(6, "div") X(7, "idiv")
+#define X86_GRP_F7_LIST X(2, "not") X(3, "neg") X(6, "div") X(7, "idiv")
 
 /* ------------------------------------------------------------------ +
  |  Shift group: X(reg_field, mnemonic) — shared by C1 (imm8) / D3 (cl)|
  + ------------------------------------------------------------------ */
-#define X86_GRP_SHIFT_LIST \
-    X(4, "shl") X(5, "shr") X(7, "sar")
+#define X86_GRP_SHIFT_LIST X(4, "shl") X(5, "shr") X(7, "sar")
 
 /* ------------------------------------------------------------------ +
  |  Primary opcode map (single-byte opcodes)                          |
@@ -120,51 +117,51 @@ typedef enum {
 
 /* mov r/m, reg — store register to register/memory. */
 #define X86_OPS_LIST \
-    X(X86_MOV_RM_REG,    0x89, 0xFF, X86_ENC_RM_REG,       "mov")  \
-    X(X86_MOV_REG_RM,    0x8B, 0xFF, X86_ENC_REG_RM,       "mov")  \
-    X(X86_MOV_RM_IMM32,  0xC7, 0xFF, X86_ENC_RM_IMM32,     "mov")  \
-    X(X86_MOV_REG_IMM64, 0xB8, 0xF8, X86_ENC_REG_IMM64,    "mov")  \
-    X(X86_ALU_REG_RM,    0x03, 0xC7, X86_ENC_ALU_REG_RM,   "")     \
-    X(X86_ALU_RM_IMM32,  0x81, 0xFF, X86_ENC_ALU_RM_IMM32, "")     \
-    X(X86_GRP_F7,        0xF7, 0xFF, X86_ENC_GRP_RM,       "")     \
-    X(X86_SHIFT_IMM8,    0xC1, 0xFF, X86_ENC_GRP_RM_IMM8,  "")     \
-    X(X86_SHIFT_CL,      0xD3, 0xFF, X86_ENC_GRP_RM_CL,    "")     \
-    X(X86_CQO,           0x99, 0xFF, X86_ENC_NONE,         "cqo")  \
-    X(X86_RET,           0xC3, 0xFF, X86_ENC_NONE,         "ret")  \
-    X(X86_JMP,           0xE9, 0xFF, X86_ENC_JMP_REL32,    "jmp")  \
-    X(X86_CALL_REL32,    0xE8, 0xFF, X86_ENC_CALL_REL32,   "call") \
-    X(X86_CALL_RM,       0xFF, 0xFF, X86_ENC_CALL_RM,      "call") \
-    X(X86_PUSH,          0x50, 0xF8, X86_ENC_PUSH,         "push") \
-    X(X86_POP,           0x58, 0xF8, X86_ENC_POP,          "pop")
+    X(X86_MOV_RM_REG, 0x89, 0xFF, X86_ENC_RM_REG, "mov") \
+    X(X86_MOV_REG_RM, 0x8B, 0xFF, X86_ENC_REG_RM, "mov") \
+    X(X86_MOV_RM_IMM32, 0xC7, 0xFF, X86_ENC_RM_IMM32, "mov") \
+    X(X86_MOV_REG_IMM64, 0xB8, 0xF8, X86_ENC_REG_IMM64, "mov") \
+    X(X86_ALU_REG_RM, 0x03, 0xC7, X86_ENC_ALU_REG_RM, "") \
+    X(X86_ALU_RM_IMM32, 0x81, 0xFF, X86_ENC_ALU_RM_IMM32, "") \
+    X(X86_GRP_F7, 0xF7, 0xFF, X86_ENC_GRP_RM, "") \
+    X(X86_SHIFT_IMM8, 0xC1, 0xFF, X86_ENC_GRP_RM_IMM8, "") \
+    X(X86_SHIFT_CL, 0xD3, 0xFF, X86_ENC_GRP_RM_CL, "") \
+    X(X86_CQO, 0x99, 0xFF, X86_ENC_NONE, "cqo") \
+    X(X86_RET, 0xC3, 0xFF, X86_ENC_NONE, "ret") \
+    X(X86_JMP, 0xE9, 0xFF, X86_ENC_JMP_REL32, "jmp") \
+    X(X86_CALL_REL32, 0xE8, 0xFF, X86_ENC_CALL_REL32, "call") \
+    X(X86_CALL_RM, 0xFF, 0xFF, X86_ENC_CALL_RM, "call") \
+    X(X86_PUSH, 0x50, 0xF8, X86_ENC_PUSH, "push") \
+    X(X86_POP, 0x58, 0xF8, X86_ENC_POP, "pop")
 
 /* ------------------------------------------------------------------ +
  |  Two-byte opcode map (0F prefix); matched on the second byte        |
  + ------------------------------------------------------------------ */
 #define X86_OPS_0F_LIST \
-    X(X86_IMUL,  0xAF, 0xFF, X86_ENC_REG_RM,    "imul")  \
-    X(X86_MOVZX, 0xB6, 0xFF, X86_ENC_MOVZX,     "movzx") \
-    X(X86_JCC,   0x80, 0xF0, X86_ENC_JCC_REL32, "j")     \
-    X(X86_SETCC, 0x90, 0xF0, X86_ENC_SETCC,     "set")   \
+    X(X86_IMUL, 0xAF, 0xFF, X86_ENC_REG_RM, "imul") \
+    X(X86_MOVZX, 0xB6, 0xFF, X86_ENC_MOVZX, "movzx") \
+    X(X86_JCC, 0x80, 0xF0, X86_ENC_JCC_REL32, "j") \
+    X(X86_SETCC, 0x90, 0xF0, X86_ENC_SETCC, "set") \
     X(X86_MOVAPS, 0x28, 0xFF, X86_ENC_SSE_REG_RM, "movaps") \
-    X(X86_UD2,   0x0B, 0xFF, X86_ENC_NONE,      "ud2")
+    X(X86_UD2, 0x0B, 0xFF, X86_ENC_NONE, "ud2")
 
 /* ------------------------------------------------------------------ +
  |  SSE2 scalar double (F2 prefix + 0F xx); matched on the 0F byte      |
  + ------------------------------------------------------------------ */
 #define X86_OPS_SSE_LIST \
-    X(X86_MOVSD_LOAD,  0x10, 0xFF, X86_ENC_SSE_REG_RM, "movsd") \
+    X(X86_MOVSD_LOAD, 0x10, 0xFF, X86_ENC_SSE_REG_RM, "movsd") \
     X(X86_MOVSD_STORE, 0x11, 0xFF, X86_ENC_SSE_RM_REG, "movsd") \
-    X(X86_ADDSD,       0x58, 0xFF, X86_ENC_SSE_REG_RM, "addsd") \
-    X(X86_MULSD,       0x59, 0xFF, X86_ENC_SSE_REG_RM, "mulsd") \
-    X(X86_SUBSD,       0x5C, 0xFF, X86_ENC_SSE_REG_RM, "subsd") \
-    X(X86_DIVSD,       0x5E, 0xFF, X86_ENC_SSE_REG_RM, "divsd")
+    X(X86_ADDSD, 0x58, 0xFF, X86_ENC_SSE_REG_RM, "addsd") \
+    X(X86_MULSD, 0x59, 0xFF, X86_ENC_SSE_REG_RM, "mulsd") \
+    X(X86_SUBSD, 0x5C, 0xFF, X86_ENC_SSE_REG_RM, "subsd") \
+    X(X86_DIVSD, 0x5E, 0xFF, X86_ENC_SSE_REG_RM, "divsd")
 
 /* ------------------------------------------------------------------ +
  |  SSE2 packed/compare (66 prefix + 0F xx); matched on the 0F byte    |
  + ------------------------------------------------------------------ */
 #define X86_OPS_SSE66_LIST \
-    X(X86_UCOMISD, 0x2E, 0xFF, X86_ENC_SSE_REG_RM,   "ucomisd") \
-    X(X86_MOVQ_X_G, 0x6E, 0xFF, X86_ENC_MOVQ_XMM_GPR, "movq")    \
+    X(X86_UCOMISD, 0x2E, 0xFF, X86_ENC_SSE_REG_RM, "ucomisd") \
+    X(X86_MOVQ_X_G, 0x6E, 0xFF, X86_ENC_MOVQ_XMM_GPR, "movq") \
     X(X86_MOVQ_G_X, 0x7E, 0xFF, X86_ENC_MOVQ_GPR_XMM, "movq")
 
 #endif /* _KOALA_CPU_X86_64_OPS_H_ */

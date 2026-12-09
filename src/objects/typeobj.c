@@ -7,27 +7,20 @@
 #include "listobj.h"
 #include "log.h"
 #include "modobj.h"
+#include "slotid.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-static TypeObject *_value_typeof(int tag)
-{
-    static TypeObject *_types_mapping[] = {
-        [TAG_NIL] = &nil_type,           [TAG_ERROR] = &exc_type,
-        [TAG_BOOL] = &bool_type,         [TAG_INT8] = &int8_type,
-        [TAG_INT16] = &int16_type,       [TAG_INT32] = &int32_type,
-        [TAG_INT64] = &int64_type,       [TAG_UINT8] = &uint8_type,
-        [TAG_UINT16] = &uint16_type,     [TAG_UINT32] = &uint32_type,
-        [TAG_UINT64] = &uint64_type,     [TAG_FLOAT16] = &float16_type,
-        [TAG_FLOAT32] = &float32_type,   [TAG_FLOAT64] = &float64_type,
-        [TAG_BFLOAT16] = &bfloat16_type,
-    };
-
-    ASSERT(tag < COUNT_OF(_types_mapping));
-    return _types_mapping[tag];
-}
+/* tag -> primitive type map; exported for the inline kl_typeof in object.h */
+TypeObject *kl_tag_types[KL_TAG_TYPES_LEN] = {
+    [TAG_NIL] = &nil_type,         [TAG_ERROR] = &exc_type,       [TAG_BOOL] = &bool_type,
+    [TAG_INT8] = &int8_type,       [TAG_INT16] = &int16_type,     [TAG_INT32] = &int32_type,
+    [TAG_INT64] = &int64_type,     [TAG_UINT8] = &uint8_type,     [TAG_UINT16] = &uint16_type,
+    [TAG_UINT32] = &uint32_type,   [TAG_UINT64] = &uint64_type,   [TAG_FLOAT16] = &float16_type,
+    [TAG_FLOAT32] = &float32_type, [TAG_FLOAT64] = &float64_type, [TAG_BFLOAT16] = &bfloat16_type,
+};
 
 Object *kl_new_global(char *name, int index, Object *m)
 {
@@ -44,24 +37,6 @@ TypeObject global_type = {
     .name = "global",
     .flags = TP_FLAGS_CLASS,
 };
-
-/*
-Get the type of a value. For reference values, return the type of the referenced object.
-For primitive values, return the corresponding type based on the tag.
-*/
-TypeObject *kl_typeof(TValue *val)
-{
-    if (is_intf(val)) {
-        IntfTable *itab = val->itab;
-        return itab->tp;
-    }
-
-    if (is_ref(val)) {
-        Object *obj = to_obj(val);
-        return OB_TYPE(obj);
-    }
-    return _value_typeof(val->tag);
-}
 
 /*
  * Find the itable of `tp` that implements the trait `name`. The name is the bare
