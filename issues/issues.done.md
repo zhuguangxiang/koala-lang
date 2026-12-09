@@ -61,3 +61,11 @@
 ## 153. fast-exit 在 map_fill/map_del 上反而更慢：与「跳过释放必更快」预期矛盾
 
 - [x] 已结案（测量偏置，非代码回退）：随机轮序 12 轮 A/B + minor fault + callgrind 证实 fast 路径不慢于 full（alloc_obj 1.20× / map_ops 1.07× / map_fill/map_del ≈1.0×）；新增 test_fast_exit.kl 守护，三构建 lit 694/694 → [详情](done/issue-153.md)
+
+## 154. 单行类体字段缺分号致解析器 NULL 解引用段错误（应报语法错误）
+
+- [x] 已修复：`field_decl` 三分支补 `if ($$)` NULL 防护；缺分号报 `expected ';' or '='.`（exit 255，不再 SIGSEGV）；新增 2 个 lit 负向用例；debug lit 696/696 + ctest 14/14 → [详情](done/issue-154.md)
+
+## 155. 单行块内 var/let 声明缺分号致解析器 NULL 解引用段错误（应报语法错误）
+
+- [x] 已修复：`local` 规则 `var_decl semi`/`let_decl semi` 两分支补 `if ($$)` NULL 防护（同 154）；缺分号报语法诊断（exit 255，不再 SIGSEGV）；新增 2 个 lit 负向用例；debug lit 698/698 + ctest 14/14 → [详情](done/issue-155.md)

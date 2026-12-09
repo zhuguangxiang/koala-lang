@@ -6,6 +6,7 @@
 - [x] 修订瓶颈分析（inclusive Ir）：`map_ops` 大头是 int-key hash 走完整槽位分发（23%）+ 逐 entry malloc（13%）+ 退出释放（16%）；`alloc_obj` 是逐对象 calloc（35%）+ 退出释放（17%）
 - [x] fast-exit 已实现并合入工作树：仅 `--fast-exit` 开关（`KOALA_FAST_EXIT=1/0` 可配），**所有构建默认关闭**；开启时实测 `alloc_obj` **1.144×**、`map_ops` 1.027–1.071×
 - [x] 墙钟落地重归因（分阶段 hyperfine + callgrind cache/branch 模拟）：`alloc_list` 计算/吞吐型（分发单态预测完美）、`alloc_obj` 分配+GC 访存延迟型、`map_ops` 链式 hashmap 访存 + megamorphic `kl_call_cfunc` 分发误预测；Ir 占比≠墙钟，详见「墙钟落地归因」
+- [x] STW 修正（2026-12-09）：「GC 标记并行、不占主线程墙钟」**有误**——`gc_do_collect` 全 STW，实测 alloc_obj 停顿 42–49 ms（~25% 墙钟）、alloc_list ~6 ms；GC 停顿削减应排到分配池之前，详见「STW 修正」
 - [x] 候选 (a) dictmap 已实现（dict 专用紧凑开放寻址表，hashset 未动）：配对 A/B `map_fill` **1.99×**（212.3→106.7 ms，≈Go 100.2 ms）、`map_ops` **1.83×**（368.2→201.0 ms，Go 136.2 ms 的 1.48×）；全量回归 + 强制 JIT + ASan 通过；review 后修复缩容抖动 / equal 重入失效槽位 / 迭代器越界（测试 10→14 例，新增 `map_del` 基准，178 ms 快于 Go 207 ms）
 - [ ] 按收益/风险排序待做：int-key 内联 hash（低风险，墙钟估 ~10–15%）> alloc_obj 分级池/bump 分配（最大潜在，高风险，见 issue-149）> hashset 迁移 dictmap；alloc_list 仅编译期去虚化可行时投入
 
@@ -161,6 +162,19 @@ map_ops 的 megamorphism 发生在**单个 native 调用点内由不同 slot**�
 **profiling 注意**：`callgrind --separate-threads=yes` 会使 `.out` dump 为空（0 字节），
 与 fast-exit 无关；改用 full-exit（`KOALA_FAST_EXIT=0`）且不带 `--separate-threads`
 即可正常 dump 逐函数数据。
+
+</details>
+
+<details>
+<summary><b>📌 STW 修正（2026-12-09，实测推翻「GC 并行」假设）</b></summary>
+
+上方「墙钟落地归因」中「GC 标记并行线程，不直接占主线程墙钟，仅争带宽/缓存」**有误**：
+
+- **代码事实**：`gc_thread_main` = `gc_stop_world` → `gc_wait_stopped(全部 P)` → `gc_do_collect` → `gc_start_world`；`gc_do_collect` 注释 "One collection, on the GC thread while every mutator is stopped"。标记+清扫**全 STW**，停顿在主线程关键路径上（触发回收的 mutator 在 `gc_collect` 里等 `done_cond`）。
+- **实测**（原版库 release，`KOALA_GC_DEBUG=stats`，3 轮）：alloc_obj 5 次回收 3.7/5.8/7.8/11.2/20.2 ms，合计 **42–49 ms ≈ 181 ms 墙钟的 23–27%**；trigger=alive×2，停顿随存活集增长。alloc_list 5 次合计 **~6.3 ms ≈ 10%**。
+- **alloc_obj 归因修正**：最大单项是 GC STW（~25%），其次退出释放（~17%，fast-exit 已解），两项合计约对 Go 差距（112 ms）的 2/3；逐对象分配链（calloc+锁+登记+冷写）是剩余 ~30–40 ms。issue-149 首次重估的「四块分散、无单一杠杆」不成立；其「分发 14.6% 是杠杆」也不成立（单态 Bim≈0，IC 实测 ~1.0×）。
+- **候选排序影响**：GC 停顿削减应排在 (d) 分配池之前。低风险第一步：**无指针类型标记跳过**——`instance_mark`（typeobj.c）无条件遍历全部字段调 `gc_mark_value`，`Point{x,y int}` 无引用字段仍付全额扫描；Go 按类型元数据跳过 pointer-free span。结构性解法：并发/增量标记（设计文档提及 CMS 备而不用，在 M:N 运行时启用是大工程）。
+- **alloc_list 结论维持、措辞修正**：单态吞吐型（Bim≈0），非 megamorphic（那是 map_ops）；GC 占 ~10%，小但非零；省 Ir ≠ 省墙钟（A' −288M Ir 仅 1.18×）。
 
 </details>
 
