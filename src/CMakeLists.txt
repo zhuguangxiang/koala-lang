@@ -158,6 +158,11 @@ target_link_libraries(koala_out koala)
 set_target_properties(koala_out PROPERTIES
     OUTPUT_NAME koala)
 
+# `cmake --install` drops the build-tree RPATH of an executable. Set the
+# install one explicitly, so <prefix>/bin/koala finds <prefix>/lib/libkoala.so
+# without LD_LIBRARY_PATH, exactly as the binary copied by release.sh does.
+set_target_properties(koala_out PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
+
 # add_executable(koala_dump ${PROJECT_SOURCE_DIR}/tools/klc-dump.c)
 # target_link_libraries(koala_dump parser)
 # set_target_properties(koala_dump PROPERTIES

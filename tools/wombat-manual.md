@@ -298,6 +298,13 @@ If `bash-completion` is installed, it is loaded automatically on first use. Othe
 source ~/.local/share/bash-completion/completions/wombat
 ```
 
+A release tarball ships the same script under `koala-<version>/share/bash-completion/completions/wombat`. Copy it there once:
+
+```bash
+mkdir -p ~/.local/share/bash-completion/completions
+cp koala-<version>/share/bash-completion/completions/wombat ~/.local/share/bash-completion/completions/
+```
+
 If another completion framework (for example `fzf`) overrides `wombat`, re-source the wombat completion at the end of `~/.bashrc`:
 
 ```bash

@@ -8,6 +8,7 @@
 #   koala-<ver>/bin/{koala,koalac,wombat}
 #   koala-<ver>/lib/{libkoala.so,libkoala_common.a,std/,koala/,libkoala_*.so}
 #   koala-<ver>/include/koala/{version.h,common/,runtime/}
+#   koala-<ver>/share/bash-completion/completions/wombat
 
 set -e
 
@@ -35,7 +36,14 @@ PATH="$BUILD/bin:$PATH" bash "$ROOT/bootstrap.sh"
 # 3. Assemble the toolchain tree (mirrors the install layout).
 cp "$BUILD/bin/koala" "$BUILD/bin/koalac" "$PREFIX/bin/"
 cp "$ROOT/tools/wombat" "$PREFIX/bin/"
+# Shell completion for wombat (bash). bash-completion loads it from
+# ~/.local/share/bash-completion/completions/, where the user copies it.
+mkdir -p "$PREFIX/share/bash-completion/completions"
+cp "$ROOT/tools/completions/wombat.bash" "$PREFIX/share/bash-completion/completions/wombat"
 cp "$BUILD/lib/libkoala.so" "$BUILD/lib/libkoala_common.a" "$PREFIX/lib/"
+
+# Headers are shipped too: wombat compiles a native package with
+# -I <prefix>/include/koala/{common,runtime}, found from the koala binary.
 cp "$BUILD/include/version.h" "$PREFIX/include/koala/"
 cp -r "$ROOT/include/common" "$ROOT/include/runtime" "$PREFIX/include/koala/"
 rm -f "$PREFIX/include/koala/common/codebuffer.h" \
@@ -44,8 +52,8 @@ rm -f "$PREFIX/include/koala/common/codebuffer.h" \
       "$PREFIX/include/koala/common/queue.h"
 
 # 4. Build every package with the assembled toolchain.
+# PATH is the only variable set: bin/koala locates ../lib relative to itself.
 export PATH="$PREFIX/bin:$PATH"
-export LD_LIBRARY_PATH="$PREFIX/lib"
 export KOALA_PATH="$ROOT/libs/std/dist:$ROOT/libs/koala/dist"
 (cd "$ROOT/libs" && wombat build std && wombat build koala)
 
@@ -54,6 +62,15 @@ cp -r "$ROOT/libs/std/dist/." "$ROOT/libs/koala/dist/." "$PREFIX/lib/"
 
 # 6. Validate the assembled tree.
 export KOALA_PATH="$PREFIX/lib"
+
+# The driver must not depend on an absolute build path or on
+# LD_LIBRARY_PATH, neither of which exists on a user's machine.
+if readelf -d "$PREFIX/bin/koala" | grep -E 'RPATH|RUNPATH' | grep -qE '(\[|:) /'; then
+    echo "release.sh: bin/koala has an absolute RPATH" >&2
+    exit 1
+fi
+(cd / && env -u LD_LIBRARY_PATH -u KOALA_PATH "$PREFIX/bin/koala" -e 'print("release check ok")')
+
 wombat --version
 (cd "$ROOT/libs" && wombat test std && wombat test koala)
 

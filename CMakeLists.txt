@@ -18,6 +18,11 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
+# Express the build-tree RPATH relative to each binary ($ORIGIN) instead of
+# as an absolute build path: bin/koala then finds ../lib/libkoala.so in the
+# build tree, in the install prefix and in an unpacked release tarball alike.
+set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
+
 set(CMAKE_INSTALL_PREFIX $ENV{HOME}/.local/lib)
 set(CMAKE_INSTALL_MESSAGE LAZY)
 # add_definitions(-DMAX_GC_MEM_SIZE=330)
