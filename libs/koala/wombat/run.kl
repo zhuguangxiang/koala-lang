@@ -60,7 +60,7 @@ func resolve_ws_package(ws_root str, name str) str {
 /// prepended for the child process:
 ///
 ///   KOALA_PATH      = <ws>/dist/:<old>
-///   LD_LIBRARY_PATH = <ws>/dist/<ws_name>:<old>
+///   LD_LIBRARY_PATH = <ws>/dist:<old>
 ///
 /// so the program can import `.klc` files and load native `.so` files
 /// built by `wombat build` without the caller setting either by hand.
@@ -111,8 +111,7 @@ pub func run(target str, args list[str], no_jit bool = false) int {
 
     let ws_root = find_ws_root(fs.Path(file).parent().to_str())
     if ws_root.len() > 0 {
-        let ws_name = fs.Path(ws_root).name()
-        let lib_dir = fs.Path(ws_root).cat("dist").cat(ws_name).to_str()
+        let lib_dir = fs.Path(ws_root).cat("dist").to_str()
 
         let old = os.getenv("LD_LIBRARY_PATH")
         var lp = lib_dir

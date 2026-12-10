@@ -470,10 +470,8 @@ func print_order(ws Workspace, order list[str]) {
 func check_natives(pkg Package, ws Workspace, output_dir str) int {
     if pkg.natives.len() == 0 { return 0 }
 
-    let ws_name = fs.Path(ws.root).name()
-
     let search = list[str]()
-    search.append(fs.Path(output_dir).cat(ws_name).to_str())
+    search.append(output_dir)
     if pkg.is_file {
         search.append(fs.Path(ws.root).cat(fs.Path(pkg.file).parent()).cat("native").to_str())
     } else {
@@ -647,8 +645,7 @@ func build_one_native(spec NativeSpec) int {
     return 0
 }
 
-/// The spec of `<output_dir>/<ws_name>/lib<native_name>.so` for a
-/// package.
+/// The spec of `<output_dir>/lib<native_name>.so` for a package.
 func package_native_spec(pkg Package, ws Workspace, output_dir str) NativeSpec {
     var pkg_dir = ""
     var manifest = ""
@@ -660,13 +657,11 @@ func package_native_spec(pkg Package, ws Workspace, output_dir str) NativeSpec {
         manifest = fs.Path(pkg_dir).cat("__pkg__.toml").to_str()
     }
 
-    let ws_name = fs.Path(ws.root).name()
-
     let spec = NativeSpec()
     spec.name = pkg.native_name
     spec.compiler = pkg.native_compiler
     spec.base_dir = pkg_dir
-    spec.out_dir = fs.Path(output_dir).cat(ws_name).to_str()
+    spec.out_dir = output_dir
     spec.manifest = manifest
     spec.sources = pkg.native_sources
     spec.includes = pkg.native_includes
@@ -723,8 +718,7 @@ func native_inputs(spec NativeSpec) list[str] {
 func build_workspace_native(ws Workspace, output_dir str, force bool) int {
     if ws.natives.len() == 0 { return 0 }
 
-    let ws_name = fs.Path(ws.root).name()
-    let out_dir = fs.Path(output_dir).cat(ws_name).to_str()
+    let out_dir = output_dir
 
     var any_failed = false
     for wn in ws.natives {

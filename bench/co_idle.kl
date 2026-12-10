@@ -11,7 +11,7 @@
 // ones. Use >= 2 so a worker parks them for real during the sleep.
 
 import "std/co"
-import "std/time"
+import "koala/time"
 
 const N = 100000
 

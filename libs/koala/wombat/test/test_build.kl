@@ -75,6 +75,9 @@ class _Workspace {
     }
 
     func artifact(name str) str {
+        if name.ends_with(".so") {
+            return fs.Path(root).cat("dist").cat(name).to_str()
+        }
         return fs.Path(dist).cat(name).to_str()
     }
 

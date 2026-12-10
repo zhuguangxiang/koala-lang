@@ -1,4 +1,5 @@
 build/
+libs/*/dist/
 *.pdf
 .ccls-cache/
 *.out

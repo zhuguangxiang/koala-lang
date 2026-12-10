@@ -42,7 +42,7 @@ func test_command(ws_parent str, koala_path str, ld_path str, rel str, no_jit bo
 /// passed to `koala --test` with:
 ///
 ///   KOALA_PATH      = <ws_root>/dist/:<old>
-///   LD_LIBRARY_PATH = <ws_root>/dist/<ws_name>:<old>
+///   LD_LIBRARY_PATH = <ws_root>/dist:<old>
 ///
 /// so the tests can import packages and load native `.so` files built
 /// by `wombat build`.
@@ -69,7 +69,7 @@ func run_ws_dir_tests(ws_root str, no_jit bool = false) int {
         }
     }
 
-    let lib_dir = fs.Path(dist).cat(ws_name).to_str()
+    let lib_dir = dist
     let old_lp = os.getenv("LD_LIBRARY_PATH")
     var ld_path = lib_dir
     if old_lp != nil {
@@ -178,12 +178,11 @@ pub func test_all(target str, no_jit bool = false) int {
         }
     }
 
-    // Native libraries built by `wombat build` live in
-    // `<dist>/<ws_name>/`, next to the `.klc` files. Add that
-    // directory to `LD_LIBRARY_PATH` so `link "<name>"` in a test can
+    // Native libraries built by `wombat build` live at the dist root.
+    // Add it to `LD_LIBRARY_PATH` so `link "<name>"` in a test can
     // `dlopen` the package's own `.so`.
     let ws_name = fs.Path(ws.root).name()
-    let lib_dir = fs.Path(dist).cat(ws_name).to_str()
+    let lib_dir = dist
     let old_lp = os.getenv("LD_LIBRARY_PATH")
     var ld_path = lib_dir
     if old_lp != nil {
