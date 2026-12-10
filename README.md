@@ -147,7 +147,7 @@ func main() {
 **Performance & implementation**
 - Compact **register‑based bytecode**, primitives live in registers with no heap boxing.
 - A real optimizing compiler: **SSA IR**, SCCP / LVN / DCE / constant‑copy propagation / CFG cleanup, instruction selection, **linear‑scan register allocation**, tail‑call optimization and inlining.
-- **Drop Bear**, a baseline x86‑64 JIT (v1): hot integer/float/bool functions compile to native code, **up to ~9× over the interpreter** and already beats LuaJIT on several benchmarks.
+- **Drop Bear**, a baseline x86‑64 JIT (v1): hot integer/float/bool functions compile to native code, **up to ~13× over the interpreter** and already beats LuaJIT and Go on several benchmarks.
 - Pure C23, **zero external dependencies**, hackable and easy to extend.
 
 ## Quick start
@@ -160,7 +160,15 @@ cd koala-lang
 ./build-release.sh          # or ./build-debug.sh
 ```
 
-This produces the `koala` driver (and the `koalac` compiler).
+This produces the `koala` driver and the `koalac` compiler in `build/release/bin`. The standard
+library and **wombat** (itself written in Koala) need one more step:
+
+```bash
+./bootstrap.sh              # build std and the packages wombat needs
+```
+
+`./release.sh` does all of the above and packs a relocatable toolchain (`koala`, `koalac`,
+`wombat`, libraries) into `build/koala-<version>-<os>-<arch>.tar.gz`.
 
 ```bash
 ./koala bench/sum.kl        # run a source file directly
@@ -178,7 +186,7 @@ for i in range(1, 6) {
 
 ## Build & packages with wombat
 
-**wombat** is Koala's build system and package manager — written in Koala itself, and installed alongside `koala`. A workspace (`__ws__.toml`) groups packages (`__pkg__.toml`); the standard library and the official libraries are built this way.
+**wombat** is Koala's build system and package manager — written in Koala itself and built alongside `koala` by `./bootstrap.sh` / `./release.sh`. A workspace (`__ws__.toml`) groups packages (`__pkg__.toml`); the standard library and the official libraries are built this way.
 
 ```bash
 wombat new myapp          # create a workspace (or a package inside one)
@@ -195,39 +203,45 @@ Run `wombat help <command>` for details. See the [wombat API reference](docs/std
 
 ## Performance
 
-**Koala vs LuaJIT vs Lua 5.4** — hyperfine (mean ms, lower is better), release build. `JIT` = Drop Bear baseline JIT (v1, with the write-back register cache); `int` = bare interpreter. Koala runs with `++ --recursive-self-inline --domtree --unroll`; regenerate the table with `./bench-table.sh`.
+**Koala vs Go vs LuaJIT vs Lua 5.4** — hyperfine (mean ms, lower is better), release build. `JIT` = Drop Bear baseline JIT (v1, with the write-back register cache); `int` = bare interpreter. Koala runs with `++ --recursive-self-inline --domtree --unroll`; `Go` is the `go build` binary of `bench/go/<bench>.go` (Go 1.26, AOT). Regenerate the table with `./bench-table.sh`.
 
-| Benchmark   | Koala JIT | Koala int | LuaJIT JIT | LuaJIT int | Lua 5.4 |
-| ----------- | --------: | --------: | ---------: | ---------: | ------: |
-| **fib** ⚡  | **274**   | 1256      | 694        | 3257       | 4128    |
-| tak         | **137**   | 562       | 147        | 348        | 572     |
-| loop-sum    | **31**    | 269       | 47         | 247        | 296     |
-| float_arith | 52        | 268       | **47**     | 332        | 559     |
-| logic_chain | 432       | 1260      | **343**    | 1237       | 1867    |
-| float_logic | 81        | 713       | **65**     | 577        | 709     |
-| sum         | 75        | 584       | **47**     | 957        | 1059    |
-| ack         | 251       | 705       | **80**     | 381        | 539     |
-| shuffle     | 71        | 351       | **20**     | 471        | 654     |
+| Benchmark   | Koala JIT | Koala int | Go        | LuaJIT JIT | LuaJIT int | Lua 5.4 |
+| ----------- | --------: | --------: | --------: | ---------: | ---------: | ------: |
+| **fib** ⚡  | **289**   | 1296      | 347       | 696        | 3220       | 4133    |
+| tak         | 83        | 342       | **52**    | 148        | 348        | 565     |
+| loop-sum    | 29        | 264       | **25**    | 43         | 248        | 297     |
+| float_arith | 51        | 274       | 47        | **44**     | 330        | 546     |
+| logic_chain | 434       | 1265      | **146**   | 339        | 1214       | 1968    |
+| float_logic | 78        | 720       | 70        | **62**     | 566        | 713     |
+| sum         | 31        | 412       | **25**    | 44         | 949        | 1062    |
+| ack         | 93        | 357       | 191       | **82**     | 381        | 547     |
+| shuffle     | 20        | 129       | **11**    | 20         | 461        | 666     |
+
+`sum` and `shuffle` are tail-recursive in Koala and Lua (both apply tail-call optimization); the Go versions are the equivalent iterative loops, since Go has no tail calls.
 
 ⚡ **fib** is run with `--recursive-self-inline` (the compiler inlines the two self-recursive
-calls, then the JIT compiles the flattened body): **274 ms, 2.5× faster than LuaJIT**. Without
-that flag fib is 797 ms (~0.86× of LuaJIT). The recursive-inline + JIT combo is where
-static typing pays off most.
+calls, then the JIT compiles the flattened body): **289 ms, 2.4× faster than LuaJIT and 1.2×
+faster than Go**. Without that flag fib is ~1.0 s (~0.7× of LuaJIT). The recursive-inline + JIT
+combo is where static typing pays off most.
 
 **loop-sum** is partially unrolled (`--unroll`, factor 4) and its loop body runs entirely in
 machine registers thanks to the JIT's write-back register cache (values are written back to the
-VM frame only at observable points such as calls and `ret`): **31 ms, 1.5× faster than LuaJIT**.
+VM frame only at observable points such as calls and `ret`): **29 ms, 1.5× faster than LuaJIT**,
+within ~15% of Go.
 
 Bitwise benchmarks use Lua 5.4 integer syntax that LuaJIT (5.1-based) cannot parse, so they
-compare against Lua 5.4 only — Koala JIT wins big: `test_bitwise` 138 ms vs 1150 ms (**8.3×**),
-`test_arith` 483 ms vs 1752 ms (**3.6×**).
+compare against Lua 5.4 only — Koala JIT wins big: `test_bitwise` 135 ms vs 1137 ms (**8.4×**),
+`test_arith` 473 ms vs 1746 ms (**3.7×**).
 
-**Takeaways.** Drop Bear v1 speeds Koala up **3–9× over its own interpreter**. Against LuaJIT's
-JIT it already wins on `tak`, `loop-sum` and `fib` (with recursive inlining), is close on
-`float_arith`, and trails on call-heavy (`ack`, `shuffle`), tail-recursive (`sum`) and
-`idiv`/branch-heavy (`logic_chain`) code — exactly what the next tier (Yowie: unboxing,
-cross-call register allocation, cheaper calls) targets. Static typing is free ammunition: type
-specialization, devirtualization and bounds-check elimination need no guessing and no guards.
+**Takeaways.** Drop Bear v1 speeds Koala up **3–13× over its own interpreter**. Against LuaJIT's
+JIT it wins on `fib`, `tak`, `loop-sum`, `sum` and `shuffle` (tie), and is within ~1.3× on the rest.
+Against Go's AOT compiler — the same statically-typed, GC-free workload — the Koala JIT wins on
+`fib` (1.2×) and `ack` (2.1×), is close on `tak`, `loop-sum`, `sum` and the float loops (within
+1.1–1.6×), and trails on branch-heavy code (`logic_chain` 3.0×, `shuffle` 1.8×) — exactly what the
+next tier (Yowie: unboxing, cross-call register allocation, cheaper calls) targets. Static typing
+is free ammunition: type specialization, devirtualization and bounds-check elimination need no
+guessing and no guards. Coroutine switch / memory numbers and the allocation-heavy (`map`, `str`)
+benchmarks against Go are in [`docs/koala_co_perf.md`](docs/koala_co_perf.md).
 
 ### Built‑in benchmarking (`@bench`)
 
@@ -268,8 +282,8 @@ The JIT family is named after Australian fauna, following `koala` (the language)
 
 ## Ecosystem
 
-- **Standard library** (`std`): `io`, `fs`, `os`, `sys`, `time`, `socket`, `collections`, and the `ut` test framework.
-- **Official libraries** (`koala`): `json`, `http`, `tls`, `redis`, `sqlite3`, `crypto`, `re`, `csv`, `datetime`, `gzip`, `zipfile`, `tarfile`, `base64`, `uuid`, `log`, `cli`, `openai`, `sse`, and more.
+- **Standard library** (`std`): `builtin` (the language core, declared in readable source), `prelude`, `io`, `fs`, `os`, `sys`, `gc`, `co` (tasks, groups, mutexes), and the `ut` test framework.
+- **Official libraries** (`koala`): `argparse`, `base64`, `binary`, `collections`, `crypto`, `csv`, `datetime`, `gzip`, `http`, `itertools`, `json`, `logging`, `math`, `random`, `re`, `readline`, `shlex`, `socket`, `sqlite3`, `sse`, `tarfile`, `time`, `tls`, `toml`, `uuid`, `wombat`, `zipfile`, `zlib`.
 - **Native extensions**: a small C FFI lets you bind native libraries with `@native` / `@intrinsic`.
 
 ## Documentation
@@ -277,11 +291,13 @@ The JIT family is named after Australian fauna, following `koala` (the language)
 - [Koala Language Manual](docs/Koala_Language_Manual.md) — complete language reference
 - [Design Overview](docs/Koala_Design_Overview.md) — design decisions and rationale
 - [JIT Design (Drop Bear)](src/jit/DESIGN.md) — baseline JIT internals and roadmap
-- [Standard Builtin API](docs/std_builtin_api.md) — generated `std/builtin` API reference
+- [Standard Builtin API](docs/std_builtin_api.md) — generated `std/builtin` API reference; the other packages have generated references too (`docs/std_*_api.md`, `docs/koala_*_api.md`)
+- [Concurrency Plan](docs/Koala_Concurrency_Plan.md) ([中文](docs/Koala_Concurrency_Plan_zh.md)) — fibers, the M:N scheduler and the GC roadmap
+- [Concurrency & performance report vs Go](docs/koala_co_perf.md) — coroutine switch / memory and compute benchmarks against Go (中文)
 
 ## Status & roadmap
 
-Koala is young and under active development. The language core, optimizing compiler, baseline JIT and a broad standard/library ecosystem are working and tested. The **semi‑automatic memory management** model (deterministic `free` + a standby collector) is the announced design target and is **not yet enabled**.
+Koala is young and under active development. The language core, optimizing compiler, baseline JIT, an M:N concurrency runtime (`std/co`: `spawn`, `Task`, `Group`, `Mutex`) and a broad standard/library ecosystem are working and tested. A tracing garbage collector is always on today (`std/gc`); the **semi‑automatic memory management** model (deterministic `free` + a standby collector) is the announced design target and is **not yet enabled**.
 
 On the roadmap:
 
@@ -289,7 +305,7 @@ On the roadmap:
 - Semi‑automatic memory management (compiler‑inserted `free`, escape analysis, standby CMS collector)
 - Closure capture of locals and `self`
 - **Bunyip** JIT v3 — inline caches, hot inlining, AOT compilation
-- Concurrency API surface over the VM's green‑thread scheduler
+- Concurrency beyond `std/co` — channels, I/O integration, incremental GC and multi‑core isolates (see the [concurrency plan](docs/Koala_Concurrency_Plan.md))
 
 ## Contributing
 

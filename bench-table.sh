@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Koala vs LuaJIT vs Lua benchmark table (hyperfine mean, ms).
+# Koala vs Go vs LuaJIT vs Lua benchmark table (hyperfine mean, ms).
 #
 # usage: ./bench-table.sh [bench ...]      e.g. ./bench-table.sh fib tak
 #   BUILD=build/debug ./bench-table.sh      use another koala build (default build/release)
 #   RUNS=10 WARMUP=3 ./bench-table.sh       hyperfine runs / warmup
 #
 # koala runs with all the optimizations: inline (default), recursive-self-inline, domtree, unroll.
+# The Go column is the `go build` binary of bench/go/<bench>.go (`-' becomes `_',
+# e.g. loop-sum -> loop_sum.go); a bench without that file shows `-'.
 # The table is printed and written to bench-table.md.
 
 set -e
@@ -17,8 +19,10 @@ RUNS=${RUNS:-10}
 WARMUP=${WARMUP:-3}
 KOALA_OPTS=${KOALA_OPTS:-"--domtree --unroll --recursive-self-inline --strip-lineinfo"}
 
-# koala spawns koalac from PATH: use the koalac of the same build
+# koala spawns koalac from PATH and loads libkoala.so: use the ones of the same
+# build (LD_LIBRARY_PATH is searched before the binary's RUNPATH).
 export PATH="$PWD/$BUILD/bin:$PATH"
+export LD_LIBRARY_PATH="$PWD/$BUILD/lib:$LD_LIBRARY_PATH"
 [ "$(command -v koalac)" = "$PWD/$BUILD/bin/koalac" ] || { echo "koalac not found in $BUILD/bin" >&2; exit 1; }
 
 BENCHES=("$@")
@@ -27,11 +31,21 @@ BENCHES=("$@")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# mean in ms of a command
+# rounded mean in ms of a command, `-` if it fails
 measure() {
-    hyperfine --warmup "$WARMUP" --min-runs "$RUNS" -N --style none \
-        --export-json "$tmp/r.json" "$1" >/dev/null 2>&1 || { echo "-"; return; }
-    python3 -c "import json;print(round(json.load(open('$tmp/r.json'))['results'][0]['mean']*1000))"
+    local mean
+    mean=$(hyperfine --warmup "$WARMUP" --min-runs "$RUNS" -N --style basic --time-unit millisecond \
+        "$1" 2>/dev/null | grep 'Time (mean' | grep -oE '[0-9.]+' | head -1)
+    if [ -n "$mean" ]; then awk -v m="$mean" 'BEGIN { printf "%.0f", m }'; else echo "-"; fi
+}
+
+# build the Go analogue of a bench into tmp and print the binary; nothing if there is no such file
+go_bin() {
+    local g=${1//-/_}
+    if [ -f "bench/go/$g.go" ]; then
+        mkdir -p "$tmp/go"
+        go build -o "$tmp/go/$g" "bench/go/$g.go" && echo "$tmp/go/$g" || echo "warning: cannot build bench/go/$g.go" >&2
+    fi
 }
 
 # the optimized koala (JIT and interpreter) prints the same as the koala without the optimizations
@@ -46,28 +60,34 @@ check() {
 
 out=bench-table.md
 {
-    echo "koala: $BUILD, ++ $KOALA_OPTS; mean of >= $RUNS runs (ms)"
+    echo "koala: $BUILD, ++ $KOALA_OPTS; go: $(go version 2>/dev/null | cut -d' ' -f3); mean of >= $RUNS runs (ms)"
     echo
-    echo "| bench | koala JIT | koala 解释 | luajit JIT | luajit 解释 | lua5.4 | koala JIT 加速 | vs luajit JIT |"
-    echo "|---|---|---|---|---|---|---|---|"
+    echo "| bench | koala JIT | koala 解释 | go | luajit JIT | luajit 解释 | lua5.4 | koala JIT 加速 | vs luajit JIT | vs go |"
+    echo "|---|---|---|---|---|---|---|---|---|---|"
 } | tee "$out"
 
 for b in "${BENCHES[@]}"; do
     check "$b"
     kj=$(KOALA_JIT=1 measure "koala bench/$b.kl ++ $KOALA_OPTS")
     ki=$(KOALA_JIT=0 measure "koala bench/$b.kl ++ $KOALA_OPTS")
+    gb=$(go_bin "$b" || true)
+    go='-'
+    if [ -n "$gb" ]; then go=$(measure "$gb"); fi
     lj=$(measure "luajit bench/$b.lua")
     li=$(measure "luajit -joff bench/$b.lua")
     l5=$(measure "lua5.4 bench/$b.lua")
-    python3 - "$b" "$kj" "$ki" "$lj" "$li" "$l5" <<'EOF' | tee -a "$out"
-import sys
-b, kj, ki, lj, li, l5 = sys.argv[1:]
-def f(x): return float(x) if x != '-' else None
-KJ, KI, LJ = f(kj), f(ki), f(lj)
-speed = f"{KI / KJ:.1f}×" if KJ and KI else '-'
-if not KJ or not LJ: vs = '-'
-elif KJ <= LJ: vs = f"koala 胜 {LJ / KJ:.2f}× 🏆"
-else: vs = f"luajit {KJ / LJ:.2f}×"
-print(f"| {b} | {kj} | {ki} | {lj} | {li} | {l5} | {speed} | {vs} |")
-EOF
+    # speed = interpreter / JIT; vs luajit JIT and vs go, from the JIT column
+    awk -v b="$b" -v kj="$kj" -v ki="$ki" -v go="$go" -v lj="$lj" -v li="$li" -v l5="$l5" 'BEGIN {
+        speed = "-"; vsj = "-"; vsg = "-"
+        if (kj != "-" && ki != "-") speed = sprintf("%.1f×", ki / kj)
+        if (kj != "-" && lj != "-") {
+            if (kj <= lj) vsj = "koala 胜 " sprintf("%.2f", lj / kj) "× 🏆"
+            else vsj = "luajit " sprintf("%.2f", kj / lj) "×"
+        }
+        if (kj != "-" && go != "-") {
+            if (kj <= go) vsg = "koala 胜 " sprintf("%.2f", go / kj) "× 🏆"
+            else vsg = "go " sprintf("%.2f", kj / go) "×"
+        }
+        printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", b, kj, ki, go, lj, li, l5, speed, vsj, vsg
+    }' | tee -a "$out"
 done
