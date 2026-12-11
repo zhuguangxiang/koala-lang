@@ -38,6 +38,7 @@ common_utest(heap)
 common_utest(utf8)
 common_utest(dominance)
 common_utest(gvn)
+common_utest(koalapath)
 
 add_executable(test_wsdeque test_wsdeque.c)
 target_link_libraries(test_wsdeque koala_common pthread m)

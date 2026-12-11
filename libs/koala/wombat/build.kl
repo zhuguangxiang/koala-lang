@@ -477,6 +477,13 @@ func check_natives(pkg Package, ws Workspace, output_dir str) int {
     } else {
         search.append(fs.Path(ws.root).cat(pkg.dir_name).cat("native").to_str())
     }
+
+    // The runtime shipped with the toolchain, <prefix>/lib/libkoala.so
+    let runtime = toolchain_runtime_lib()
+    if runtime != nil {
+        search.append(fs.Path(runtime).parent().to_str())
+    }
+
     search.append("/usr/lib")
     search.append("/usr/local/lib")
     search.append("/lib")
@@ -512,13 +519,16 @@ func check_natives(pkg Package, ws Workspace, output_dir str) int {
     return 0
 }
 
-/// The public header directories of the installed Koala toolchain.
-///
-/// The prefix is derived from the `koala` executable in PATH:
-/// `<prefix>/bin/koala` -> `<prefix>/include/koala/{common,runtime}`.
-/// Native packages therefore depend on the installation, never on a
-/// compiler checkout. Returns nil when koala cannot be found.
-func toolchain_includes() list[str]? {
+/// Prefix of the installed toolchain, derived from the `koala` executable
+/// in PATH (`<prefix>/bin/koala`). Resolved once per process: `command -v`
+/// spawns a shell, and natives ask for it per package. nil when koala
+/// cannot be found.
+var tc_prefix str? = nil
+var tc_prefix_resolved = false
+
+func toolchain_prefix() str? {
+    if tc_prefix_resolved { return tc_prefix }
+    tc_prefix_resolved = true
     let res = os.output("sh", ["-c", "command -v koala"])
     if res == nil { return nil }
     let (code, out, _) = res
@@ -527,10 +537,20 @@ func toolchain_includes() list[str]? {
     if bin.empty() { return nil }
     let real = fs.real_path(bin)
     if real == nil { return nil }
-    let prefix = real.parent().parent()
+    tc_prefix = real.parent().parent().to_str()
+    return tc_prefix
+}
+
+/// The public header directories of the installed Koala toolchain,
+/// `<prefix>/include/koala/{common,runtime}`. Native packages therefore
+/// depend on the installation, never on a compiler checkout.
+/// Returns nil when koala cannot be found.
+func toolchain_includes() list[str]? {
+    let prefix = toolchain_prefix()
+    if prefix == nil { return nil }
     var dirs = list[str]()
-    dirs.append(prefix.cat("include/koala/common").to_str())
-    dirs.append(prefix.cat("include/koala/runtime").to_str())
+    dirs.append(fs.Path(prefix).cat("include/koala/common").to_str())
+    dirs.append(fs.Path(prefix).cat("include/koala/runtime").to_str())
     return dirs
 }
 
@@ -538,16 +558,9 @@ func toolchain_includes() list[str]? {
 /// `<prefix>/lib/libkoala.so`, located like `toolchain_includes`.
 /// Returns nil when koala cannot be found.
 func toolchain_runtime_lib() str? {
-    let res = os.output("sh", ["-c", "command -v koala"])
-    if res == nil { return nil }
-    let (code, out, _) = res
-    if code != 0 { return nil }
-    let bin = out.strip()
-    if bin.empty() { return nil }
-    let real = fs.real_path(bin)
-    if real == nil { return nil }
-    let prefix = real.parent().parent()
-    return prefix.cat("lib/libkoala.so").to_str()
+    let prefix = toolchain_prefix()
+    if prefix == nil { return nil }
+    return fs.Path(prefix).cat("lib/libkoala.so").to_str()
 }
 
 /// Build one native library.

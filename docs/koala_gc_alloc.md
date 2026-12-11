@@ -163,14 +163,14 @@ s->nfree--; p->mc.local_bytes += slot_size; p->mc.local_count++
 ### 6.3 大对象、perm、无 P 线程
 
 - 条件：`size > SMALL_MAX`，或 `kl_ts() == NULL`（线程没有绑定 M），或 `kl_ts()->p == NULL`，或者是 perm/root 分配。`kl_ts()` 返回的是线程局部指针，没有绑定 M 的线程上它是 NULL，所以要先判空再取 `p`。
-- 加 `heap_lock`，`calloc(sizeof(GCLarge) + size)`，挂到 `large_list`、`perm_list` 或 `root_list`，并对 `used_size` 原子加 `sizeof(GCLarge) + size`，和小对象按 `slot_size` 计量的口径一致，都包含头部。如果是 perm 或 root 分配，再把 `perm_size` 加上同样的字节数。需要触发 GC 时，必须先释放 `heap_lock`，再调用 `gc_collect()`。之后检查上限：`used_size` 大于 `max_size` 时触发 panic，GC 触发过的话这里读取的是 sweep 重算后的值。
+- 加 `gc.lock`，`calloc(sizeof(GCLarge) + size)`，挂到 `large_list`、`perm_list` 或 `root_list`，并对 `used_size` 原子加 `sizeof(GCLarge) + size`，和小对象按 `slot_size` 计量的口径一致，都包含头部。如果是 perm 或 root 分配，再把 `perm_size` 加上同样的字节数。需要触发 GC 时，先调用 `gc_collect()`，再加锁分配。之后检查上限：`used_size` 大于 `max_size` 时触发 panic，GC 触发过的话这里读取的是 sweep 重算后的值。
 - 这条路径频率低，加锁可以接受。
 - **无 P 线程不得在 GC 进行期间分配**：sweep 在 GC 线程上不持锁遍历 `large_list`，此时任何走大对象路径的分配都会与它竞争。`gc_alloc_block` 入口的 `ASSERT(gc.state == GC_DONE)` 在 Debug 构建下强制这条约束（与第 8 节 sweep 回调不得分配的约束同源）。
 - `gc_alloc_perm*` 在代码里约有 22 处调用，大多在启动时执行，每次一个 `calloc` 可以接受。
 
 ### 6.4 分配路径一览
 
-`gc_alloc_block` 是唯一分配入口，分流条件固定，没有运行时开关（`KOALA_GC_MALLOC` 曾短暂存在，2026-12-11 移除）：
+`gc_alloc_block` 是唯一分配入口，分流条件固定，没有运行时开关（`KOALA_GC_MALLOC` 曾短暂存在，2026-12-11 移除）。`size == 0` 先按 16B 处理：
 
 ```c
 if (age != 255 && size <= SMALL_MAX && ts && ts->p) {
@@ -182,9 +182,9 @@ if (age != 255 && size <= SMALL_MAX && ts && ts->p) {
 
 | 分配 | 路径 | 原因 |
 |---|---|---|
-| 普通对象，payload ≤ 2048B，线程有 P | **span**：64KB span 内按 32 档切槽，bump/freelist，无锁无原子 | 热路径，性能关键 |
+| 普通对象，payload ≤ 2048B，线程有 P | **span**：64KB span 内按 32 档切槽，bump/freelist，快路径无锁无原子 | 热路径，性能关键 |
 | 普通对象，payload > 2048B | **calloc** + `GCLarge`，挂 `large_list` | 槽是定长的，大对象放 arena 里内部碎片不可控；libc 处理任意尺寸，free 直接还内存，use-after-free 也能被 ASAN 检测 |
-| perm/root 块（`age == 255`），不论大小 | **calloc** + `GCLarge`，挂 `perm_list`/`root_list` | 永不回收，不需要 span 的复用机制；sweep/`gc_free` 按地址找 span 前先查 `GC_F_SMALL` 位，perm 块不在 arena 里，避免误查 |
+| perm/root 块（`age == 255`），不论大小 | **calloc** + `GCLarge`，挂 `perm_list`/`root_list` | 永不回收：放在 span 里会把整个 span 钉住，无法回收也无法 madvise；root 块还要挂在 `root_list` 上供标记阶段调用 `_mark`，而 span 槽没有 `link` |
 | 没有 P 的线程（`ts` 或 `ts->p` 为 NULL） | **calloc** | mcache 是 per-P 的，没有 P 就没有快路径可用；受 6.3 的「GC 期间不得分配」约束 |
 
 **无 P 分支是防御性兜底，当前没有常规路径命中它**：主 pthread 就是 m0（`init_threads` 里绑定 `p`），worker M 在 `kl_threads_start` 时绑定，树内也没有其他裸线程。它覆盖三种理论场景：

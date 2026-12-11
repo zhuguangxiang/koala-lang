@@ -12,6 +12,7 @@
 #include "cmd.h"
 #include "domtree.h"
 #include "isel.h"
+#include "koalapath.h"
 #include "log.h"
 #include "lsra.h"
 #include "opt.h"
@@ -73,6 +74,8 @@ static void usage(void)
         "  KOALA_HOME  Koala installation directory.\n"
         "              Used as the default package search path.\n"
         "  KOALA_PATH  ':' separated list of directories for searching packages.\n"
+        "              Defaults are appended: ./, <exe-dir>/../lib/ and\n"
+        "              <exe-dir>/../lib/third-packages/.\n"
         "\n");
 }
 
@@ -669,6 +672,7 @@ static int compile(ParserModule *pm)
 int main(int argc, char *argv[])
 {
     parse_command(argc, argv);
+    koala_setup_default_path();
     init_atom();
     /* no-op with NOLOG (debug/release); level by KOALAC_LOG_LEVEL */
     init_log("koalac", LOG_TRACE, NULL, 0);

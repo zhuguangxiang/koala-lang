@@ -15,76 +15,8 @@
 #include <time.h>
 #include <unistd.h>
 #include "args.h"
-#include "buffer.h"
+#include "koalapath.h"
 #include "str.h"
-
-// Append each non-empty entry of `list` (a ':'-separated search path) to `out`.
-// Empty entries — produced by leading, trailing, or duplicate ':' — are dropped.
-// Every emitted entry is guaranteed to end with '/'. Entries are separated by
-// a single ':' in the output; if `out` is already non-empty, a leading ':'
-// separator is inserted before the first emitted entry.
-static void append_normalized_path_list(Buffer *out, const char *list)
-{
-    if (!list) return;
-
-    size_t ulen = strlen(list);
-    size_t i = 0;
-    while (i <= ulen) {
-        size_t j = i;
-        while (j < ulen && list[j] != ':') j++;
-        if (j > i) {
-            if (out->len > 0) buf_write_char(out, ':');
-            buf_write_nstr(out, list + i, (int)(j - i));
-            if (list[j - 1] != '/') buf_write_char(out, '/');
-        }
-        if (j >= ulen) break;
-        i = j + 1;
-    }
-}
-
-static void setup_default_koala_path(void)
-{
-    // Resolve executable directory: /proc/self/exe -> <prefix>/bin
-    BUF(exe);
-    buf_reserve(&exe, PATH_MAX);
-    ssize_t n = readlink("/proc/self/exe", BUF_STR(exe), PATH_MAX - 1);
-    if (n <= 0) {
-        FINI_BUF(exe);
-        return;
-    }
-    BUF_STR(exe)[n] = '\0';
-    exe.len = (int)n;
-
-    char *slash = strrchr(BUF_STR(exe), '/');
-    if (!slash) {
-        FINI_BUF(exe);
-        return;
-    }
-    *slash = '\0';
-    exe.len = (int)(slash - BUF_STR(exe));
-
-    // Order: user KOALA_PATH > current dir > derived default lib.
-    BUF(path);
-    append_normalized_path_list(&path, getenv("KOALA_PATH"));
-
-    if (BUF_LEN(path) > 0) buf_write_char(&path, ':');
-    buf_write_str(&path, "./");
-
-    // Standard library sits next to libkoala.so in <prefix>/lib; third-party
-    // packages live in <prefix>/lib/third-packages (Python-like layout).
-    buf_write_char(&path, ':');
-    buf_write_str(&path, BUF_STR(exe));
-    buf_write_str(&path, "/../lib/");
-
-    buf_write_char(&path, ':');
-    buf_write_str(&path, BUF_STR(exe));
-    buf_write_str(&path, "/../lib/third-packages/");
-
-    FINI_BUF(exe);
-
-    setenv("KOALA_PATH", BUF_STR(path), 1);
-    FINI_BUF(path);
-}
 
 static int run_cmd(char *argv[])
 {
@@ -417,7 +349,7 @@ static int koala_main(KoalaOptions *opt)
 
 int main(int argc, char *argv[])
 {
-    setup_default_koala_path();
+    koala_setup_default_path();
 
     int rc = -1;
 

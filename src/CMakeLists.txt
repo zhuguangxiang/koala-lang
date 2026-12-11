@@ -78,7 +78,8 @@ set(COMMON_SOURCES
     common/gvn_dvnt.c
     common/gvn_rpo.c
     common/utf8.c
-    common/klc.c)
+    common/klc.c
+    common/koalapath.c)
 
 add_library(koala_common STATIC ${COMMON_SOURCES})
 set_target_properties(koala_common PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -192,6 +193,7 @@ install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/common
     PATTERN "codebuffer.h" EXCLUDE
     PATTERN "dominance.h" EXCLUDE
     PATTERN "gvn.h" EXCLUDE
+    PATTERN "koalapath.h" EXCLUDE
     PATTERN "queue.h" EXCLUDE)
 
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/runtime

@@ -63,6 +63,8 @@ static void print_usage(const char *prog)
         "  KOALA_HOME  Koala installation directory.\n"
         "              Used as the default package search path.\n"
         "  KOALA_PATH  ':' separated list of directories for searching packages.\n"
+        "              Defaults are appended: ./, <exe-dir>/../lib/ and\n"
+        "              <exe-dir>/../lib/third-packages/.\n"
         "\n");
 }
 

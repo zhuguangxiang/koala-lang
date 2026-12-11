@@ -49,10 +49,12 @@ cp -r "$ROOT/include/common" "$ROOT/include/runtime" "$PREFIX/include/koala/"
 rm -f "$PREFIX/include/koala/common/codebuffer.h" \
       "$PREFIX/include/koala/common/dominance.h" \
       "$PREFIX/include/koala/common/gvn.h" \
+      "$PREFIX/include/koala/common/koalapath.h" \
       "$PREFIX/include/koala/common/queue.h"
 
 # 4. Build every package with the assembled toolchain.
-# PATH is the only variable set: bin/koala locates ../lib relative to itself.
+# PATH points at the assembled bin, KOALA_PATH at the freshly built dists;
+# bin/koala also locates ../lib relative to itself.
 export PATH="$PREFIX/bin:$PATH"
 export KOALA_PATH="$ROOT/libs/std/dist:$ROOT/libs/koala/dist"
 (cd "$ROOT/libs" && wombat build std && wombat build koala)
@@ -70,6 +72,15 @@ if readelf -d "$PREFIX/bin/koala" | grep -E 'RPATH|RUNPATH' | grep -qE '(\[|:) /
     exit 1
 fi
 (cd / && env -u LD_LIBRARY_PATH -u KOALA_PATH "$PREFIX/bin/koala" -e 'print("release check ok")')
+
+# koalac is run on its own too: it must find the standard library without
+# KOALA_PATH and outside the source tree, like koala does. The compiled
+# .klc is then executed, so the check covers the whole pipeline.
+CHECK="$(mktemp -d)"
+trap 'rm -rf "$CHECK"' EXIT
+printf 'import "koala/json"\nfunc main() {\n    print("koalac check ok")\n}\n' > "$CHECK/check.kl"
+(cd "$CHECK" && env -u KOALA_PATH "$PREFIX/bin/koalac" --cgen --write-klc check.kl -o check.klc)
+(cd "$CHECK" && env -u KOALA_PATH "$PREFIX/bin/koala" check.klc)
 
 wombat --version
 (cd "$ROOT/libs" && wombat test std && wombat test koala)
