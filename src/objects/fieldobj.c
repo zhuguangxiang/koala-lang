@@ -22,7 +22,7 @@ static TValue _field_str(TValue *self, TValue *args, int nargs)
 }
 
 static MethodDef field_methods[] = {
-    { "__str__", _field_str },
+    { "to_str", _field_str },
     { NULL },
 };
 

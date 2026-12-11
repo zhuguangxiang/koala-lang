@@ -611,7 +611,7 @@ static void proc_init(Processor *p, int id)
     memset(p, 0, sizeof(*p));
     p->id = id;
     wsdq_init(&p->runq, 64);
-    gc_local_init(&p->gcl, id);
+    gc_mcache_init(&p->mc, id);
 }
 
 void kl_procs_init(int n)

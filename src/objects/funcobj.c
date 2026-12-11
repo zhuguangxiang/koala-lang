@@ -18,6 +18,21 @@ static TValue _function_fmt(TValue *self, TValue *args, int nargs);
  |  Koala Code type definition                                               |
  +---------------------------------------------------------------------------*/
 
+/* textual form of a code function, appended to the formatter's buffer */
+static void code_fmt(Buffer *buf, CodeObject *co)
+{
+    Object *owner = co->owner;
+    if (!owner) {
+        buf_write_fmt(buf, "<function(code) '%s'>", co->cs.name);
+    } else if (IS_MODULE(owner)) {
+        ModuleObject *m = (ModuleObject *)owner;
+        buf_write_fmt(buf, "<function(code) '%s' in module '%s'>", co->cs.name, m->path);
+    } else {
+        TypeObject *tp = (TypeObject *)owner;
+        buf_write_fmt(buf, "<method(code) '%s' of class '%s'>", co->cs.name, tp->name);
+    }
+}
+
 static TValue _code_str(TValue *self, TValue *args, int nargs)
 {
     Object *obj = to_obj(self);
@@ -41,7 +56,7 @@ static TValue _code_str(TValue *self, TValue *args, int nargs)
 }
 
 static MethodDef code_methods[] = {
-    { "__str__", _code_str },
+    { "to_str", _code_str },
     { "fmt", _function_fmt },
     { NULL },
 };
@@ -73,6 +88,21 @@ Object *kl_new_code(char *name, Object *owner)
  |  C-Func type definition                                                   |
  +---------------------------------------------------------------------------*/
 
+/* textual form of a native function, appended to the formatter's buffer */
+static void cfunc_fmt(Buffer *buf, CFuncObject *fo)
+{
+    Object *owner = fo->owner;
+    if (!owner) {
+        buf_write_fmt(buf, "<function(native) '%s'>", fo->name);
+    } else if (IS_MODULE(owner)) {
+        ModuleObject *m = (ModuleObject *)owner;
+        buf_write_fmt(buf, "<function(native) '%s' in module '%s'>", fo->name, m->path);
+    } else {
+        TypeObject *tp = (TypeObject *)owner;
+        buf_write_fmt(buf, "<method(native) '%s' of class '%s'>", fo->name, tp->name);
+    }
+}
+
 static TValue _cfunc_str(TValue *self, TValue *args, int nargs)
 {
     Object *obj = to_obj(self);
@@ -96,7 +126,7 @@ static TValue _cfunc_str(TValue *self, TValue *args, int nargs)
 }
 
 static MethodDef cfunc_methods[] = {
-    { "__str__", _cfunc_str },
+    { "to_str", _cfunc_str },
     { "fmt", _function_fmt },
     { NULL },
 };
@@ -129,10 +159,15 @@ static TValue _function_fmt(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 1);
     Formatter *fmt = kl_arg_obj_as(0, fmt_type);
-    TValue text = IS_CODE(to_obj(self)) ? _code_str(self, NULL, 0) : _cfunc_str(self, NULL, 0);
-    Object *str = to_obj(&text);
-    kl_fmt_write_str(fmt, STR_BUF(str), STR_LEN(str));
-    kl_free_str(str);
+    Object *obj = to_obj(self);
+
+    /* written into the formatter's buffer: no str object is made */
+    if (IS_CODE(obj)) {
+        code_fmt(&fmt->buf, (CodeObject *)obj);
+    } else {
+        ASSERT(IS_CFUNC(obj));
+        cfunc_fmt(&fmt->buf, (CFuncObject *)obj);
+    }
     return no_value;
 }
 

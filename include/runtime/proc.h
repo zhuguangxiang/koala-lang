@@ -54,8 +54,8 @@ typedef struct _Processor {
     int id;
     /* free regions for new G */
     RegionPool regions;
-    /* GC allocation buffer */
-    GCLocal gcl;
+    /* per-P GC span cache, written by the owner only */
+    MCache mc;
     /* printed at exit with KOALA_CO_STATS */
     struct {
         uint64_t switches;

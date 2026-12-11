@@ -5,7 +5,7 @@
 
 > **已结案归档**：整条 issue 已修复或确认非问题后，将索引段移到 [`issues.done.md`](issues.done.md)，详情页移入 `issues/done/`；未完成的一律留本页。
 
-> **下一个可用编号：`156`** —— `1`–`29` 是历史编号（源自已归档删档的旧问题清单，原文见 git 历史），新条目**一律从 `50` 起顺序分配**，不与历史编号冲突。
+> **下一个可用编号：`158`** —— `1`–`29` 是历史编号（源自已归档删档的旧问题清单，原文见 git 历史），新条目**一律从 `50` 起顺序分配**，不与历史编号冲突。
 
 **格式约定**
 
@@ -491,10 +491,6 @@
 
 - [ ] 未修复（已实证）：`koalac --write-klc -o out.klc in.kl` 产物无字节码，`koala out.klc` 静默 rc=0 无输出；关键开关是 `--cgen`（非 `--fusion`）；拟 `--write-klc` 隐含 `--cgen` 或无代码时报错 → [详情](issue-148.md)
 
-## 149. GC 无 per-P 本地分配：每次 calloc + 逐块 free，GCLocal 仅登记
-
-- [ ] 已回退搁置（2026-12-09）：第 1+2 步曾实施并回归通过，但主基准 alloc_obj/alloc_list 无收益，代码已恢复原版；obj_fill 1.83× 与成本分解存档于详情，第 3 步搁置 → [详情](issue-149.md)
-
 ## 150. 协程 / JIT / GC 配置统一为 CLI 选项 + 环境变量双设置
 
 - [ ] 已盘点 19 项（JIT 8 / GC 3 / 协程线程 8）：env 齐全，CLI 仅 --no-jit 与 --fast-exit；待确认命名风格后补 17 项 CLI，优先级 CLI > env > 默认 → [详情](issue-150.md)
@@ -502,3 +498,11 @@
 ## 152. ASan lit 可能静默混载安装库：lit.site.cfg.py 烘焙的 LD_LIBRARY_PATH 失效
 
 - [ ] 已定位并绕过（重新 configure build/asan）；待讨论加固方案：lit.cfg 运行时前置 build_root/lib 或加载库路径 sanity check → [详情](issue-152.md)
+
+## 156. GC `gc_mark` 跳过 old 块、不扫描其引用：`age_threshold` < 255 时会误回收
+
+- [ ] 未修复：阈值目前固定为 255，问题不会触发；待讨论方案（去掉分代 / old 块当根 / 写屏障） → [详情](issue-156.md)
+
+## 157. `pkg1_native` 用 `%s` 打印 str：参数是子串时会多输出父字符串的内容
+
+- [ ] 未修复：`STR_BUF` 之后按 `\0` 继续读，应改为 `%.*s` + `STR_LEN` → [详情](issue-157.md)

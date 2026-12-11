@@ -7,6 +7,7 @@
 #include "common.h"
 #include "abstract.h"
 #include "tupleobj.h"
+#include "utf8.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -212,9 +213,10 @@ void __kl_format__(Formatter *fmt_obj, const char *fmt, int len, Object *args)
             TValue a = items[argi++];
             kl_fmt_clear(fmt_tmp);
             kl_call_fmt(&a, fmt_tmp);
-            Object *s = kl_fmt_result(fmt_tmp);
+            /* read from the formatter's buffer: no str object is made */
+            Buffer *tmp = &fmt_tmp->buf;
             FormatSpec spec = { 0 };
-            format_str(out, STR_BUF(s), STR_LEN(s), STR_NCHARS(s), &spec);
+            format_str(out, tmp->buf, tmp->len, (int)utf8_rune_count(tmp->buf, tmp->len), &spec);
             i += 2;
             continue;
         }
@@ -240,8 +242,9 @@ void __kl_format__(Formatter *fmt_obj, const char *fmt, int len, Object *args)
             } else { // default: fmt()
                 kl_fmt_clear(fmt_tmp);
                 kl_call_fmt(&a, fmt_tmp);
-                Object *s = kl_fmt_result(fmt_tmp);
-                format_str(out, STR_BUF(s), STR_LEN(s), STR_NCHARS(s), &spec);
+                /* read from the formatter's buffer: no str object is made */
+                Buffer *tmp = &fmt_tmp->buf;
+                format_str(out, tmp->buf, tmp->len, (int)utf8_rune_count(tmp->buf, tmp->len), &spec);
             }
 
             continue;

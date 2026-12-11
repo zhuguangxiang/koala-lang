@@ -52,7 +52,6 @@ TValue do_print(TValue *args, int nargs)
     TValue _args[] = { writer, obj_value(s) };
     TValue ret = kl_call_intf(_args, 2, 1);
     if (is_error(&ret)) {
-        kl_free_str(s);
         kl_free_formatter(fmt);
         return ret;
     }
@@ -60,12 +59,10 @@ TValue do_print(TValue *args, int nargs)
     // flush() int
     ret = kl_call_intf(&writer, 1, 2);
     if (is_error(&ret)) {
-        kl_free_str(s);
         kl_free_formatter(fmt);
         return ret;
     }
 
-    kl_free_str(s);
     kl_free_formatter(fmt);
 
     return no_value;

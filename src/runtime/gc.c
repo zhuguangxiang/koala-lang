@@ -28,10 +28,13 @@ extern "C" {
 #endif
 
 /*
- * Single-threaded, stop-the-world, tri-color mark & sweep.
+ * Multi-mutator, stop-the-world, tri-color mark & sweep.
  *
  * Every block is laid out as `GCHeader + payload`; the payload pointer is
  * returned to the caller and `(GCHeader *)ptr - 1` gets the header back.
+ * Small blocks are bump-allocated from the P's span cache (gcspan.h);
+ * large and perm blocks carry a `GCLarge` prefix that links them into the
+ * heap lists.
  */
 
 typedef enum _GCState {
@@ -47,33 +50,46 @@ typedef enum _GCColor {
     GC_COLOR_BLACK,
 } GCColor;
 
-/* keeps payload 16-byte aligned */
+/* flags of GCHeader.flags */
+#define GC_F_SMALL 1 /* a slot in an arena span; without it the block is large */
+#define GC_F_ROOT  2 /* perm block traced as a root */
+
+/* 16 bytes, keeps payload 16-byte aligned */
 typedef struct _GCHeader {
-    List link;
     uint32_t size;
     uint8_t color;
     uint8_t kind;
     /* survived collections, perm blocks are 255 */
     uint8_t age;
-    /* P whose buffer holds the block, GC_IN_HEAP once merged */
-    int16_t owner;
+    uint8_t flags;
+    uint64_t reserved;
 } __attribute__((aligned(16))) GCHeader;
 
-#define GC_IN_HEAP (-1)
+/* large and perm blocks are calloc'ed with this 32-byte prefix */
+typedef struct _GCLarge {
+    List link;
+    GCHeader hdr;
+} GCLarge;
 
 /* counters read racily by other threads (estimates), written atomically */
 #define CNT_ADD(x, n) __atomic_fetch_add(&(x), (n), __ATOMIC_RELAXED)
 #define CNT_GET(x)    __atomic_load_n(&(x), __ATOMIC_RELAXED)
+#define CNT_SET(x, n) __atomic_store_n(&(x), (n), __ATOMIC_RELAXED)
 
-_Static_assert(sizeof(GCHeader) % 16 == 0, "GCHeader must be 16-byte aligned");
+_Static_assert(sizeof(GCHeader) == 16, "GCHeader must be 16 bytes");
+_Static_assert(sizeof(GCLarge) == 32, "GCLarge must be 32 bytes");
 
 #define GC_HEADER(ptr) ((GCHeader *)(ptr) - 1)
+#define GC_LARGE(hdr)  ((GCLarge *)((char *)(hdr) - sizeof(List)))
 
 /* max of used_size, set by KOALA_GC_MAX, e.g. 512M, 2G */
 #define GC_DEFAULT_MAX_SIZE ((size_t)1 << 30)
 
-/* first trigger; later twice the live size after the last collection */
+/* first-trigger floor; the minimum grows with P, see gc_min_trigger */
 #define GC_MIN_TRIGGER ((size_t)8 << 20)
+
+/* keep at least this many bytes of empty spans mapped before madvise */
+#define GC_EMPTY_KEEP_MIN ((size_t)4 << 20)
 
 /* every global of the collector */
 typedef struct _GCHeap {
@@ -84,23 +100,27 @@ typedef struct _GCHeap {
      */
     uint8_t age_threshold;
 
-    /* block lists, merged blocks only (blocks still in a P's GCLocal are not
-     * here):
-     *   normal_list: ordinary blocks, swept when unreachable;
-     *   perm_list:   permanent blocks, never swept;
-     *   root_list:   permanent blocks whose _mark is called as a root
+    /* block lists, every block has a GCLarge prefix:
+     *   large_list: ordinary blocks, swept when unreachable;
+     *   perm_list:  permanent blocks, never swept;
+     *   root_list:  permanent blocks whose _mark is called as a root
      */
-    List normal_list;
+    List large_list;
     List perm_list;
     List root_list;
 
-    /* number of blocks on normal_list / perm_list + root_list, buffers
-     * included once merged; atomic, read racily as estimates
+    /* span allocator of small blocks: arenas, central lists, empty pool */
+    GCSpanHeap spans;
+
+    /* normal blocks alive after the last sweep (old included), and blocks
+     * on perm_list + root_list; atomic, read racily as estimates
      */
     size_t nr_normal;
     size_t nr_perm;
+    /* bytes of perm and root blocks, headers included; guarded by gc.lock */
+    size_t perm_size;
 
-    /* bytes of merged blocks, headers included */
+    /* bytes of all blocks, headers included */
     size_t used_size;
     /* upper bound of the heap in bytes, KOALA_GC_MAX, 1G by default */
     size_t max_size;
@@ -108,7 +128,9 @@ typedef struct _GCHeap {
      * reset after each collection to twice the live bytes, at most max_size
      */
     size_t trigger;
-    /* blocks allocated minus blocks freed since the last collection */
+    /* normal blocks allocated since the last collection, perm/root excluded;
+     * freed ones are accounted by the sweep clearing this
+     */
     int64_t count;
 
     /* gray objects waiting to be scanned, used by the GC thread only */
@@ -155,7 +177,7 @@ typedef struct _GCHeap {
 static GCHeap gc = {
     .state = GC_DONE,
     .age_threshold = 255,
-    .normal_list = LIST_INIT(gc.normal_list),
+    .large_list = LIST_INIT(gc.large_list),
     .perm_list = LIST_INIT(gc.perm_list),
     .root_list = LIST_INIT(gc.root_list),
     .max_size = GC_DEFAULT_MAX_SIZE,
@@ -178,113 +200,121 @@ static void gc_switch(GCState state)
  |   Allocation                                                              |
  +---------------------------------------------------------------------------*/
 
-/* merged into the heap once a P buffered this many bytes */
-#define GC_LOCAL_FLUSH ((int64_t)64 << 10)
+/* bytes of the heap, headers included; an estimate while mutators run */
+static size_t gc_used_total(void) { return CNT_GET(gc.used_size); }
 
-/* buffer of the current P: every allocation happens after init_threads */
-static GCLocal *gc_local(void)
-{
-    ThreadState *ts = kl_ts();
-    ASSERT(ts && ts->p);
-    return &ts->p->gcl;
-}
-
-/* Merge a P buffer into the heap: gc.lock and the buffer lock held, or every
- * mutator stopped
+/* slow path of a small allocation: hand back the current span, settle the
+ * local counters, maybe collect, then take a fresh span of the class
  */
-static void gc_local_merge(GCLocal *l)
+static GCSpan *gc_refill(Processor *p, int sc)
 {
-    if (!list_empty(&l->list)) {
-        GCHeader *hdr;
-        list_foreach(hdr, link, &l->list) hdr->owner = GC_IN_HEAP;
-        List *first = l->list.next;
-        List *last = l->list.prev;
-        List *tail = gc.normal_list.prev;
-        tail->next = first;
-        first->prev = tail;
-        last->next = &gc.normal_list;
-        gc.normal_list.prev = last;
-        init_list(&l->list);
+    MCache *mc = &p->mc;
+    if (mc->cur[sc]) {
+        gc_span_put(&gc.spans, mc->cur[sc]);
+        mc->cur[sc] = NULL;
     }
-    CNT_ADD(gc.used_size, (size_t)CNT_GET(l->used));
-    CNT_ADD(gc.nr_normal, (size_t)CNT_GET(l->nblocks));
-    CNT_ADD(gc.count, CNT_GET(l->count));
-    __atomic_store_n(&l->used, 0, __ATOMIC_RELAXED);
-    __atomic_store_n(&l->nblocks, 0, __ATOMIC_RELAXED);
-    __atomic_store_n(&l->count, 0, __ATOMIC_RELAXED);
+
+    /* settle the local counters into the heap */
+    CNT_ADD(gc.used_size, (size_t)mc->local_bytes);
+    CNT_ADD(gc.count, mc->local_count);
+    mc->local_bytes = 0;
+    mc->local_count = 0;
+
+    /* collect at the trigger (settled used); the sweep returns every span,
+     * cur[] included
+     */
+    if (CNT_GET(gc.used_size) >= gc.trigger) gc_collect();
+    if (CNT_GET(gc.used_size) > gc.max_size) {
+        panic("gc: out of memory, used %zu bytes exceeds max %zu bytes", CNT_GET(gc.used_size),
+              gc.max_size);
+    }
+
+    GCSpan *s = gc_span_get(&gc.spans, sc, p->id);
+    mc->cur[sc] = s;
+    return s;
 }
 
-/* every mutator stopped: no lock needed */
-static void gc_merge_all(void)
+/* fast path: a slot of the P's current span, no lock and no atomics */
+static void *gc_alloc_small(Processor *p, int sc, int size, uint8_t kind)
 {
-    for (int i = 0; i < kl_nprocs(); i++) gc_local_merge(&kl_proc_at(i)->gcl);
-}
+    MCache *mc = &p->mc;
+    GCSpan *s = mc->cur[sc];
+    if (!s) s = gc_refill(p, sc);
 
-/* bytes of the heap and of every P buffer; an estimate while mutators run */
-static size_t gc_used_total(void)
-{
-    int64_t n = (int64_t)CNT_GET(gc.used_size);
-    for (int i = 0; i < kl_nprocs(); i++) n += CNT_GET(kl_proc_at(i)->gcl.used);
-    return (size_t)n;
+    void *slot = gc_span_alloc_slot(s);
+    if (!slot) {
+        s = gc_refill(p, sc);
+        slot = gc_span_alloc_slot(s);
+        ASSERT(slot);
+    }
+
+    GCHeader *hdr = slot;
+    ASSERT(((uintptr_t)hdr & 15) == 0);
+    hdr->size = (uint32_t)size;
+    hdr->color = GC_COLOR_WHITE;
+    hdr->kind = kind;
+    hdr->flags = GC_F_SMALL;
+    mc->local_bytes += s->slot_size;
+    mc->local_count++;
+    log_trace("gc: alloc %p size %d kind %d small", hdr + 1, size, kind);
+    return hdr + 1;
 }
 
 static void *gc_alloc_block(int size, uint8_t kind, uint8_t age, List *list)
 {
     ASSERT(gc.state == GC_DONE);
-    size_t total = sizeof(GCHeader) + size;
-    GCLocal *l = gc_local();
+    if (size < 0) panic("gc: negative size %d", size);
+    if (size == 0) size = 16;
 
-    /* collect at the trigger */
+    /* a normal small block is a slot of the P's span */
+    ThreadState *ts = kl_ts();
+    if (age != 255 && size <= GC_SMALL_MAX && ts && ts->p) {
+        return gc_alloc_small(ts->p, gc_size_class((size_t)size), size, kind);
+    }
+
+    /* large, perm and root blocks: a GCLarge prefix, linked under gc.lock.
+     * A thread without a P lands here too; it must never allocate during a
+     * collection (the GC_DONE assert above): the sweep walks large_list
+     * without the lock.
+     */
+    size_t total = sizeof(GCLarge) + (size_t)size;
+    /* unlike the small slow path (settled used >= trigger), the incoming
+     * block counts here: a single large allocation may be huge on its own
+     */
     if (gc_used_total() + total > gc.trigger) gc_collect();
     if (gc_used_total() + total > gc.max_size) {
         panic("gc: out of memory, used %zu + %zu bytes exceeds max %zu bytes", gc_used_total(),
               total, gc.max_size);
     }
 
-    GCHeader *hdr = calloc(1, total);
-    if (!hdr) {
+    pthread_mutex_lock(&gc.lock);
+    GCLarge *lg = calloc(1, total);
+    if (!lg) {
         log_fatal("gc: calloc %zu bytes failed", total);
         abort();
     }
-    hdr->size = size;
+    GCHeader *hdr = &lg->hdr;
+    ASSERT(((uintptr_t)(hdr + 1) & 15) == 0);
+    hdr->size = (uint32_t)size;
     hdr->color = GC_COLOR_WHITE;
     hdr->kind = kind;
     hdr->age = age;
+    if (list == &gc.root_list) hdr->flags = GC_F_ROOT;
     log_trace("gc: alloc %p size %d kind %d age %d", hdr + 1, size, kind, age);
 
-    /* normal blocks: into the buffer of the P */
-    if (list == &gc.normal_list) {
-        pthread_mutex_lock(&l->lock);
-        hdr->owner = (int16_t)l->id;
-        list_push_back(&l->list, &hdr->link);
-        CNT_ADD(l->used, (int64_t)total);
-        CNT_ADD(l->nblocks, 1);
-        CNT_ADD(l->count, 1);
-        int full = CNT_GET(l->used) >= GC_LOCAL_FLUSH;
-        pthread_mutex_unlock(&l->lock);
-        if (full) {
-            /* lock order: heap, then buffer */
-            pthread_mutex_lock(&gc.lock);
-            pthread_mutex_lock(&l->lock);
-            gc_local_merge(l);
-            pthread_mutex_unlock(&l->lock);
-            pthread_mutex_unlock(&gc.lock);
-        }
-        return hdr + 1;
-    }
-
-    /* perm and root blocks: straight into the heap */
-    hdr->owner = GC_IN_HEAP;
-    pthread_mutex_lock(&gc.lock);
-    list_push_back(list, &hdr->link);
+    list_push_back(list, &lg->link);
     CNT_ADD(gc.used_size, total);
-    CNT_ADD(gc.count, 1);
-    CNT_ADD(gc.nr_perm, 1);
+    /* perm blocks are not normal: gc.count feeds gc_normal_count */
+    if (age != 255) CNT_ADD(gc.count, 1);
+    if (age == 255) {
+        CNT_ADD(gc.nr_perm, 1);
+        gc.perm_size += total;
+    }
     pthread_mutex_unlock(&gc.lock);
     return hdr + 1;
 }
 
-void *gc_alloc(int size) { return gc_alloc_block(size, GC_KIND_OBJECT, 0, &gc.normal_list); }
+void *gc_alloc(int size) { return gc_alloc_block(size, GC_KIND_OBJECT, 0, &gc.large_list); }
 
 /*
 perm blocks are never marked, scanned or freed; a root one is traced by its _mark each collection
@@ -296,10 +326,10 @@ void *gc_alloc_perm(int size, int root)
 
 TValue *gc_alloc_values(int n)
 {
-    return gc_alloc_block(n * sizeof(TValue), GC_KIND_VALUES, 0, &gc.normal_list);
+    return gc_alloc_block(n * sizeof(TValue), GC_KIND_VALUES, 0, &gc.large_list);
 }
 
-void *gc_alloc_bytes(int size) { return gc_alloc_block(size, GC_KIND_BYTES, 0, &gc.normal_list); }
+void *gc_alloc_bytes(int size) { return gc_alloc_block(size, GC_KIND_BYTES, 0, &gc.large_list); }
 
 void *gc_alloc_perm_bytes(int size)
 {
@@ -311,21 +341,10 @@ TValue *gc_alloc_perm_values(int n)
     return gc_alloc_block(n * sizeof(TValue), GC_KIND_VALUES, 255, &gc.perm_list);
 }
 
-/* Unlink and free a heap block: gc.lock held, or every mutator stopped */
-static void gc_release_block(GCHeader *hdr)
-{
-    list_remove(&hdr->link);
-    CNT_ADD(gc.used_size, -(sizeof(GCHeader) + hdr->size));
-    CNT_ADD(gc.count, -1);
-    if (hdr->age == 255) {
-        CNT_ADD(gc.nr_perm, -1);
-    } else {
-        CNT_ADD(gc.nr_normal, -1);
-    }
-    free(hdr);
-}
-
-static void gc_free_block(GCHeader *hdr)
+/* internal: no mutator frees a block, the sweep and gc_fini do;
+ * gc.lock held, or every mutator stopped
+ */
+static void gc_free(GCHeader *hdr)
 {
     log_trace("gc: free %p size %u kind %d age %d", hdr + 1, hdr->size, hdr->kind, hdr->age);
     if (hdr->kind == GC_KIND_OBJECT) {
@@ -333,38 +352,29 @@ static void gc_free_block(GCHeader *hdr)
         TypeObject *tp = OB_TYPE(obj);
         if (tp && tp->_free) tp->_free(obj);
     }
-    gc_release_block(hdr);
-}
-
-void gc_free(void *ptr)
-{
-    if (!ptr) return;
-    GCHeader *hdr = GC_HEADER(ptr);
-    ASSERT(gc.state == GC_DONE);
-    ASSERT(hdr->age != 255);
-    log_trace("gc: free (manual) %p size %u kind %d", ptr, hdr->size, hdr->kind);
-    /* in a P buffer: under that buffer's lock, unless merged meanwhile */
-    for (;;) {
-        int owner = __atomic_load_n(&hdr->owner, __ATOMIC_ACQUIRE);
-        if (owner == GC_IN_HEAP) break;
-        GCLocal *l = &kl_proc_at(owner)->gcl;
-        pthread_mutex_lock(&l->lock);
-        if (hdr->owner == owner) {
-            list_remove(&hdr->link);
-            CNT_ADD(l->used, -(int64_t)(sizeof(GCHeader) + hdr->size));
-            CNT_ADD(l->nblocks, -1);
-            CNT_ADD(l->count, -1);
-            pthread_mutex_unlock(&l->lock);
-            free(hdr);
-            return;
-        }
-        pthread_mutex_unlock(&l->lock);
+    /* a small slot goes back to its span; the sweep recomputes the totals */
+    if (hdr->flags & GC_F_SMALL) {
+        hdr->color = 0; /* FREE */
+#ifndef NDEBUG
+        /* poison the payload past the freelist next word (its first 8 bytes);
+         * the header and the next pointer must stay intact */
+        GCSpan *s = gc_span_of(hdr);
+        memset((char *)hdr + GC_SLOT_HDR + 8, 0xDB, s->slot_size - GC_SLOT_HDR - 8);
+#endif
+        gc_span_free_slot(gc_span_of(hdr), hdr);
+        return;
     }
 
-    /* in the heap */
-    pthread_mutex_lock(&gc.lock);
-    gc_release_block(hdr);
-    pthread_mutex_unlock(&gc.lock);
+    GCLarge *lg = GC_LARGE(hdr);
+    list_remove(&lg->link);
+    /* used_size and count are left alone, like for small slots: the sweep
+     * recomputes used_size and clears count, gc_fini zeroes them at the end
+     */
+    if (hdr->age == 255) {
+        CNT_ADD(gc.nr_perm, -1);
+        gc.perm_size -= sizeof(GCLarge) + hdr->size;
+    }
+    free(lg);
 }
 
 /*---------------------------------------------------------------------------+
@@ -376,6 +386,7 @@ void gc_mark(void *ptr)
     if (!ptr) return;
 
     GCHeader *hdr = GC_HEADER(ptr);
+    ASSERT(hdr->color != 0); /* marking a FREE slot is a dangling reference */
 
     if (hdr->age >= gc.age_threshold) return;
     if (hdr->color != GC_COLOR_WHITE) return;
@@ -432,9 +443,9 @@ void gc_mark_stack(KoalaState *ks)
 
 static void gc_mark_roots(void)
 {
-    GCHeader *hdr;
-    list_foreach(hdr, link, &gc.root_list) {
-        Object *obj = (Object *)(hdr + 1);
+    GCLarge *lg;
+    list_foreach(lg, link, &gc.root_list) {
+        Object *obj = (Object *)(&lg->hdr + 1);
         TypeObject *tp = OB_TYPE(obj);
         if (tp->_mark) tp->_mark(obj);
     }
@@ -471,23 +482,122 @@ static void gc_scan(void)
  |   Sweep                                                                   |
  +---------------------------------------------------------------------------*/
 
-static void gc_sweep(void)
+/* STW: give every P's held spans back to the central lists and settle the
+ * local counters; afterwards every cur[] is NULL
+ */
+static void gc_flush_mcaches(void)
 {
-    GCCycleStats *last = &gc.stats.last;
-    GCHeader *hdr, *nxt;
-    list_foreach_safe(hdr, nxt, link, &gc.normal_list) {
+    for (int i = 0; i < kl_nprocs(); i++) {
+        MCache *mc = &kl_proc_at(i)->mc;
+        for (int sc = 0; sc < GC_NUM_CLASSES; sc++) {
+            GCSpan *s = mc->cur[sc];
+            if (s) {
+                gc_span_put(&gc.spans, s);
+                mc->cur[sc] = NULL;
+            }
+        }
+        CNT_ADD(gc.used_size, (size_t)mc->local_bytes);
+        CNT_ADD(gc.count, mc->local_count);
+        mc->local_bytes = 0;
+        mc->local_count = 0;
+    }
+}
+
+/* STW: re-classify a swept span. `cur` is the list it is on now; a span that
+ * stays in the same list keeps its link, so the safe walk never revisits it.
+ * A sweep only frees slots, so a full span moves to partial or empty, never
+ * the other way round.
+ */
+static void gc_span_reclass(GCSpan *s, List *cur)
+{
+    ASSERT(s->owner == -1);
+    if (s->nfree == s->nslots) {
+        list_remove(&s->link);
+        s->bump = 0;
+        s->freelist = NULL;
+        list_push_back(&gc.spans.empty_ready, &s->link);
+        gc.spans.nempty_ready++;
+    } else if (s->nfree > 0) {
+        List *partial = &gc.spans.central[s->sizeclass].partial;
+        if (cur != partial) {
+            list_remove(&s->link);
+            list_push_back(partial, &s->link);
+        }
+    } else {
+        List *full = &gc.spans.central[s->sizeclass].full;
+        if (cur != full) {
+            list_remove(&s->link);
+            list_push_back(full, &s->link);
+        }
+    }
+}
+
+/* sweep the used slots of one span; FREE slots (color 0) are skipped */
+static void gc_sweep_span(GCSpan *s, GCCycleStats *last)
+{
+    for (uint16_t i = 0; i < s->bump; i++) {
+        GCHeader *hdr = (GCHeader *)(s->base + (size_t)i * s->slot_size);
+        if (hdr->color == 0) continue; /* FREE */
+
         /* old blocks are not marked, keep them */
         if (hdr->age >= gc.age_threshold) {
             last->old++;
+            last->old_size += s->slot_size;
             continue;
         }
 
-        size_t total = sizeof(GCHeader) + hdr->size;
+        if (hdr->color == GC_COLOR_WHITE) {
+            if (gc.hooks.on_free) gc.hooks.on_free(hdr + 1, hdr->kind, hdr->size);
+            last->freed++;
+            last->freed_size += s->slot_size;
+            gc_free(hdr);
+        } else {
+            ASSERT(hdr->color == GC_COLOR_BLACK);
+            hdr->color = GC_COLOR_WHITE;
+            if (hdr->age < 254) hdr->age++;
+            last->alive++;
+            last->alive_size += s->slot_size;
+        }
+    }
+}
+
+static void gc_sweep(void)
+{
+    GCCycleStats *last = &gc.stats.last;
+
+    /* small blocks: partial first, then full; a swept span never moves back
+     * to a list already walked, so each span is visited exactly once
+     */
+    for (int sc = 0; sc < GC_NUM_CLASSES; sc++) {
+        GCCentral *c = &gc.spans.central[sc];
+        GCSpan *s, *nxt;
+        list_foreach_safe(s, nxt, link, &c->partial) {
+            gc_sweep_span(s, last);
+            gc_span_reclass(s, &c->partial);
+        }
+        list_foreach_safe(s, nxt, link, &c->full) {
+            gc_sweep_span(s, last);
+            gc_span_reclass(s, &c->full);
+        }
+    }
+
+    /* large blocks */
+    GCLarge *lg, *nxt;
+    list_foreach_safe(lg, nxt, link, &gc.large_list) {
+        GCHeader *hdr = &lg->hdr;
+        size_t total = sizeof(GCLarge) + hdr->size;
+        /* old blocks are not marked, keep them */
+        if (hdr->age >= gc.age_threshold) {
+            last->old++;
+            last->old_size += total;
+            continue;
+        }
+
         if (hdr->color == GC_COLOR_WHITE) {
             if (gc.hooks.on_free) gc.hooks.on_free(hdr + 1, hdr->kind, hdr->size);
             last->freed++;
             last->freed_size += total;
-            gc_free_block(hdr);
+            gc_free(hdr);
         } else {
             ASSERT(hdr->color == GC_COLOR_BLACK);
             hdr->color = GC_COLOR_WHITE;
@@ -496,6 +606,11 @@ static void gc_sweep(void)
             last->alive_size += total;
         }
     }
+
+    /* recompute the totals from what survived; perm blocks never change */
+    CNT_SET(gc.used_size, last->alive_size + last->old_size + gc.perm_size);
+    CNT_SET(gc.nr_normal, last->alive + last->old);
+
     log_debug("gc: sweep, freed %zu (%zu bytes), alive %zu (%zu bytes), old %zu", last->freed,
               last->freed_size, last->alive, last->alive_size, last->old);
 }
@@ -512,13 +627,25 @@ static double gc_now_ms(void)
 }
 
 /* One collection, on the GC thread while every mutator is stopped */
+/* the minimum trigger grows with P: each P may hold up to
+ * NUM_CLASSES * SPAN_SIZE = 2MB unsettled, so a collection must not fire
+ * before that is covered
+ */
+static size_t gc_min_trigger(void)
+{
+    size_t min = (size_t)kl_nprocs() * ((size_t)2 << 20);
+    if (min < GC_MIN_TRIGGER) min = GC_MIN_TRIGGER;
+    return min;
+}
+
 static size_t gc_do_collect(void)
 {
     ASSERT(gc.state == GC_DONE);
-    /* every mutator stopped: their buffers can be merged without the lock */
-    gc_merge_all();
     memset(&gc.stats.last, 0, sizeof(gc.stats.last));
     double start = gc_now_ms();
+
+    /* every mutator is stopped: take back their spans before marking */
+    gc_flush_mcaches();
     gc_switch(GC_MARK_ROOTS);
 
     while (gc.state != GC_DONE) {
@@ -540,10 +667,29 @@ static size_t gc_do_collect(void)
         }
     }
 
+#ifndef NDEBUG
+    /* the sweep returned every span, no P holds one any more */
+    for (int i = 0; i < kl_nprocs(); i++) {
+        MCache *mc = &kl_proc_at(i)->mc;
+        for (int sc = 0; sc < GC_NUM_CLASSES; sc++) ASSERT(mc->cur[sc] == NULL);
+    }
+#endif
+
     gc.count = 0;
-    size_t next = gc.stats.last.alive_size * 2;
-    if (next < GC_MIN_TRIGGER) next = GC_MIN_TRIGGER;
+
+    /* trigger = max(min_trigger, 2 * (alive + old)), min_trigger grows with P */
+    size_t min_trigger = gc_min_trigger();
+    size_t next = (gc.stats.last.alive_size + gc.stats.last.old_size) * 2;
+    if (next < min_trigger) next = min_trigger;
     gc.trigger = next < gc.max_size ? next : gc.max_size;
+
+    /* give back empty spans beyond max(trigger/4, 4MB) of the NEW trigger to
+     * the OS; released spans read as zero and are reused only after the ready
+     * ones
+     */
+    size_t keep = gc.trigger / 4;
+    if (keep < GC_EMPTY_KEEP_MIN) keep = GC_EMPTY_KEEP_MIN;
+    gc_span_release_empty(&gc.spans, keep);
     gc.stats.last.elapsed_ms = gc_now_ms() - start;
     gc.stats.collections++;
     gc.stats.collected += gc.stats.last.freed;
@@ -732,18 +878,33 @@ size_t gc_collect(void)
     return freed;
 }
 
-int64_t gc_get_count(void)
+/* settle the calling P's local counters so a reader sees its recent small
+ * allocations; other P's stay unsettled (an estimate). A rare slow path: the
+ * owner writes its own mcache, the globals are atomic, the fast path stays
+ * lock-free.
+ */
+static void gc_settle_local(void)
 {
-    int64_t n = CNT_GET(gc.count);
-    for (int i = 0; i < kl_nprocs(); i++) n += CNT_GET(kl_proc_at(i)->gcl.count);
-    return n;
+    ThreadState *ts = kl_ts();
+    if (!ts || !ts->p) return;
+    MCache *mc = &ts->p->mc;
+    CNT_ADD(gc.used_size, (size_t)mc->local_bytes);
+    CNT_ADD(gc.count, mc->local_count);
+    mc->local_bytes = 0;
+    mc->local_count = 0;
 }
 
+int64_t gc_get_count(void)
+{
+    gc_settle_local();
+    return CNT_GET(gc.count);
+}
+
+/* survivors of the last sweep (old blocks included) plus the settled new ones */
 size_t gc_normal_count(void)
 {
-    int64_t n = (int64_t)CNT_GET(gc.nr_normal);
-    for (int i = 0; i < kl_nprocs(); i++) n += CNT_GET(kl_proc_at(i)->gcl.nblocks);
-    return (size_t)n;
+    gc_settle_local();
+    return CNT_GET(gc.nr_normal) + CNT_GET(gc.count);
 }
 
 size_t gc_perm_count(void) { return CNT_GET(gc.nr_perm); }
@@ -803,13 +964,17 @@ void gc_init(void)
 
     gc.nr_normal = 0;
     gc.nr_perm = 0;
+    gc.perm_size = 0;
     gc.count = 0;
-    gc.trigger = GC_MIN_TRIGGER < gc.max_size ? GC_MIN_TRIGGER : gc.max_size;
+    gc.used_size = 0;
+    gc.trigger = gc_min_trigger();
+    if (gc.trigger > gc.max_size) gc.trigger = gc.max_size;
     memset(&gc.stats, 0, sizeof(gc.stats));
 
-    init_list(&gc.normal_list);
+    init_list(&gc.large_list);
     init_list(&gc.perm_list);
     init_list(&gc.root_list);
+    gc_span_heap_init(&gc.spans);
     wsdq_init(&gc.gray_dq, 1024);
     gc_switch(GC_DONE);
 
@@ -828,9 +993,9 @@ void gc_init(void)
 
 static void gc_free_list(List *list)
 {
-    GCHeader *hdr, *nxt;
-    list_foreach_safe(hdr, nxt, link, list) {
-        gc_free_block(hdr);
+    GCLarge *lg, *nxt;
+    list_foreach_safe(lg, nxt, link, list) {
+        gc_free(&lg->hdr);
     }
 }
 
@@ -849,11 +1014,38 @@ void gc_fini(void)
     gc_stop();
 
     ASSERT(gc.state == GC_DONE);
-    gc_merge_all();
-    gc_free_list(&gc.normal_list);
+    gc_flush_mcaches();
+
+    /* release the internals of every live small slot; the arenas are unmapped
+     * below, so the slots themselves need no free
+     */
+    GCArena *arena, *anxt;
+    list_foreach_safe(arena, anxt, link, &gc.spans.arenas) {
+        for (int i = 1; i < GC_SPANS_PER_ARENA; i++) {
+            GCSpan *s = &arena->metas[i];
+            /* the flush above returned every span */
+            ASSERT(s->owner == -1);
+            for (uint16_t j = 0; j < s->bump; j++) {
+                GCHeader *hdr = (GCHeader *)(s->base + (size_t)j * s->slot_size);
+                if (hdr->color == 0 || hdr->kind != GC_KIND_OBJECT) continue;
+                Object *obj = (Object *)(hdr + 1);
+                TypeObject *tp = OB_TYPE(obj);
+                if (tp && tp->_free) tp->_free(obj);
+            }
+        }
+    }
+
+    gc_free_list(&gc.large_list);
     gc_free_list(&gc.perm_list);
     gc_free_list(&gc.root_list);
+    gc_span_heap_fini(&gc.spans);
     wsdq_fini(&gc.gray_dq);
+
+    gc.used_size = 0;
+    gc.count = 0;
+    gc.nr_normal = 0;
+    gc.nr_perm = 0;
+    gc.perm_size = 0;
 }
 
 #ifdef __cplusplus

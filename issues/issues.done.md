@@ -69,3 +69,6 @@
 ## 155. 单行块内 var/let 声明缺分号致解析器 NULL 解引用段错误（应报语法错误）
 
 - [x] 已修复：`local` 规则 `var_decl semi`/`let_decl semi` 两分支补 `if ($$)` NULL 防护（同 154）；缺分号报语法诊断（exit 255，不再 SIGSEGV）；新增 2 个 lit 负向用例；debug lit 698/698 + ctest 14/14 → [详情](done/issue-155.md)
+## 149. GC 无 per-P 本地分配：每次 calloc + 逐块 free，GCLocal 仅登记
+
+- [x] 第 3–5 步全部完成（2026-12-11）：span+bump（Step 4）+ empty span madvise 回收（`KOALA_GC_MALLOC` 开关曾实现后移除，一律 span 模式）；alloc_obj 纯计算 1.55×、垃圾密集并发 4–10×（≥4P 反超 Go）；debug/ASan lit 693/693、ctest 15/14 全绿 → [详情](done/issue-149.md)

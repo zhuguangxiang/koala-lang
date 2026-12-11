@@ -46,8 +46,8 @@ void kl_procs_mark(void (*mark)(void *))
 
 static void init_root(void)
 {
+    gc_mcache_init(&proc.mc, 0);
     init_list(&all_g);
-    gc_local_init(&proc.gcl, 0);
     KoalaState *ks = gc_alloc(sizeof(KoalaState));
     INIT_OBJECT_HEAD(ks, &root_type, 0);
     ks->stack_base = stack;

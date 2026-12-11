@@ -424,8 +424,6 @@ size_t kl_str_byte_offset(Object *s, int64_t ci);
 /* The character index of byte offset `offset` of the str `s`, which starts a character. */
 int64_t kl_str_char_index(Object *s, size_t offset);
 Object *kl_new_fmt_str(char *fmt, ...);
-/* free a str nothing else refers to (not a slice, nor sliced), now */
-void kl_free_str(Object *obj);
 
 /*---------------------------------------------------------------------------+
  |  Slice related                                                            |

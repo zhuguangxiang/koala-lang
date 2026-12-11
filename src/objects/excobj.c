@@ -38,7 +38,7 @@ static TValue _exc_str(TValue *self, TValue *args, int nargs)
 }
 
 static MethodDef exc_methods[] = {
-    { "__str__", _exc_str },
+    { "to_str", _exc_str },
     { NULL, NULL },
 };
 

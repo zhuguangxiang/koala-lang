@@ -62,16 +62,26 @@ if(NOT CMAKE_BUILD_TYPE STREQUAL DebugASAN)
 endif()
 
 # gc.c is compiled into the test: libkoala needs symbols of the koala binary.
-add_executable(test_gc test_gc.c ${PROJECT_SOURCE_DIR}/src/runtime/gc.c)
+add_executable(test_gc test_gc.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gc.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c)
 target_link_libraries(test_gc koala_common pthread m)
 add_test(NAME c_gc COMMAND test_gc)
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_gc)
 
 # shadow stack: native temporary roots, gc.c compiled into the test.
-add_executable(test_gc_shadowstack test_gc_shadowstack.c ${PROJECT_SOURCE_DIR}/src/runtime/gc.c)
+add_executable(test_gc_shadowstack test_gc_shadowstack.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gc.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c)
 target_link_libraries(test_gc_shadowstack koala_common pthread m)
 add_test(NAME c_gc_shadowstack COMMAND test_gc_shadowstack)
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_gc_shadowstack)
+
+# span allocator of small GC blocks, compiled into the test.
+add_executable(test_gc_span test_gc_span.c ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c)
+target_link_libraries(test_gc_span koala_common pthread m)
+add_test(NAME c_gc_span COMMAND test_gc_span)
+set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_gc_span)
 
 # fiber primitives: compiled into the test with the arch-specific sources.
 add_executable(test_fiber test_fiber.c ${KOALA_FIBER_SOURCES})
@@ -89,7 +99,8 @@ set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_fiber_deep)
 # scheduler: proc.c, gc.c and the fiber sources are compiled into the test,
 # which provides its own M (kl_ts) instead of linking the VM.
 add_executable(test_proc test_proc.c ${KOALA_PROC_SOURCES}
-    ${PROJECT_SOURCE_DIR}/src/runtime/gc.c)
+    ${PROJECT_SOURCE_DIR}/src/runtime/gc.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c)
 target_link_libraries(test_proc koala_common pthread m)
 add_test(NAME c_proc COMMAND test_proc)
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_proc)
@@ -101,7 +112,8 @@ set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_proc)
 # __asan_handle_no_return on the mmap'd scheduler stack, which ASan misreads as a
 # stack-buffer-overflow (sanitizers issue #189). -O0 avoids that inference.
 add_executable(test_proc_asan test_proc.c ${KOALA_PROC_SOURCES}
-    ${PROJECT_SOURCE_DIR}/src/runtime/gc.c)
+    ${PROJECT_SOURCE_DIR}/src/runtime/gc.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c)
 target_compile_options(test_proc_asan PRIVATE
     -fsanitize=address -fno-omit-frame-pointer -O0)
 target_link_options(test_proc_asan PRIVATE -fsanitize=address)

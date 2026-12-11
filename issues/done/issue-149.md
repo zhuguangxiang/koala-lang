@@ -1,11 +1,11 @@
 # 149. GC 无 per-P 本地分配：每次 calloc + 逐块 free，GCLocal 仅登记
 
-← [返回问题索引](issues.summary.md)
+← [返回问题索引](../issues.summary.md)
 
 - [x] 已回退（2026-12-09，用户决策）：第 1+2 步曾实施并全量回归通过，但主基准 alloc_obj/alloc_list 无墙钟收益，代码全部恢复原版；实验数据存档于下方各实测块
 - [x] 第 1 步实测存档：快路径去全 P 扫描，alloc_obj 指令 −4.2%，墙钟在噪声内
 - [x] 第 2 步实测存档：分级空闲链表使垃圾密集合成负载 obj_fill **1.83×**（Ir −50%、缺页 −94%），但保留型主基准无收益
-- [ ] 第 3 步未实施：页级 span + bump，重估预期仅 ~1.15–1.3×、中高风险，搁置
+- [x] 第 3–5 步全部完成（2026-12-11）：span+bump（Step 4）+ empty span madvise 回收（`KOALA_GC_MALLOC` 开关曾实现后移除，一律 span 模式）（[koala_gc_alloc.md](../../docs/koala_gc_alloc.md) §12 步骤 5）；收益远超 ~1.15–1.3× 重估（alloc_obj 纯计算 1.55×、垃圾密集并发 4–10×）；debug/ASan lit 693/693、ctest 15/14 全绿
 
 ---
 
@@ -147,6 +147,37 @@ obj_fill callgrind：总 Ir **1.701B → 0.855B（−49.8%）**，`_int_malloc`/
 
 </details>
 
+<details>
+<summary>📈 第 3 步后续实测（2026-12-11，span+bump 已实施）</summary>
+
+第 3 步（页级 span + bump）后来按独立设计 [koala_gc_alloc.md](../../docs/koala_gc_alloc.md) 重新实施（mcache → mcentral → mheap，Step 4），全量回归通过（debug/ASan lit 693/693，ctest 15/14）。**实测推翻了上面 ~1.15–1.3× 的重估**：
+
+单线程主基准（release，hyperfine 均值，base = 旧 calloc）：
+
+| bench | base | span | span/base |
+|---|---|---|---|
+| alloc_obj（保留型） | 174.3 ms | 121.0 ms | **0.69×（1.45×）** |
+| map_ops | 150.7 ms | 127.6 ms | 0.85× |
+| alloc_list / map_fill / map_del / str_concat | — | — | ~1.0×（大块路径，无回归）|
+
+多 mutator 并发（`bench/alloc_mt.kl` vs `bench/go/alloc_mt.go`，8 任务 × 50 万短命堆对象 = 400 万，垃圾密集；Go 用全局 sink 槽强制 `&Point` 逃逸到堆）：
+
+| threads | base | span | go | span/base | span/go |
+|---|---|---|---|---|---|
+| 1 | 315.8 ms | 75.4 ms | 57.7 ms | 0.24×（4.2×）| 1.31 |
+| 2 | 452.1 ms | 63.8 ms | 53.9 ms | 0.14×（7.1×）| 1.18 |
+| 4 | 483.0 ms | 52.2 ms | 56.3 ms | 0.11×（9.3×）| **0.93** |
+| 8 | 460.6 ms | 48.8 ms | 58.5 ms | 0.11×（9.4×）| **0.83** |
+
+要点：① base **负扩展**（per-P 锁 + 全 P 原子扫描 + 逐块 free 的并发争用），span **正扩展**（无锁 bump 快路径）；② 垃圾密集负载单线程即 4×，印证「复用需要有垃圾」；③ 对 Go：单线程落后 1.31×，**≥4P 反超**（8P 领先 1.20×，Go 受 GC mutator assist 抑制扩展）；④ 重估偏低是因为只算了逐对象分配指令开销，漏掉 bump 页内局部性（消除冷内存写缺失）与按 span 清扫省去的逐块 free。保留型 alloc_obj 的 1.45× 也高于第 1+2 步的 ~1.06×。完整数据见 koala_co_perf.md §14（单线程纯计算口径 + 并发全程墙钟口径）。第 5 步（madvise 回收 / `KOALA_GC_MALLOC` 开关）已于 2026-12-11 完成，见下方记录。
+
+</details>
+<details>
+<summary>✅ 第 5 步实施（2026-12-11，开关 + madvise 回收）</summary>
+
+`src/runtime/gc.c`：① `GCHeap.use_malloc` + `gc_init` 解析 `KOALA_GC_MALLOC`（`=0` 关、非 `0` 开；ASAN 构建默认开，用 `__SANITIZE_ADDRESS__`/`__has_feature(address_sanitizer)` 检测），`gc_alloc_block` 小对象快路径加 `!gc.use_malloc` 守卫——开启时所有块走第 3 步的大对象（calloc + `GCLarge`）路径，保留 ASAN use-after-free 检测；② `gc_do_collect` 收尾调用 `gc_span_release_empty(&gc.spans, max(trigger/4, 4MB))`，把超额空 span `madvise(MADV_DONTNEED)` 移入 `empty_released`（refill 优先用 `empty_ready`，释放过的最后复用，读回全零）。`gc_span_release_empty` 本体与 `empty_released` 复用早已在 gcspan 模块实现并由 `test_gc_span.c::test_release` 覆盖，本步把它接进 GC 周期。新增 `test_gc.c::test_malloc_switch`（fork 子进程验证 `=1` 全走大对象路径、`=0` 用 span）。验证：`./build-debug.sh` 0 错误/警告；debug lit 693/693 + ctest 15/15；ASan lit 693/693 + ctest 14/14（无 ASAN/泄漏报错）；`alloc_obj`/`map_ops` 在 `KOALA_GC_MALLOC=0/1` 下输出逐位一致（499999500000）。评审修复（同日）：fork 子进程重置继承的 mcache（`test_gc.c` 三处）；perm/root 分配不再计入 `gc.count`（`gc_normal_count` 口径修正，文档 §9 同步）；madvise 回收改用重算后的新 trigger；补齐文档 §10 的 Debug 检查（FREE 槽 payload 第 8 字节后填 `0xDB`、`gc_mark` 断言 `color != 0`、小/大分配 16B 对齐断言）；更新过时注释；ASan 构建下另以 `KOALA_GC_MALLOC=0` 跑 lit 覆盖 span 路径（693/693；`test/lit.cfg` 新增 `KOALA_*` 环境变量透传，lit 默认只透传固定白名单）。二次评审（同日）：初始 trigger 与每轮重算共用 `gc_min_trigger()`（`max(8MB, nprocs×2MB)`，此前 `gc_init` 固定 8MB，P>4 时首轮 GC 偏早）；`gc_fini` 补 `ASSERT(s->owner == -1)`；新增 `test_gc.c::test_span_reclass`（sweep 后 partial 保留 bump/存活槽、全死 span 按 empty 复用）与大对象 payload 16B 对齐断言（45/45）；文档 §8 第 6/7 步顺序与实现对齐（先重算 trigger 再 madvise）。复验：debug lit 693/693 + ctest 15/15；ASan 默认 lit 693/693 + ctest 14/14；ASan span 模式 lit 693/693 + ctest 14/14，均无 sanitizer 报错。三次评审（同日）：`gc_free` 大对象分支不再减 `used_size`/`count`（与小对象一致，统一由 sweep 重算、`gc_fini` 清零），`count` 字段与 `gc_get_count` 注释改为「上次 GC 后分配的普通块数」；两处 trigger 检查补注释说明口径差异（慢路径按已结算量 `>=`，大对象把待分配块计入 `>`）。评审中「`GCHeap.active` 注释错位」经核实为误判（sed 两段范围拼接造成的错觉，注释本就属于 `nr_normal`/`nr_perm`），未改动。Koala 层 `gc` 模块暂不暴露 `old`/`old_size`（阈值 255 下恒 0），留待 issue-156 结论。复验同上全绿。收尾（同日）：按用户决定**移除 `KOALA_GC_MALLOC` 开关**——删 `GC_MALLOC_DEFAULT`/`use_malloc`/env 解析与快路径守卫，所有构建（含 ASAN）一律 span 模式；删 `test_malloc_switch`（45→43 条），`test_span_reclass` 去掉 malloc 模式跳过分支；文档 §10/§12 与 co_perf 同步，明确代价：ASAN 不再检测小对象 use-after-free（槽复用），大对象仍可检测。复验：debug lit 693/693 + ctest 15/15；ASan（span 模式）lit 693/693 + ctest 14/14，无 sanitizer 报错。
+
+</details>
 <details>
 <summary>✅ 验证计划</summary>
 

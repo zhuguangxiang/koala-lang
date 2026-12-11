@@ -3,13 +3,13 @@
  * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
  */
 
+#include "abstract.h"
 #include "buffer.h"
 #include "bytesobj.h"
 #include "gc.h"
 #include "listobj.h"
 #include "object.h"
 #include "shadowstack.h"
-#include "abstract.h"
 #include "str.h"
 #include "tupleobj.h"
 #include "utf8.h"
@@ -1733,25 +1733,26 @@ Object *kl_new_perm_nstr(char *s, size_t len) { return new_nstr(s, len, 1); }
 
 Object *kl_new_fmt_str(char *fmt, ...)
 {
-    char buf[256];
+    /* formatted into a stack buffer first; long text grows the buffer */
     va_list args;
     va_start(args, fmt);
-    int len = vsnprintf(buf, 255, fmt, args);
+
+    Buffer buf;
+    INIT_BUF(buf);
+
+    buf_write_vfmt(&buf, fmt, args);
     va_end(args);
-    buf[len] = '\0';
-    return kl_new_nstr(buf, len);
-}
 
-void kl_free_str(Object *obj)
-{
-    StringObject *sobj = (StringObject *)obj;
+    size_t len = BUF_LEN(buf);
+    Object *str;
+    if (len > 0) {
+        str = kl_new_nstr(BUF_STR(buf), len);
+    } else {
+        str = kl_new_nstr("", 0);
+    }
 
-    // the shared empty str is perm, never free it
-    if (sobj == empty_str) return;
-
-    if (sobj->offsets) free(sobj->offsets);
-    gc_free(sobj->data);
-    gc_free(sobj);
+    FINI_BUF(buf);
+    return str;
 }
 
 #ifdef __cplusplus

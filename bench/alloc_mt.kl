@@ -1,0 +1,44 @@
+// Concurrent allocation microbenchmark: K tasks each allocate N short-lived
+// GC objects (garbage-heavy, nothing retained) and sum a field. The total work
+// (K*N objects) is fixed; KOALA_THREADS sets how many P run the tasks in
+// parallel, so the wall-clock drop with more threads measures how well the
+// allocation path scales across concurrent mutators (per-P lock-free fast path
+// vs the old per-block calloc + per-P lock).
+//
+// Run: KOALA_THREADS=1/2/4/8 koala bench/alloc_mt.kl
+// Output is deterministic: total = N*K*(K-1)/2 + K*N*(N-1)/2.
+
+import "std/co"
+
+class Point {
+    let x int
+    let y int
+    pub func __init__(_x int, _y int) {
+        x = _x
+        y = _y
+    }
+}
+
+const K = 8
+const N = 500000
+
+func worker(seed int) int {
+    var s = 0
+    for i in range(0, N) {
+        let p = Point(seed + i, i)
+        s += p.x
+    }
+    return s
+}
+
+func main() {
+    var ts = list[co.Task[int]]()
+    for t in range(0, K) {
+        ts.append(co.spawn[int](worker, t))
+    }
+    var total = 0
+    for t in ts {
+        total += t.get()!
+    }
+    print(total)
+}

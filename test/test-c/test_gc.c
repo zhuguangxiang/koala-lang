@@ -73,22 +73,24 @@ static TypeObject root_type = {
     ._mark = root_mark,
 };
 
-static Processor proc;
-static ThreadState ts = { .p = &proc };
+#define MAX_PROCS 8
+static Processor procs[MAX_PROCS];
+/* each thread owns one P, so their mcaches never race */
+static _Thread_local int proc_id;
+static _Thread_local ThreadState tls;
 
-ThreadState *kl_ts(void) { return &ts; }
+ThreadState *kl_ts(void)
+{
+    tls.p = &procs[proc_id];
+    return &tls;
+}
 
-/* the GC thread finds the roots through the P array: just `proc` */
-/* mutators the GC thread waits for, all on `proc` */
+/* mutators the GC thread waits for, one per P */
 static int nmutators = 1;
 
 int kl_nprocs(void) { return nmutators; }
 
-Processor *kl_proc_at(int id)
-{
-    (void)id;
-    return &proc;
-}
+Processor *kl_proc_at(int id) { return &procs[id]; }
 
 /* the alive G: just the root one */
 static List all_g;
@@ -101,14 +103,14 @@ void kl_procs_mark(void (*mark)(void *))
 
 static void init_root(void)
 {
+    for (int i = 0; i < MAX_PROCS; i++) gc_mcache_init(&procs[i].mc, i);
     init_list(&all_g);
-    gc_local_init(&proc.gcl, 0);
     KoalaState *ks = gc_alloc(sizeof(KoalaState));
     INIT_OBJECT_HEAD(ks, &root_type, 0);
     ks->stack_base = stack;
     ks->stack_top = stack + NR_SLOTS;
     list_push_back(&all_g, &ks->task.all_link);
-    ts.current = ks;
+    tls.current = ks;
 }
 
 static void clear_roots(void) { memset(stack, 0, sizeof(stack)); }
@@ -216,9 +218,13 @@ static void test_bytes(void)
     Holder *h = new_holder(bytes);
     stack[0] = obj_value(h);
 
+    collect(); /* settle the new blocks into the heap totals */
     size_t used = gc_used();
     collect();
     test_cond("bytes: rooted block survives", gc_used() == used);
+
+    char *big = gc_alloc_bytes(4096); /* over SMALL_MAX, takes the large path */
+    test_cond("large: payload is 16-byte aligned", ((uintptr_t)big & 15) == 0);
 
     clear_roots();
     collect();
@@ -289,6 +295,9 @@ static int run_with_max(const char *max, int size)
         freopen("/dev/null", "w", stdout);
         setenv("KOALA_GC_MAX", max, 1);
         gc_init();
+        /* the fork inherited the parent's mcache; its spans are not part of
+         * the fresh heap gc_init just built */
+        gc_mcache_init(&procs[0].mc, 0);
         gc_alloc_bytes(size);
         /* _exit: the child abandons its gc state (the OS reclaims it); exit()
          * would run the leak checker and rewrite the exit code the parent checks */
@@ -322,6 +331,8 @@ static int run_trigger(void)
         freopen("/dev/null", "w", stdout);
         setenv("KOALA_GC_MAX", "16M", 1);
         gc_init();
+        /* the fork inherited the parent's mcache; reset it, see run_with_max */
+        gc_mcache_init(&procs[0].mc, 0);
         clear_roots();
         for (int i = 0; i < 20000; i++) gc_alloc_bytes(1024);
         GCStats stats;
@@ -387,19 +398,65 @@ static void *collector(void *arg)
     return NULL;
 }
 
-/* blocks of a P are buffered, counted, merged and collected */
-static void test_local(void)
+/* allocations are counted at once and collected as garbage */
+static void test_alloc(void)
 {
     clear_roots();
     collect();
     size_t used = gc_used();
     for (int i = 0; i < 200; i++) gc_alloc_bytes(1024);
-    test_cond("local: buffered blocks are counted", gc_used() >= used + 200 * 1024);
-    test_cond("local: a full buffer is merged", proc.gcl.used < (64 << 10));
+    /* at most one span per class is not settled into gc_used() yet */
+    test_cond("alloc: new blocks are counted", gc_used() + GC_SPAN_SIZE >= used + 200 * 1024);
     collect();
-    test_cond("local: buffered and merged blocks are collected", nr_freed == 0 &&
-                                                                 gc_used() == used);
-    test_cond("local: a collection empties the buffer", list_empty(&proc.gcl.list));
+    test_cond("alloc: unreachable blocks are collected", nr_freed == 0 && gc_used() == used);
+    int held = 0;
+    for (int sc = 0; sc < GC_NUM_CLASSES; sc++) held += procs[0].mc.cur[sc] != NULL;
+    test_cond("alloc: a collection returns every span", held == 0);
+}
+
+/* after a sweep, a partly live span goes back to partial with bump kept,
+ * an all-dead span goes to the empty pool with bump reset
+ */
+static void test_span_reclass(void)
+{
+    clear_roots();
+    collect();
+    int sc = gc_size_class(sizeof(Node) + 1000);
+    uint32_t slot = gc_class_slot(sc);
+    uint32_t nslots = GC_SPAN_SIZE / slot;
+    int live = (int)(nslots + 1) / 2;
+
+    /* fill exactly one span; keep every other node alive through a VALUES
+     * block, the root stack only has NR_SLOTS entries
+     */
+    Node **nodes = malloc(nslots * sizeof(Node *));
+    for (uint32_t i = 0; i < nslots; i++) {
+        nodes[i] = gc_alloc(sizeof(Node) + 1000);
+        INIT_OBJECT_HEAD(nodes[i], &node_type, 0);
+    }
+    GCSpan *held = procs[0].mc.cur[sc];
+    TValue *vals = gc_alloc_values(live);
+    int k = 0;
+    for (uint32_t i = 0; i < nslots; i += 2) vals[k++] = obj_value(nodes[i]);
+    Holder *h = new_holder(vals);
+    stack[1] = obj_value(h);
+    collect();
+
+    /* refill takes the partly live span back from partial */
+    gc_alloc(sizeof(Node) + 1000);
+    GCSpan *s = procs[0].mc.cur[sc];
+    test_cond("sweep: partly live span goes back to partial", s == held);
+    test_cond("sweep: partial keeps bump and the live slots",
+              (uint32_t)s->bump == nslots && (uint32_t)s->nfree == nslots - (uint32_t)live - 1);
+
+    /* everything dies: the span is reused as empty, bump starts over */
+    clear_roots();
+    collect();
+    gc_alloc(sizeof(Node) + 1000);
+    s = procs[0].mc.cur[sc];
+    test_cond("sweep: all-dead span is reused as empty",
+              s->bump == 1 && s->nfree == s->nslots - 1);
+    free(nodes);
 }
 
 static void test_concurrent(void)
@@ -476,16 +533,15 @@ static void test_safepoint(void)
     nmutators = 1;
 }
 
-/* threads allocate, free and collect at once: no block lost or freed twice */
+/* threads allocate and collect at once: no block lost */
 #define NALLOCS 20000
 
 static void *allocator(void *arg)
 {
-    (void)arg;
+    proc_id = (int)(intptr_t)arg;
     for (int i = 0; i < NALLOCS; i++) {
-        void *a = gc_alloc_bytes(512);
-        gc_free(a);
         /* garbage, freed by a collection */
+        gc_alloc_bytes(512);
         gc_alloc_bytes(512);
         if (i % 1000 == 0) gc_collect();
         kl_safepoint_poll();
@@ -542,12 +598,14 @@ static void test_mt_alloc(void)
     /* the allocators are the mutators; this thread only joins them */
     nmutators = NWORKERS;
     pthread_t th[NWORKERS];
-    for (int i = 0; i < NWORKERS; i++) pthread_create(&th[i], NULL, allocator, NULL);
+    for (int i = 0; i < NWORKERS; i++) pthread_create(&th[i], NULL, allocator, (void *)(intptr_t)i);
     for (int i = 0; i < NWORKERS; i++) pthread_join(th[i], NULL);
-    nmutators = 1;
-    for (int i = 0; i < NWORKERS; i++) kl_leave_safepoint();
+    /* the allocators stay stopped: collect while they are still counted, so
+     * every P's mcache is flushed, then release their safepoints */
     collect();
-    test_cond("mt: concurrent alloc, free and collect leave no block behind", gc_used() == base);
+    for (int i = 0; i < NWORKERS; i++) kl_leave_safepoint();
+    nmutators = 1;
+    test_cond("mt: concurrent alloc and collect leave no block behind", gc_used() == base);
 }
 
 /* a fault off the poll page still reaches the default handler */
@@ -582,7 +640,8 @@ int main(void)
     test_age();
     test_hooks();
     test_thread();
-    test_local();
+    test_alloc();
+    test_span_reclass();
     test_concurrent();
     test_safepoint();
     test_mt_alloc();

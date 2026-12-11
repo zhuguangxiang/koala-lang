@@ -7,6 +7,8 @@
 #define _KOALA_GC_H_
 
 #include <pthread.h>
+#include <string.h>
+#include "gcspan.h"
 #include "vm.h"
 
 #ifdef __cplusplus
@@ -15,29 +17,22 @@ extern "C" {
 
 /* Stop-the-world, tri-color mark & sweep on a GC thread. */
 
-/* Allocation buffer of one P: blocks and counters not merged into the heap
- * yet. Its lock is taken by the owner P (never contended but by gc_free of
- * a block of this buffer from another P); counters are read racily, with
- * atomic loads, to estimate the heap size.
+/* Per-P span cache. Only the owner P writes these fields; the GC thread reads
+ * them only while the world is stopped (the safepoint handshake makes the
+ * writes visible). No lock, no atomics on the fast path.
  */
-typedef struct _GCLocal {
-    pthread_mutex_t lock;
-    List list;
-    int64_t used;
-    int64_t nblocks;
-    int64_t count;
-    /* the P owning the buffer */
-    int id;
-} GCLocal;
+typedef struct _MCache {
+    /* the span currently held for each size class, NULL if none */
+    GCSpan *cur[GC_NUM_CLASSES];
+    /* allocated bytes and blocks not settled into the heap yet */
+    int64_t local_bytes;
+    int64_t local_count;
+} MCache;
 
-static inline void gc_local_init(GCLocal *l, int id)
+static inline void gc_mcache_init(MCache *mc, int id)
 {
-    pthread_mutex_init(&l->lock, NULL);
-    init_list(&l->list);
-    l->used = 0;
-    l->nblocks = 0;
-    l->count = 0;
-    l->id = id;
+    (void)id;
+    memset(mc, 0, sizeof(*mc));
 }
 
 /* max memory is KOALA_GC_MAX (e.g. 512M, 2G), 1G by default; exceeding it panics */
@@ -72,9 +67,6 @@ void *gc_alloc_perm_bytes(int size);
 // Allocate a perm GC-managed object of the same size as the type pointed to by `ptr`
 #define gc_alloc_perm_obj(ptr, root) gc_alloc_perm(sizeof(*(ptr)), (root))
 
-/* free a normal block now, no _free callback; nothing may refer to it */
-void gc_free(void *ptr);
-
 /* called from roots and TypeObject._mark */
 void gc_mark(void *ptr);
 
@@ -89,10 +81,10 @@ void gc_mark_stack(KoalaState *ks);
  */
 size_t gc_collect(void);
 
-/* allocations minus deallocations since the last collection, as python */
+/* normal blocks allocated since the last collection, perm/root excluded */
 int64_t gc_get_count(void);
 
-/* blocks on the normal list */
+/* normal blocks in the heap: alive after the last collection plus new ones */
 size_t gc_normal_count(void);
 
 /* blocks on the perm list */
@@ -107,6 +99,7 @@ typedef struct _GCCycleStats {
     size_t alive_size;
     /* blocks with age over the threshold, not collected */
     size_t old;
+    size_t old_size;
     double elapsed_ms;
 } GCCycleStats;
 

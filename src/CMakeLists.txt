@@ -119,6 +119,7 @@ set(KOALA_SHARED_SOURCES
     runtime/slice_adjust.c
     runtime/symtbl.c
     runtime/gc.c
+    runtime/gcspan.c
     runtime/fiber.c
     runtime/fiber_${KOALA_FIBER_ARCH}.c
     runtime/fiber_${KOALA_FIBER_ARCH}.S

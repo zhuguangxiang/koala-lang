@@ -8,6 +8,7 @@
 #ifndef _KOALA_BUFFER_H_
 #define _KOALA_BUFFER_H_
 
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -88,6 +89,9 @@ void buf_write_uint8_hex(Buffer *self, uint8_t val);
 
 /* Write a formatted string into the buffer. */
 void buf_write_fmt(Buffer *self, const char *fmt, ...);
+
+/* The same, with the arguments already in a va_list. */
+void buf_write_vfmt(Buffer *self, const char *fmt, va_list ap);
 
 #ifdef __cplusplus
 }

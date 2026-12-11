@@ -19,9 +19,8 @@ static TValue _default_fmt(TValue *self, TValue *args, int nargs)
     ASSERT(tp);
     ModuleObject *m = (ModuleObject *)tp->module;
 
-    Object *s = kl_new_fmt_str("<%s.%s object at 0x%x>", m->path, tp->name, self->obj);
-    kl_fmt_write_str(fmt, STR_BUF(s), STR_LEN(s));
-    kl_free_str(s);
+    /* written into the formatter's buffer: no str object is made */
+    buf_write_fmt(&fmt->buf, "<%s.%s object at %p>", m->path, tp->name, (void *)self->obj);
 
     return no_value;
 }
