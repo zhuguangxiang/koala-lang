@@ -1,0 +1,711 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+/// A synchronous Redis client.
+///
+/// typed methods build a Command, run it through a one-command Pipeline, and return the decoded
+/// value directly; server errors and wire failures surface as a failure value: false, nil or -1, by
+/// return type. Use `pipeline()` when you need to batch commands or inspect per-command Result.
+///
+/// Example:
+///     let c = redis.connect()
+///     c.set("greeting", "hello")
+///     print(c.get("greeting")!)
+///     c.close()
+pub class RedisClient {
+    /// Where Conn instances come from.
+    let _pool ConnPool
+
+    /// Create a RedisClient backed by `pool`.
+    pub func __init__(pool ConnPool) {
+        _pool = pool
+    }
+
+    /// Create a fresh Pipeline bound to this client.
+    pub func pipeline() Pipeline {
+        return Pipeline(_pool)
+    }
+
+    /// Create a MULTI/EXEC Transaction bound to this client.
+    ///
+    /// The transaction holds the client's Conn from its first watch/add until
+    /// exec/discard; other commands fail with "connection unavailable" meanwhile.
+    /// Always finish with exec or discard, on every code path: an abandoned
+    /// transaction keeps the Conn and the client stays unusable.
+    pub func multi() Transaction {
+        return Transaction(_pool)
+    }
+
+    /// Run any Command and return its full Result.
+    ///
+    /// Escape hatch for commands without a typed method: build the Command
+    /// from its operation and argument words, then inspect err/val yourself.
+    ///
+    /// Commands that would desynchronize the request/reply stream of a pooled
+    /// Conn are rejected locally with ERR_UNSUPPORTED, without touching the
+    /// wire: pub/sub including the unsubscribe family, MONITOR, SYNC/PSYNC
+    /// (replication stream), MULTI/EXEC/DISCARD/WATCH/UNWATCH (use `multi()`
+    /// instead), CLIENT REPLY, HELLO, RESET and QUIT. The exact list lives in
+    /// `unsupported_result` (cmd.kl).
+    ///
+    /// SELECT works, but a reconnect silently returns to `Options.db`; prefer
+    /// configuring the database there. Blocking commands (BLPOP, ...) must
+    /// finish within `read_timeout_ms`, or set it to 0: an expired read
+    /// timeout breaks the Conn and forces a reconnect.
+    pub func execute(cmd Command) Result {
+        if let r = unsupported_result(cmd) {
+            cmd.set_result(r)
+            return r
+        }
+        return _exec(cmd)
+    }
+
+    /// Close the connection. No further commands may be sent.
+    pub func close() {
+        _pool.close()
+    }
+
+    // ---------- connection commands ----------
+
+    /// PING the server; true when it answers, false on any failure.
+    pub func ping() bool {
+        let res = _exec(Command(CMD_PING))
+        return res.err == ERR_NOERR
+    }
+
+    /// ECHO `msg`; returns the echoed string, or nil on any failure.
+    pub func echo(msg str) str? {
+        let res = _exec(Command(CMD_ECHO, msg))
+        return _bulk(res)
+    }
+
+    /// CLIENT SETNAME `name`; true on success, false on any failure.
+    pub func client_setname(name str) bool {
+        let res = _exec(Command(CMD_CLIENT, "SETNAME", name))
+        return res.err == ERR_NOERR
+    }
+
+    /// CLIENT ID; returns the server-assigned connection id, or -1 on any failure.
+    pub func client_id() int {
+        let res = _exec(Command(CMD_CLIENT, "ID"))
+        return _integer(res)
+    }
+
+    // ---------- string commands ----------
+
+    /// Return the value of `key`, or nil when the key does not exist or on any failure.
+    pub func get(key str) str? {
+        let res = _exec(Command(CMD_GET, key))
+        return _bulk(res)
+    }
+
+    /// Set `key` to `value` with the flags in `opts` (EX/PX/NX/XX/KEEPTTL).
+    ///
+    /// True only when the server answered +OK; false when an NX/XX condition
+    /// was not met (nil reply), on any failure, or when `ex`/`px` is negative:
+    /// a negative TTL is rejected locally rather than silently dropped, which
+    /// would store the key without any expiry.
+    pub func set_opts(key str, value str, opts SetOptions) bool {
+        if opts.ex < 0 || opts.px < 0 { return false }
+
+        let cmd = Command(CMD_SET, key, value)
+        if opts.ex > 0 { cmd.arg("EX").arg(str(opts.ex)) }
+        if opts.px > 0 { cmd.arg("PX").arg(str(opts.px)) }
+        if opts.nx { cmd.arg("NX") }
+        if opts.xx { cmd.arg("XX") }
+        if opts.keepttl { cmd.arg("KEEPTTL") }
+
+        let res = _exec(cmd)
+        return res.err == ERR_NOERR && (res.val is StatusReply)
+    }
+
+    /// Set `key` to `value` and return its previous value, or nil when the key
+    /// did not exist or on any failure.
+    pub func getset(key str, value str) str? {
+        let res = _exec(Command(CMD_GETSET, key, value))
+        return _bulk(res)
+    }
+
+    /// Set `key` to `value`; true on success, false on any failure.
+    pub func set(key str, value str) bool {
+        let res = _exec(Command(CMD_SET, key, value))
+        return res.err == ERR_NOERR
+    }
+
+    /// Return the exact value bytes of `key`, or nil when the key does not
+    /// exist or on any failure. Binary safe, unlike `get`.
+    pub func get_bytes(key str) bytes? {
+        let res = _exec(Command(CMD_GET, key))
+        return _bulk_bytes(res)
+    }
+
+    /// Set `key` to exact `value` bytes; true on success, false on any failure.
+    /// Binary safe, unlike `set`.
+    pub func set_bytes(key str, value bytes) bool {
+        let res = _exec(Command(CMD_SET, key).arg_bytes(value))
+        return res.err == ERR_NOERR
+    }
+
+    /// Return the values of `keys`; missing keys yield nil slots. Returns nil on any
+    /// failure or an empty list.
+    pub func mget(keys list[str]) list[str?]? {
+        if keys.len() == 0 { return nil }
+        let res = _exec(Command(CMD_MGET).extend(keys))
+        let r = res.val
+        if r is ArrayReply {
+            let out = list[str?]()
+            for elem in r.items {
+                if elem is NilReply {
+                    out.append(nil)
+                } else if elem is BulkReply {
+                    out.append(elem.value)
+                } else {
+                    return nil
+                }
+            }
+            return out
+        }
+        return nil
+    }
+
+    /// Increment the integer at `key`; returns the new value, or -1 on any failure.
+    pub func incr(key str) int {
+        let res = _exec(Command(CMD_INCR, key))
+        return _integer(res)
+    }
+
+    /// Append `value` to the string at `key`; returns the new length, or -1 on any failure.
+    pub func append(key str, value str) int {
+        let res = _exec(Command(CMD_APPEND, key, value))
+        return _integer(res)
+    }
+
+    /// Return the length of the string at `key`, or -1 on any failure.
+    pub func strlen(key str) int {
+        let res = _exec(Command(CMD_STRLEN, key))
+        return _integer(res)
+    }
+
+    /// Decrement the integer at `key`; returns the new value, or -1 on any failure.
+    pub func decr(key str) int {
+        let res = _exec(Command(CMD_DECR, key))
+        return _integer(res)
+    }
+
+    /// Add `n` to the integer at `key`; returns the new value, or -1 on any failure.
+    pub func incrby(key str, n int) int {
+        let res = _exec(Command(CMD_INCRBY, key, str(n)))
+        return _integer(res)
+    }
+
+    /// Subtract `n` from the integer at `key`; returns the new value, or -1 on any failure.
+    pub func decrby(key str, n int) int {
+        let res = _exec(Command(CMD_DECRBY, key, str(n)))
+        return _integer(res)
+    }
+
+    /// Set `key` to `value` with a TTL in seconds; true on success, false on any failure.
+    pub func setex(key str, seconds int, value str) bool {
+        let res = _exec(Command(CMD_SETEX, key, str(seconds), value))
+        return res.err == ERR_NOERR
+    }
+
+    /// Set `key` to `value` if it does not exist; true when it was set, false otherwise
+    /// or on any failure.
+    pub func setnx(key str, value str) bool {
+        let res = _exec(Command(CMD_SETNX, key, value))
+        return _integer(res) == 1
+    }
+
+    /// Set every key in `pairs` to its value; true on success, false on any
+    /// failure or an empty dict.
+    pub func mset(pairs dict[str, str]) bool {
+        if pairs.len() == 0 { return false }
+
+        let cmd = Command(CMD_MSET)
+        for pair in pairs {
+            let (key, value) = pair
+            cmd.arg(key)
+            cmd.arg(value)
+        }
+
+        let res = _exec(cmd)
+        return res.err == ERR_NOERR
+    }
+
+    // ---------- generic commands ----------
+
+    /// Delete `keys`; returns the number of keys removed, or -1 on any failure
+    /// or an empty list.
+    pub func del(keys list[str]) int {
+        if keys.len() == 0 { return -1 }
+        let res = _exec(Command(CMD_DEL).extend(keys))
+        return _integer(res)
+    }
+
+    /// Return true when `key` exists, false when it does not or on any failure.
+    pub func exists(key str) bool {
+        let res = _exec(Command(CMD_EXISTS, key))
+        return _integer(res) == 1
+    }
+
+    /// Set a TTL on `key`; true when the key exists and the TTL was set, false otherwise
+    /// or on any failure.
+    pub func expire(key str, seconds int) bool {
+        let res = _exec(Command(CMD_EXPIRE, key, str(seconds)))
+        return _integer(res) == 1
+    }
+
+    /// Return the remaining TTL of `key` in seconds (-2 missing, -1 no TTL or any failure).
+    pub func ttl(key str) int {
+        let res = _exec(Command(CMD_TTL, key))
+        return _integer(res)
+    }
+
+    /// Return the keys matching `pattern`, or nil on any failure. Blocks the server on a large
+    /// database.
+    pub func keys(pattern str) list[str]? {
+        let res = _exec(Command(CMD_KEYS, pattern))
+        return _array(res)
+    }
+
+    /// Rename `key` to `newkey`; true on success, false on any failure.
+    pub func rename(key str, newkey str) bool {
+        let res = _exec(Command(CMD_RENAME, key, newkey))
+        return res.err == ERR_NOERR
+    }
+
+    /// Remove the TTL of `key`; true when a TTL was removed, false otherwise or on any failure.
+    pub func persist(key str) bool {
+        let res = _exec(Command(CMD_PERSIST, key))
+        return _integer(res) == 1
+    }
+
+    /// TYPE of `key`, e.g. "string" or "none" when it does not exist; nil on any failure.
+    pub func type_of(key str) str? {
+        let res = _exec(Command(CMD_TYPE, key))
+        let r = res.val
+        if r is StatusReply {
+            return r.value
+        }
+        return nil
+    }
+
+    // ---------- list commands ----------
+
+    /// Prepend `value` to the list at `key`; returns the new length, or -1 on any failure.
+    pub func lpush(key str, value str) int {
+        let res = _exec(Command(CMD_LPUSH, key, value))
+        return _integer(res)
+    }
+
+    /// Append `value` to the list at `key`; returns the new length, or -1 on any failure.
+    pub func rpush(key str, value str) int {
+        let res = _exec(Command(CMD_RPUSH, key, value))
+        return _integer(res)
+    }
+
+    /// Prepend every value in `values` (left to right); returns the new length,
+    /// or -1 on any failure or an empty list.
+    pub func lpush_all(key str, values list[str]) int {
+        if values.len() == 0 { return -1 }
+        let res = _exec(Command(CMD_LPUSH, key).extend(values))
+        return _integer(res)
+    }
+
+    /// Append every value in `values` (left to right); returns the new length,
+    /// or -1 on any failure or an empty list.
+    pub func rpush_all(key str, values list[str]) int {
+        if values.len() == 0 { return -1 }
+        let res = _exec(Command(CMD_RPUSH, key).extend(values))
+        return _integer(res)
+    }
+
+    /// Return the length of the list at `key`, or -1 on any failure.
+    pub func llen(key str) int {
+        let res = _exec(Command(CMD_LLEN, key))
+        return _integer(res)
+    }
+
+    /// Return the list elements between `start` and `stop` (inclusive), or nil on any failure.
+    pub func lrange(key str, start int, stop int) list[str]? {
+        let res = _exec(Command(CMD_LRANGE, key, str(start), str(stop)))
+        return _array(res)
+    }
+
+    /// Remove and return the first element of the list at `key`; nil when empty or on any failure.
+    pub func lpop(key str) str? {
+        let res = _exec(Command(CMD_LPOP, key))
+        return _bulk(res)
+    }
+
+    /// Remove and return the last element of the list at `key`; nil when empty or on any failure.
+    pub func rpop(key str) str? {
+        let res = _exec(Command(CMD_RPOP, key))
+        return _bulk(res)
+    }
+
+    /// Return the element at `index` of the list at `key`; nil when out of range or on any failure.
+    pub func lindex(key str, index int) str? {
+        let res = _exec(Command(CMD_LINDEX, key, str(index)))
+        return _bulk(res)
+    }
+
+    /// Remove `count` occurrences of `value` from the list at `key`; returns the number removed,
+    /// or -1 on any failure.
+    pub func lrem(key str, count int, value str) int {
+        let res = _exec(Command(CMD_LREM, key, str(count), value))
+        return _integer(res)
+    }
+
+    /// Keep only the list elements between `start` and `stop`; true on success, false on any failure.
+    pub func ltrim(key str, start int, stop int) bool {
+        let res = _exec(Command(CMD_LTRIM, key, str(start), str(stop)))
+        return res.err == ERR_NOERR
+    }
+
+    // ---------- hash commands ----------
+
+    /// Set `field` of the hash at `key`; returns the number of new fields, or -1 on any failure.
+    pub func hset(key str, field str, value str) int {
+        let res = _exec(Command(CMD_HSET, key, field, value))
+        return _integer(res)
+    }
+
+    /// Return `field` of the hash at `key`; nil when it does not exist or on any failure.
+    pub func hget(key str, field str) str? {
+        let res = _exec(Command(CMD_HGET, key, field))
+        return _bulk(res)
+    }
+
+    /// Delete `fields` of the hash at `key`; returns the number removed, or -1 on any
+    /// failure or an empty list.
+    pub func hdel(key str, fields list[str]) int {
+        if fields.len() == 0 { return -1 }
+        let res = _exec(Command(CMD_HDEL, key).extend(fields))
+        return _integer(res)
+    }
+
+    /// Return true when `field` exists in the hash at `key`, false when not or on any failure.
+    pub func hexists(key str, field str) bool {
+        let res = _exec(Command(CMD_HEXISTS, key, field))
+        return _integer(res) == 1
+    }
+
+    /// Return the number of fields in the hash at `key`, or -1 on any failure.
+    pub func hlen(key str) int {
+        let res = _exec(Command(CMD_HLEN, key))
+        return _integer(res)
+    }
+
+    /// Add `n` to the integer `field` of the hash at `key`; returns the new value, or -1 on any
+    /// failure.
+    pub func hincrby(key str, field str, n int) int {
+        let res = _exec(Command(CMD_HINCRBY, key, field, str(n)))
+        return _integer(res)
+    }
+
+    /// Return the field names of the hash at `key`, or nil on any failure.
+    pub func hkeys(key str) list[str]? {
+        let res = _exec(Command(CMD_HKEYS, key))
+        return _array(res)
+    }
+
+    /// Return the field values of the hash at `key`, or nil on any failure.
+    pub func hvals(key str) list[str]? {
+        let res = _exec(Command(CMD_HVALS, key))
+        return _array(res)
+    }
+
+    /// Return the fields and values of the hash at `key`, or nil on any failure
+    /// or a malformed reply.
+    pub func hgetall(key str) dict[str, str]? {
+        let res = _exec(Command(CMD_HGETALL, key))
+        let items = _array(res) else { return nil }
+
+        // RESP2 replies with a flat array: field, value, field, value, ...
+        // An odd length is a malformed reply; do not silently drop a slot.
+        if items.len() % 2 != 0 { return nil }
+
+        let out = dict[str, str]()
+        var i = 0
+        while i + 1 < items.len() {
+            out[items[i]] = items[i + 1]
+            i = i + 2
+        }
+        return out
+    }
+
+    /// Return the values of `fields` in the hash at `key`; missing fields yield
+    /// nil slots. Returns nil on any failure or an empty list.
+    pub func hmget(key str, fields list[str]) list[str?]? {
+        if fields.len() == 0 { return nil }
+        let res = _exec(Command(CMD_HMGET, key).extend(fields))
+        return _nullable_array(res)
+    }
+
+    // ---------- set commands ----------
+
+    /// Add `member` to the set at `key`; returns the number added, or -1 on any failure.
+    pub func sadd(key str, member str) int {
+        let res = _exec(Command(CMD_SADD, key, member))
+        return _integer(res)
+    }
+
+    /// Remove `member` from the set at `key`; returns the number removed, or -1 on any failure.
+    pub func srem(key str, member str) int {
+        let res = _exec(Command(CMD_SREM, key, member))
+        return _integer(res)
+    }
+
+    /// Add every member in `members`; returns the number added, or -1 on any
+    /// failure or an empty list.
+    pub func sadd_all(key str, members list[str]) int {
+        if members.len() == 0 { return -1 }
+        let res = _exec(Command(CMD_SADD, key).extend(members))
+        return _integer(res)
+    }
+
+    /// Remove every member in `members`; returns the number removed, or -1 on
+    /// any failure or an empty list.
+    pub func srem_all(key str, members list[str]) int {
+        if members.len() == 0 { return -1 }
+        let res = _exec(Command(CMD_SREM, key).extend(members))
+        return _integer(res)
+    }
+
+    /// Return true when `member` is in the set at `key`, false when not or on any failure.
+    pub func sismember(key str, member str) bool {
+        let res = _exec(Command(CMD_SISMEMBER, key, member))
+        return _integer(res) == 1
+    }
+
+    /// Return the number of members in the set at `key`, or -1 on any failure.
+    pub func scard(key str) int {
+        let res = _exec(Command(CMD_SCARD, key))
+        return _integer(res)
+    }
+
+    /// Return the members of the set at `key`, or nil on any failure.
+    pub func smembers(key str) list[str]? {
+        let res = _exec(Command(CMD_SMEMBERS, key))
+        return _array(res)
+    }
+
+    // ---------- sorted set commands ----------
+
+    /// Add `member` with `score` to the sorted set at `key`; returns the number added, or -1 on any
+    /// failure.
+    pub func zadd(key str, score float, member str) int {
+        // to_str_exact round-trips the float; str() (%.16g) can lose a bit,
+        // e.g. 0.1 + 0.2 would be sent as 0.3.
+        let res = _exec(Command(CMD_ZADD, key, score.to_str_exact(), member))
+        return _integer(res)
+    }
+
+    /// Remove `member` from the sorted set at `key`; returns the number removed, or -1 on any
+    /// failure.
+    pub func zrem(key str, member str) int {
+        let res = _exec(Command(CMD_ZREM, key, member))
+        return _integer(res)
+    }
+
+    /// Return the score of `member` in the sorted set at `key`; nil when it does not exist or on
+    /// any failure.
+    pub func zscore(key str, member str) float? {
+        let res = _exec(Command(CMD_ZSCORE, key, member))
+        let score = _bulk(res) else { return nil }
+
+        // Any fixed default could be a real score: only invalid text yields both defaults.
+        let v = score.to_float_or(0.0)
+        if v != score.to_float_or(1.0) {
+            return nil
+        }
+        return v
+    }
+
+    /// Return the rank of `member` in the sorted set at `key`, or -1 when it does not exist or on
+    /// any failure.
+    pub func zrank(key str, member str) int {
+        let res = _exec(Command(CMD_ZRANK, key, member))
+        return _integer(res)
+    }
+
+    /// Return the number of members in the sorted set at `key`, or -1 on any failure.
+    pub func zcard(key str) int {
+        let res = _exec(Command(CMD_ZCARD, key))
+        return _integer(res)
+    }
+
+    /// Return the members ranked between `start` and `stop` (inclusive), or nil on any failure.
+    pub func zrange(key str, start int, stop int) list[str]? {
+        let res = _exec(Command(CMD_ZRANGE, key, str(start), str(stop)))
+        return _array(res)
+    }
+
+    // ---------- cursor iteration ----------
+
+    /// SCAN the keyspace from `cursor` (0 to start). `match` filters keys by
+    /// glob pattern (empty skips MATCH); `count` hints the page size (0 skips
+    /// COUNT). Returns nil on any failure.
+    pub func scan(cursor int, match str = "", count int = 0) ScanPage? {
+        let cmd = Command(CMD_SCAN, str(cursor))
+        return _scan_page(_exec(_scan_args(cmd, match, count)))
+    }
+
+    /// HSCAN the hash at `key`; items alternate field, value. See `scan`.
+    /// An odd item count is a malformed reply and yields nil.
+    pub func hscan(key str, cursor int, match str = "", count int = 0) ScanPage? {
+        let cmd = Command(CMD_HSCAN, key, str(cursor))
+        let page = _scan_page(_exec(_scan_args(cmd, match, count))) else { return nil }
+        if page.items.len() % 2 != 0 { return nil }
+        return page
+    }
+
+    /// SSCAN the set at `key`. See `scan`.
+    pub func sscan(key str, cursor int, match str = "", count int = 0) ScanPage? {
+        let cmd = Command(CMD_SSCAN, key, str(cursor))
+        return _scan_page(_exec(_scan_args(cmd, match, count)))
+    }
+
+    /// ZSCAN the sorted set at `key`; items alternate member, score. See `scan`.
+    /// An odd item count is a malformed reply and yields nil.
+    pub func zscan(key str, cursor int, match str = "", count int = 0) ScanPage? {
+        let cmd = Command(CMD_ZSCAN, key, str(cursor))
+        let page = _scan_page(_exec(_scan_args(cmd, match, count))) else { return nil }
+        if page.items.len() % 2 != 0 { return nil }
+        return page
+    }
+
+    // ---------- server commands ----------
+
+    /// Return the number of keys in the current database, or -1 on any failure.
+    pub func dbsize() int {
+        let res = _exec(Command(CMD_DBSIZE))
+        return _integer(res)
+    }
+
+    /// Delete every key in the current database; true on success, false on any failure.
+    pub func flushdb() bool {
+        let res = _exec(Command(CMD_FLUSHDB))
+        return res.err == ERR_NOERR
+    }
+
+    // ---------- internals ----------
+
+    /// Run `cmd` through a one-command pipeline and return its Result.
+    func _exec(cmd Command) Result {
+        let p = Pipeline(_pool)
+        p.add(cmd)
+        p.exec()
+        return cmd.result()
+    }
+
+    /// Return the integer reply in `res`, or -1 when the command failed.
+    ///
+    /// -1 can also be a legitimate reply (TTL of a persistent key, a negative
+    /// counter); use `execute()` and inspect the full Result to tell them apart.
+    func _integer(res Result) int {
+        let r = res.val
+        if r is IntReply {
+            return r.value
+        }
+        return -1
+    }
+
+    /// Return the bulk string reply in `res`, or nil on a nil reply or when the command failed.
+    func _bulk(res Result) str? {
+        let r = res.val
+        if r is BulkReply {
+            return r.value
+        }
+        return nil
+    }
+
+    /// Extract the exact bytes of a bulk reply, or nil.
+    func _bulk_bytes(res Result) bytes? {
+        let r = res.val
+        if r is BulkReply {
+            return r.raw
+        }
+        return nil
+    }
+
+    /// Append the shared MATCH/COUNT flags to a scan-family command.
+    func _scan_args(cmd Command, match str, count int) Command {
+        if match.len() > 0 { cmd.arg("MATCH").arg(match) }
+        if count > 0 { cmd.arg("COUNT").arg(str(count)) }
+        return cmd
+    }
+
+    /// Parse a scan-family reply: a two-element array of cursor and flat items.
+    ///
+    /// The cursor is parsed as int64; Redis cursors are bound by the hash-table
+    /// size and never approach that range in practice.
+    func _scan_page(res Result) ScanPage? {
+        if res.err != ERR_NOERR { return nil }
+
+        let r = res.val
+        if r is ArrayReply {
+            if r.items.len() != 2 { return nil }
+
+            let head = r.items[0]
+            let body = r.items[1]
+            if head is BulkReply {
+                if body is ArrayReply {
+                    let cursor = head.value.to_int_or(-1)
+                    if cursor < 0 { return nil }
+
+                    let items = list[str]()
+                    for elem in body.items {
+                        if elem is BulkReply {
+                            items.append(elem.value)
+                        } else {
+                            return nil
+                        }
+                    }
+                    return ScanPage(cursor, items)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Return the array reply with nil slots preserved, or nil when the command failed.
+    func _nullable_array(res Result) list[str?]? {
+        let r = res.val
+        if r is ArrayReply {
+            let out = list[str?]()
+            for elem in r.items {
+                if elem is NilReply {
+                    out.append(nil)
+                } else if elem is BulkReply {
+                    out.append(elem.value)
+                } else {
+                    return nil
+                }
+            }
+            return out
+        }
+        return nil
+    }
+
+    /// Return the array reply of bulk strings in `res`, or nil when the command failed.
+    func _array(res Result) list[str]? {
+        let r = res.val
+        if r is ArrayReply {
+            let out = list[str]()
+            for elem in r.items {
+                if elem is BulkReply {
+                    out.append(elem.value)
+                } else {
+                    return nil
+                }
+            }
+            return out
+        }
+        return nil
+    }
+}

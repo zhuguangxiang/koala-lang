@@ -1,0 +1,431 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+// Pipeline and RedisClient over a pool that never has a Conn, so no socket is involved.
+
+import "std/ut"
+import "koala/redis"
+
+/// A pool that never has a Conn and counts how it is used.
+class NoConnPool : redis.ConnPool {
+    var acquires = 0
+    var closes = 0
+
+    func __init__() {}
+
+    pub func acquire() redis.Conn? {
+        acquires += 1
+        return nil
+    }
+
+    pub func release(conn redis.Conn) {}
+
+    pub func discard(conn redis.Conn) {}
+
+    pub func close() {
+        closes += 1
+    }
+}
+
+// ---------- pipeline ----------
+
+@test
+func test_exec_empty_does_not_acquire() {
+    let pool = NoConnPool()
+    let p = redis.Pipeline(pool)
+    p.exec()
+    ut.assert_eq(pool.acquires, 0)
+}
+
+/// Every command gets a defined result when there is no Conn.
+@test
+func test_exec_no_conn_fills_results() {
+    let a = redis.Command("GET", "a")
+    let b = redis.Command("GET", "b")
+
+    let p = redis.Pipeline(NoConnPool())
+    p.add(a)
+    p.add(b)
+    p.exec()
+
+    ut.assert_eq(a.result().err, redis.ERR_IO)
+    ut.assert_eq(a.result().errmsg, "connection unavailable")
+    ut.assert_eq(b.result().err, redis.ERR_IO)
+    ut.assert_true(b.result().val is redis.NilReply)
+}
+
+/// A command that never ran stays ERR_NOEXEC.
+@test
+func test_command_not_added_stays_noexec() {
+    let a = redis.Command("GET", "a")
+    let b = redis.Command("GET", "b")
+
+    let p = redis.Pipeline(NoConnPool())
+    p.add(a)
+    p.exec()
+
+    ut.assert_eq(b.result().err, redis.ERR_NOEXEC)
+}
+
+/// exec empties the batch: a second exec has nothing to run.
+@test
+func test_exec_clears_batch() {
+    let pool = NoConnPool()
+    let a = redis.Command("INCR", "n")
+
+    let p = redis.Pipeline(pool)
+    p.add(a)
+    p.exec()
+    ut.assert_eq(pool.acquires, 1)
+
+    a.set_result(redis.Result.ok(redis.IntReply(1)))
+
+    p.exec()
+    ut.assert_eq(pool.acquires, 1)
+    ut.assert_eq(a.result().err, redis.ERR_NOERR)
+}
+
+/// A reused pipeline runs only the commands added since the last exec.
+@test
+func test_exec_reuse_runs_new_commands_only() {
+    let pool = NoConnPool()
+    let a = redis.Command("INCR", "n")
+    let b = redis.Command("GET", "n")
+
+    let p = redis.Pipeline(pool)
+    p.add(a)
+    p.exec()
+
+    a.set_result(redis.Result.ok(redis.IntReply(1)))
+
+    p.add(b)
+    p.exec()
+
+    ut.assert_eq(pool.acquires, 2)
+    ut.assert_eq(a.result().err, redis.ERR_NOERR)
+    ut.assert_eq(b.result().err, redis.ERR_IO)
+}
+
+// ---------- client ----------
+
+@test
+func test_pipeline_uses_client_pool() {
+    let pool = NoConnPool()
+    let c = redis.RedisClient(pool)
+
+    let p = c.pipeline()
+    p.add(redis.Command("PING"))
+    p.exec()
+
+    ut.assert_eq(pool.acquires, 1)
+}
+
+@test
+func test_close_closes_pool() {
+    let pool = NoConnPool()
+    let c = redis.RedisClient(pool)
+    c.close()
+    ut.assert_eq(pool.closes, 1)
+}
+
+/// Each method runs exactly one command.
+@test
+func test_method_acquires_once() {
+    let pool = NoConnPool()
+    let c = redis.RedisClient(pool)
+    c.get("k")
+    ut.assert_eq(pool.acquires, 1)
+}
+
+@test
+func test_failure_returns_false() {
+    let c = redis.RedisClient(NoConnPool())
+    let pairs = dict[str, str]()
+    pairs["a"] = "1"
+
+    ut.assert_true(!c.ping())
+    ut.assert_true(!c.client_setname("app"))
+    ut.assert_true(!c.set("k", "v"))
+    ut.assert_true(!c.setex("k", 10, "v"))
+    ut.assert_true(!c.setnx("k", "v"))
+    ut.assert_true(!c.mset(pairs))
+    ut.assert_true(!c.exists("k"))
+    ut.assert_true(!c.expire("k", 10))
+    ut.assert_true(!c.rename("k", "k2"))
+    ut.assert_true(!c.persist("k"))
+    ut.assert_true(!c.ltrim("k", 0, -1))
+    ut.assert_true(!c.hexists("k", "f"))
+    ut.assert_true(!c.sismember("k", "m"))
+    ut.assert_true(!c.flushdb())
+}
+
+@test
+func test_failure_returns_nil() {
+    let c = redis.RedisClient(NoConnPool())
+
+    ut.assert_true(c.echo("x") == nil)
+    ut.assert_true(c.get("k") == nil)
+    ut.assert_true(c.mget(["k"]) == nil)
+    ut.assert_true(c.keys("*") == nil)
+    ut.assert_true(c.type_of("k") == nil)
+    ut.assert_true(c.lrange("k", 0, -1) == nil)
+    ut.assert_true(c.lpop("k") == nil)
+    ut.assert_true(c.rpop("k") == nil)
+    ut.assert_true(c.lindex("k", 0) == nil)
+    ut.assert_true(c.hget("k", "f") == nil)
+    ut.assert_true(c.hkeys("k") == nil)
+    ut.assert_true(c.hvals("k") == nil)
+    ut.assert_true(c.hgetall("k") == nil)
+    ut.assert_true(c.smembers("k") == nil)
+    ut.assert_true(c.zscore("k", "m") == nil)
+    ut.assert_true(c.zrange("k", 0, -1) == nil)
+}
+
+@test
+func test_failure_returns_minus_one() {
+    let c = redis.RedisClient(NoConnPool())
+
+    ut.assert_eq(c.client_id(), -1)
+    ut.assert_eq(c.incr("k"), -1)
+    ut.assert_eq(c.append("k", "v"), -1)
+    ut.assert_eq(c.strlen("k"), -1)
+    ut.assert_eq(c.decr("k"), -1)
+    ut.assert_eq(c.incrby("k", 2), -1)
+    ut.assert_eq(c.decrby("k", 2), -1)
+    ut.assert_eq(c.del(["k"]), -1)
+    ut.assert_eq(c.ttl("k"), -1)
+    ut.assert_eq(c.lpush("k", "v"), -1)
+    ut.assert_eq(c.rpush("k", "v"), -1)
+    ut.assert_eq(c.llen("k"), -1)
+    ut.assert_eq(c.lrem("k", 1, "v"), -1)
+    ut.assert_eq(c.hset("k", "f", "v"), -1)
+    ut.assert_eq(c.hdel("k", ["f"]), -1)
+    ut.assert_eq(c.hlen("k"), -1)
+    ut.assert_eq(c.hincrby("k", "f", 1), -1)
+    ut.assert_eq(c.sadd("k", "m"), -1)
+    ut.assert_eq(c.srem("k", "m"), -1)
+    ut.assert_eq(c.scard("k"), -1)
+    ut.assert_eq(c.zadd("k", 1.5, "m"), -1)
+    ut.assert_eq(c.zrem("k", "m"), -1)
+    ut.assert_eq(c.zrank("k", "m"), -1)
+    ut.assert_eq(c.zcard("k"), -1)
+    ut.assert_eq(c.dbsize(), -1)
+}
+
+// ---------- new commands without a Conn ----------
+
+@test
+func test_new_methods_fail_without_conn() {
+    let c = redis.RedisClient(NoConnPool())
+
+    ut.assert_true(!c.set_opts("k", "v", redis.SetOptions()))
+    ut.assert_true(c.getset("k", "v") == nil)
+    ut.assert_true(c.hmget("k", ["f"]) == nil)
+    ut.assert_true(c.scan(0) == nil)
+    ut.assert_true(c.hscan("k", 0) == nil)
+    ut.assert_true(c.sscan("k", 0) == nil)
+    ut.assert_true(c.zscan("k", 0) == nil)
+    ut.assert_eq(c.lpush_all("k", ["a", "b"]), -1)
+    ut.assert_eq(c.rpush_all("k", ["a", "b"]), -1)
+    ut.assert_eq(c.sadd_all("k", ["a", "b"]), -1)
+    ut.assert_eq(c.srem_all("k", ["a", "b"]), -1)
+
+    let res = c.execute(redis.Command("PING"))
+    ut.assert_eq(res.err, redis.ERR_IO)
+}
+
+/// Empty value lists are rejected before any acquire.
+@test
+func test_all_methods_empty_list_skips_acquire() {
+    let pool = NoConnPool()
+    let c = redis.RedisClient(pool)
+
+    ut.assert_eq(c.lpush_all("k", []), -1)
+    ut.assert_eq(c.rpush_all("k", []), -1)
+    ut.assert_eq(c.sadd_all("k", []), -1)
+    ut.assert_eq(c.srem_all("k", []), -1)
+    ut.assert_eq(pool.acquires, 0)
+}
+
+// ---------- transaction without a Conn ----------
+
+@test
+func test_transaction_add_fails_without_conn() {
+    let tx = redis.Transaction(NoConnPool())
+    let cmd = redis.Command("SET", "k", "v")
+
+    ut.assert_true(!tx.add(cmd))
+    ut.assert_eq(cmd.result().err, redis.ERR_IO)
+    ut.assert_eq(cmd.result().errmsg, "connection unavailable")
+    ut.assert_true(!tx.exec())
+}
+
+@test
+func test_transaction_watch_and_discard_without_conn() {
+    let pool = NoConnPool()
+    let tx = redis.Transaction(pool)
+
+    ut.assert_true(!tx.watch(["k"]))
+    ut.assert_true(!tx.exec())
+    tx.discard()
+    ut.assert_eq(pool.closes, 0)
+}
+
+// ---------- execute() rejects stream-breaking commands (X1) ----------
+
+/// Commands that would desynchronize the pooled Conn are rejected locally
+/// with ERR_UNSUPPORTED, without ever acquiring a Conn.
+@test
+func test_execute_rejects_unsupported_commands() {
+    let pool = NoConnPool()
+    let c = redis.RedisClient(pool)
+
+    let ops = ["SUBSCRIBE", "PSUBSCRIBE", "SSUBSCRIBE", "MONITOR",
+               "UNSUBSCRIBE", "PUNSUBSCRIBE", "SUNSUBSCRIBE", "SYNC", "PSYNC",
+               "MULTI", "EXEC", "DISCARD", "WATCH", "UNWATCH",
+               "HELLO", "RESET", "QUIT", "subscribe", "unsubscribe", "sync"]
+    for op in ops {
+        let cmd = redis.Command(op, "x")
+        let res = c.execute(cmd)
+        ut.assert_eq(res.err, redis.ERR_UNSUPPORTED)
+        ut.assert_eq(cmd.result().err, redis.ERR_UNSUPPORTED)
+    }
+
+    let reply = redis.Command("CLIENT", "reply", "OFF")
+    ut.assert_eq(c.execute(reply).err, redis.ERR_UNSUPPORTED)
+
+    ut.assert_eq(pool.acquires, 0)
+}
+
+/// Ordinary commands, including other CLIENT subcommands and SELECT, are
+/// not intercepted: they reach the pool (which has no Conn here).
+@test
+func test_execute_allows_ordinary_commands() {
+    let pool = NoConnPool()
+    let c = redis.RedisClient(pool)
+
+    ut.assert_eq(c.execute(redis.Command("GET", "k")).err, redis.ERR_IO)
+    ut.assert_eq(c.execute(redis.Command("CLIENT", "ID")).err, redis.ERR_IO)
+    ut.assert_eq(c.execute(redis.Command("SELECT", "1")).err, redis.ERR_IO)
+    ut.assert_eq(pool.acquires, 3)
+}
+
+/// Pipeline.add rejects stream-breaking commands at once; the rest of the
+/// batch is unaffected (Y1). No-argument forms are covered too (Y3).
+@test
+func test_pipeline_add_rejects_unsupported() {
+    let pool = NoConnPool()
+    let p = redis.Pipeline(pool)
+
+    let sub = redis.Command("SUBSCRIBE", "ch")
+    let multi = redis.Command("MULTI")
+    let get = redis.Command("GET", "k")
+    p.add(sub)
+    p.add(multi)
+    p.add(get)
+
+    ut.assert_eq(sub.result().err, redis.ERR_UNSUPPORTED)
+    ut.assert_eq(multi.result().err, redis.ERR_UNSUPPORTED)
+    ut.assert_eq(get.result().err, redis.ERR_NOEXEC)
+
+    p.exec()
+    ut.assert_eq(sub.result().err, redis.ERR_UNSUPPORTED)
+    ut.assert_eq(multi.result().err, redis.ERR_UNSUPPORTED)
+    ut.assert_eq(get.result().err, redis.ERR_IO)
+    ut.assert_eq(pool.acquires, 1)
+}
+
+/// Transaction.add rejects stream-breaking commands before acquiring a Conn
+/// or sending MULTI: inside MULTI the server would run EXEC immediately
+/// instead of queuing it (Y1).
+@test
+func test_transaction_add_rejects_unsupported() {
+    let pool = NoConnPool()
+    let tx = redis.Transaction(pool)
+
+    let exec = redis.Command("EXEC")
+    let sub = redis.Command("SUBSCRIBE", "ch")
+    let monitor = redis.Command("MONITOR")
+    ut.assert_true(!tx.add(exec))
+    ut.assert_true(!tx.add(sub))
+    ut.assert_true(!tx.add(monitor))
+
+    ut.assert_eq(exec.result().err, redis.ERR_UNSUPPORTED)
+    ut.assert_eq(sub.result().err, redis.ERR_UNSUPPORTED)
+    ut.assert_eq(monitor.result().err, redis.ERR_UNSUPPORTED)
+    ut.assert_eq(pool.acquires, 0)
+}
+
+/// discard is safe to call repeatedly and in any state, so callers can use
+/// it as the cleanup on every early-return path (Y2).
+@test
+func test_transaction_discard_is_repeatable() {
+    let pool = NoConnPool()
+    let tx = redis.Transaction(pool)
+
+    tx.discard()
+    tx.discard()
+    ut.assert_true(!tx.exec())
+    tx.discard()
+    ut.assert_eq(pool.closes, 0)
+}
+
+/// Empty argument lists fail locally instead of sending an arity-invalid
+/// command to the server (Z4), matching sadd_all/srem_all.
+@test
+func test_empty_lists_fail_without_a_conn() {
+    let pool = NoConnPool()
+    let c = redis.RedisClient(pool)
+
+    ut.assert_eq(c.del([]), -1)
+    ut.assert_true(c.mget([]) == nil)
+    ut.assert_eq(c.hdel("k", []), -1)
+    ut.assert_true(c.hmget("k", []) == nil)
+    ut.assert_eq(pool.acquires, 0)
+}
+
+/// A negative EX/PX must fail locally, not be silently dropped: dropping it
+/// would store the key without any expiry and report success (A1).
+@test
+func test_set_opts_rejects_negative_ttl() {
+    let pool = NoConnPool()
+    let c = redis.RedisClient(pool)
+
+    let ex = redis.SetOptions()
+    ex.ex = -1
+    ut.assert_true(!c.set_opts("k", "v", ex))
+
+    let px = redis.SetOptions()
+    px.px = -5
+    ut.assert_true(!c.set_opts("k", "v", px))
+
+    ut.assert_eq(pool.acquires, 0)
+}
+
+/// An empty dict fails locally instead of sending an arity-invalid MSET (A2).
+@test
+func test_mset_empty_fails_without_a_conn() {
+    let pool = NoConnPool()
+    let c = redis.RedisClient(pool)
+
+    ut.assert_true(!c.mset(dict[str, str]()))
+    ut.assert_eq(pool.acquires, 0)
+}
+
+/// An out-of-range port fails acquire locally, before any dial (B2).
+@test
+func test_pool_rejects_invalid_port() {
+    let ports = [0, -1, 70000]
+    for port in ports {
+        let opts = redis.Options()
+        opts.port = port
+
+        let tcp = redis.SingleTcpPool(opts)
+        ut.assert_true(tcp.acquire() == nil)
+
+        let tls = redis.SingleTlsPool(opts)
+        ut.assert_true(tls.acquire() == nil)
+    }
+}

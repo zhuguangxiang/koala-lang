@@ -1,0 +1,230 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+/// A MULTI/EXEC transaction over one Conn borrowed from the pool.
+///
+/// The Conn is acquired on the first `watch` or `add` and held until `exec` or
+/// `discard`, so other commands on the same single-Conn client fail with
+/// "connection unavailable" while the transaction is open.
+///
+/// Always finish with `exec` or `discard`, on every code path: Koala has no
+/// destructors, so an abandoned transaction keeps the Conn forever and the
+/// client stays unusable. On an early return, call `discard()` first; it is
+/// safe to call repeatedly and in any state.
+///
+/// `add` writes one command and reads its +QUEUED reply immediately; `exec`
+/// sends EXEC and stores one Result per queued Command, in submission order.
+/// A runtime error inside EXEC (e.g. WRONGTYPE) is an ErrorReply element of
+/// the array and lands as a failed Result on that one Command only.
+///
+/// Example:
+///     let tx = c.multi()
+///     let set = redis.Command(redis.CMD_SET, "k", "v")
+///     let get = redis.Command(redis.CMD_GET, "k")
+///     tx.add(set)
+///     tx.add(get)
+///     tx.exec()
+///     print((get.result().val as redis.BulkReply)!.value)
+pub class Transaction {
+    /// Pool this transaction borrows its Conn from.
+    let _pool ConnPool
+
+    /// The borrowed Conn; nil until the first watch/add, and after exec/discard.
+    var _conn Conn? = nil
+
+    /// Queued commands, in submission order.
+    let _cmds = list[Command]()
+
+    /// True once a WATCH was sent; a watch-only transaction must UNWATCH
+    /// before giving the Conn back, or the watch leaks to the next borrower.
+    var _watched bool = false
+
+    /// Create an empty transaction over `pool`.
+    pub func __init__(pool ConnPool) {
+        _pool = pool
+    }
+
+    /// WATCH `keys` before queuing; true when the server accepted it.
+    ///
+    /// Must be called before the first `add`. When a watched key changes,
+    /// `exec` returns false and every queued Command keeps ERR_NOEXEC.
+    /// After any `watch` call, finish with `exec` or `discard`: both clear
+    /// the watch (UNWATCH when nothing was queued) before returning the Conn.
+    pub func watch(keys list[str]) bool {
+        if _cmds.len() > 0 { return false }
+
+        if let conn = _acquire() {
+            _watched = true
+            return _roundtrip(conn, Command(CMD_WATCH).extend(keys)).err == ERR_NOERR
+        }
+        return false
+    }
+
+    /// Queue one command; true when the server answered +QUEUED.
+    ///
+    /// The first call sends MULTI. A queue-time error (unknown command, wrong
+    /// arity) is stored on `cmd` and makes the later EXEC fail with EXECABORT.
+    /// Commands that would break the request/reply contract are rejected at
+    /// once with ERR_UNSUPPORTED, without acquiring a Conn or sending MULTI;
+    /// see RedisClient.execute.
+    pub func add(cmd Command) bool {
+        if let r = unsupported_result(cmd) {
+            cmd.set_result(r)
+            return false
+        }
+
+        let acquired = _acquire()
+        if acquired == nil {
+            cmd.set_result(Result.error(ERR_IO, "connection unavailable"))
+            return false
+        }
+        let conn = acquired
+
+        if _cmds.len() == 0 {
+            let r = _roundtrip(conn, Command(CMD_MULTI))
+            if r.err != ERR_NOERR {
+                cmd.set_result(r)
+                return false
+            }
+        }
+
+        let r = _roundtrip(conn, cmd)
+        if r.err != ERR_NOERR {
+            cmd.set_result(r)
+        }
+        _cmds.append(cmd)
+        return r.err == ERR_NOERR
+    }
+
+    /// Send EXEC and store one Result per queued Command; true when the
+    /// transaction committed. Returns false when it was aborted by WATCH,
+    /// rejected at queue time, or the Conn failed. The Conn is then returned
+    /// to the pool (or discarded when broken) and the transaction is empty.
+    pub func exec() bool {
+        if _conn == nil || _cmds.len() == 0 {
+            if let conn = _conn { _clear_watch(conn) }
+            _finish()
+            return false
+        }
+        let conn = _conn!
+
+        let r = _roundtrip(conn, Command(CMD_EXEC))
+        if r.err == ERR_NOERR {
+            if let arr = r.val as ArrayReply {
+                if arr.items.len() == _cmds.len() {
+                    var i = 0
+                    for cmd in _cmds {
+                        let elem = arr.items[i]
+                        if elem is ErrorReply {
+                            cmd.set_result(error_result(elem.msg))
+                        } else {
+                            cmd.set_result(Result.ok(elem))
+                        }
+                        i = i + 1
+                    }
+                    _finish()
+                    return true
+                }
+
+                // One reply per queued command is the EXEC contract; a
+                // mismatch means the stream can no longer be trusted.
+                conn.mark_broken()
+                _fail_pending(Result.error(ERR_PROTOCOL, "EXEC reply length mismatch"))
+                _finish()
+                return false
+            }
+
+            if r.val is NilReply {
+                // *-1: a watched key changed; nothing ran.
+                _finish()
+                return false
+            }
+
+            // EXEC answered with neither an array nor nil: protocol violation.
+            conn.mark_broken()
+            _fail_pending(Result.error(ERR_PROTOCOL, "unexpected EXEC reply"))
+            _finish()
+            return false
+        }
+
+        // EXECABORT or a wire failure: every queued command shares the error.
+        _fail_pending(r)
+        _finish()
+        return false
+    }
+
+    /// Give every command that never ran (still ERR_NOEXEC) the result `r`;
+    /// commands that already failed at queue time keep their own error.
+    func _fail_pending(r Result) {
+        for cmd in _cmds {
+            if cmd.result().err == ERR_NOEXEC {
+                cmd.set_result(r)
+            }
+        }
+    }
+
+    /// Send DISCARD (or UNWATCH when nothing was queued) and give the Conn
+    /// back; queued Commands keep ERR_NOEXEC.
+    pub func discard() {
+        if let conn = _conn {
+            if !conn.is_broken() {
+                if _cmds.len() > 0 {
+                    _roundtrip(conn, Command(CMD_DISCARD))
+                } else {
+                    _clear_watch(conn)
+                }
+            }
+        }
+        _finish()
+    }
+
+    /// Clear a watch-only transaction's WATCH before the Conn goes back to
+    /// the pool; only EXEC and DISCARD clear it server-side, and neither is
+    /// sent when nothing was queued. A failed UNWATCH leaves the watch state
+    /// unknown, so the Conn is discarded instead.
+    func _clear_watch(conn Conn) {
+        if !_watched || conn.is_broken() { return }
+        if _roundtrip(conn, Command(CMD_UNWATCH)).err != ERR_NOERR {
+            conn.mark_broken()
+        }
+    }
+
+    /// Borrow the Conn, once per transaction.
+    func _acquire() Conn? {
+        if let conn = _conn {
+            if conn.is_broken() { return nil }
+            return conn
+        }
+
+        let conn = _pool.acquire()
+        if let c = conn { _conn = c }
+        return conn
+    }
+
+    /// Write one command, flush, read one reply. A broken Conn yields ERR_IO.
+    func _roundtrip(conn Conn, cmd Command) Result {
+        if conn.is_broken() { return Result.error(ERR_IO, "") }
+
+        conn.write_cmd(cmd)
+        conn.flush()
+        if conn.is_broken() { return Result.error(ERR_IO, "") }
+
+        return conn.receive()
+    }
+
+    /// Give the Conn back and reset the transaction.
+    func _finish() {
+        if let conn = _conn {
+            if conn.is_broken() {
+                _pool.discard(conn)
+            } else {
+                _pool.release(conn)
+            }
+        }
+        _conn = nil
+        _cmds.clear()
+        _watched = false
+    }
+}

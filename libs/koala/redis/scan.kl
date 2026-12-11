@@ -1,0 +1,26 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+/// One page of a cursor-based iteration (SCAN, HSCAN, SSCAN, ZSCAN).
+///
+/// Feed `cursor` back into the next call; `done()` reports the end of the
+/// iteration. For HSCAN and ZSCAN, `items` holds alternating field/member and
+/// value/score words in wire order.
+pub class ScanPage {
+    /// Cursor to pass to the next call; 0 means the iteration is complete.
+    pub let cursor int
+
+    /// The elements of this page. May be empty even when `done()` is false.
+    pub let items list[str]
+
+    /// Create a page from its cursor and elements.
+    pub func __init__(cursor int, items list[str]) {
+        self.cursor = cursor
+        self.items = items
+    }
+
+    /// True when the iteration is complete.
+    pub func done() bool { return cursor == 0 }
+}

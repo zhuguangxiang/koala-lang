@@ -1,0 +1,85 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+import "std/ut"
+import "koala/redis"
+
+@test
+func test_defaults() {
+    let opts = redis.Options()
+    ut.assert_eq(opts.host, "127.0.0.1")
+    ut.assert_eq(opts.port, 6379)
+    ut.assert_eq(opts.name, "")
+    ut.assert_eq(opts.username, "")
+    ut.assert_eq(opts.password, "")
+    ut.assert_eq(opts.db, 0)
+    ut.assert_eq(opts.connect_timeout_ms, 5000)
+    ut.assert_eq(opts.read_timeout_ms, 3000)
+    ut.assert_eq(opts.write_timeout_ms, 3000)
+}
+
+@test
+func test_set_fields() {
+    let opts = redis.Options()
+    opts.host = "redis.local"
+    opts.port = 6380
+    opts.name = "app"
+    opts.username = "worker"
+    opts.password = "secret"
+    opts.db = 3
+    opts.read_timeout_ms = 0
+
+    ut.assert_eq(opts.host, "redis.local")
+    ut.assert_eq(opts.port, 6380)
+    ut.assert_eq(opts.name, "app")
+    ut.assert_eq(opts.username, "worker")
+    ut.assert_eq(opts.password, "secret")
+    ut.assert_eq(opts.db, 3)
+    ut.assert_eq(opts.read_timeout_ms, 0)
+}
+
+@test
+func test_set_options_defaults() {
+    let opts = redis.SetOptions()
+    ut.assert_eq(opts.ex, 0)
+    ut.assert_eq(opts.px, 0)
+    ut.assert_false(opts.nx)
+    ut.assert_false(opts.xx)
+    ut.assert_false(opts.keepttl)
+}
+
+/// Limits and the Options max_* fields share the same defaults:
+/// 512MB bulk (Redis proto-max-bulk-len), 1M array elements, 64 levels,
+/// 64KB header lines.
+@test
+func test_limits_defaults() {
+    let l = redis.Limits()
+    ut.assert_eq(l.max_bulk_len, 536870912)
+    ut.assert_eq(l.max_array_len, 1000000)
+    ut.assert_eq(l.max_depth, 64)
+    ut.assert_eq(l.max_line_len, 65536)
+
+    let opts = redis.Options()
+    ut.assert_eq(opts.max_bulk_len, 536870912)
+    ut.assert_eq(opts.max_array_len, 1000000)
+    ut.assert_eq(opts.max_depth, 64)
+    ut.assert_eq(opts.max_line_len, 65536)
+}
+
+/// Options.limits() copies the max_* fields into a Limits.
+@test
+func test_options_limits_propagate() {
+    let opts = redis.Options()
+    opts.max_bulk_len = 1024
+    opts.max_array_len = 10
+    opts.max_depth = 4
+    opts.max_line_len = 128
+
+    let l = opts.limits()
+    ut.assert_eq(l.max_bulk_len, 1024)
+    ut.assert_eq(l.max_array_len, 10)
+    ut.assert_eq(l.max_depth, 4)
+    ut.assert_eq(l.max_line_len, 128)
+}

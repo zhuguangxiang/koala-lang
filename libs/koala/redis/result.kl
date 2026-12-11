@@ -1,0 +1,95 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+// ---------- error codes ----------
+
+pub let ERR_NOERR      int = 0
+pub let ERR_SERVER     int = 1
+pub let ERR_WRONGTYPE  int = 2
+pub let ERR_NOAUTH     int = 3
+pub let ERR_IO         int = 4
+pub let ERR_TIMEOUT    int = 5
+pub let ERR_PROTOCOL   int = 6
+pub let ERR_NOEXEC     int = 7
+pub let ERR_WRONGPASS  int = 8
+pub let ERR_NOPERM     int = 9
+pub let ERR_EXECABORT  int = 10
+pub let ERR_NOSCRIPT   int = 11
+pub let ERR_BUSY       int = 12
+pub let ERR_LOADING    int = 13
+pub let ERR_READONLY   int = 14
+pub let ERR_MASTERDOWN int = 15
+pub let ERR_OOM        int = 16
+pub let ERR_MOVED      int = 17
+pub let ERR_ASK        int = 18
+pub let ERR_UNSUPPORTED int = 19
+
+// ---------- code -> messages ----------
+
+let error_msg = [
+    "",                        // 0 NOERR
+    "server error",            // 1 SERVER
+    "wrong kind of value",     // 2 WRONGTYPE
+    "authentication required", // 3 NOAUTH
+    "io error",                // 4 IO
+    "timeout",                 // 5 TIMEOUT
+    "protocol error",          // 6 PROTOCOL
+    "command not executed",    // 7 NOEXEC
+    "wrong password",          // 8 WRONGPASS
+    "no permission",           // 9 NOPERM
+    "transaction aborted",     // 10 EXECABORT
+    "script not found",        // 11 NOSCRIPT
+    "server busy",             // 12 BUSY
+    "server loading",          // 13 LOADING
+    "readonly replica",        // 14 READONLY
+    "master down",             // 15 MASTERDOWN
+    "out of memory",           // 16 OOM
+    "slot moved",              // 17 MOVED
+    "slot ask",                // 18 ASK
+    "unsupported command",     // 19 UNSUPPORTED
+]
+
+/// Result holds the outcome of one Redis command: an integer error code
+/// for the program to branch on, a human-readable message, and the reply
+/// value. `err` is checked first; only then is `val` meaningful.
+pub class Result {
+    /// Decoded reply value; NilReply() when the server replied nil or when
+    /// an error occurred.
+    pub var val Reply = NilReply()
+    /// Error code, one of ERR_*. ERR_NOERR means success.
+    pub var err int = ERR_NOEXEC
+    /// Human-readable error message; empty on success.
+    pub var errmsg str = error_msg[ERR_NOEXEC]
+    /// The raw error-code word of a server error ("WRONGTYPE", "LOADING", ...),
+    /// empty for local errors (IO, TIMEOUT, PROTOCOL, NOEXEC) and on success.
+    /// Lets callers branch on codes without a dedicated ERR_* constant.
+    pub var errcode str = ""
+
+    /// Zero result of a command that has not run: a nil reply and ERR_NOEXEC.
+    pub func __init__() {}
+
+    /// Successful result carrying a reply value.
+    pub static func ok(v Reply) Result {
+        let r = Result()
+        r.val = v
+        r.err = ERR_NOERR
+        r.errmsg = ""
+        return r
+    }
+
+    /// Failed result. If `msg` is empty, the default message for `code` is used.
+    /// `errcode` stays empty; server errors go through `error_result`, which
+    /// fills it from the message's first word.
+    pub static func error(code int, msg str) Result {
+        let r = Result()
+        r.err = code
+        if msg.len() > 0 {
+            r.errmsg = msg
+        } else {
+            r.errmsg = error_msg[code]
+        }
+        return r
+    }
+}

@@ -1,0 +1,8 @@
+[package]
+name = "koala/redis"
+version = "0.1.0"
+description = "Redis RESP2 client"
+# Same workspace as koala/socket and koala/tls: dependencies must be
+# declared explicitly so wombat builds them first.
+dependencies = ["koala/socket", "koala/tls"]
+natives = []

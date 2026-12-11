@@ -1,0 +1,128 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+/// Options configures every Conn a pool creates, including reconnects.
+pub class Options {
+    /// Server host.
+    pub var host = "127.0.0.1"
+
+    /// Server port.
+    pub var port = 6379
+
+    /// Name reported via CLIENT SETNAME on each new Conn; empty skips it.
+    pub var name = ""
+
+    /// ACL username sent with AUTH; empty means the legacy one-argument AUTH
+    /// (the "default" user). Ignored when `password` is empty.
+    pub var username = ""
+
+    /// Password sent via AUTH on each new Conn; empty skips authentication.
+    pub var password = ""
+
+    /// Database selected via SELECT on each new Conn; 0 skips the SELECT.
+    pub var db = 0
+
+    /// Connect timeout in milliseconds. 0 means no timeout; negatives are
+    /// treated as 0. With TLS it also bounds the handshake.
+    pub var connect_timeout_ms = 5000
+
+    /// Read timeout in milliseconds. 0 means no timeout; negatives are
+    /// treated as 0.
+    pub var read_timeout_ms = 3000
+
+    /// Write timeout in milliseconds. 0 means no timeout; negatives are
+    /// treated as 0.
+    pub var write_timeout_ms = 3000
+
+    /// Largest bulk string accepted from the server, in bytes.
+    /// Defaults to 512MB, matching Redis `proto-max-bulk-len`.
+    pub var max_bulk_len = 536870912
+
+    /// Largest array accepted from the server, in elements.
+    pub var max_array_len = 1000000
+
+    /// Deepest reply nesting accepted from the server, in array levels.
+    pub var max_depth = 64
+
+    /// Longest reply header line accepted from the server, in bytes
+    /// (status/error text, integer text, bulk/array length line).
+    pub var max_line_len = 65536
+
+    /// Create Options with every field at its default.
+    pub func __init__() {}
+
+    /// The decode limits described by the max_* fields.
+    pub func limits() Limits {
+        let l = Limits()
+        l.max_bulk_len = max_bulk_len
+        l.max_array_len = max_array_len
+        l.max_depth = max_depth
+        l.max_line_len = max_line_len
+        return l
+    }
+}
+
+/// Limits caps what the decoder accepts from the server, so a hostile or
+/// buggy peer cannot exhaust memory or the stack with one reply.
+///
+/// A frame past any limit fails with ERR_PROTOCOL; the Conn is then broken
+/// and the pool reconnects. Values <= 0 fall back to the defaults at decode
+/// time. Limits apply per frame: one reply may still hold many large bulks.
+pub class Limits {
+    /// Largest bulk string in bytes; 512MB matches Redis `proto-max-bulk-len`.
+    pub var max_bulk_len int = 536870912
+
+    /// Largest array in elements.
+    pub var max_array_len int = 1000000
+
+    /// Maximum array nesting levels; the top-level array is level 1.
+    /// Scalars inside the deepest array are always allowed.
+    pub var max_depth int = 64
+
+    /// Longest header line in bytes, excluding the final CRLF's '\n'.
+    /// Bounds status/error text and length lines; bulk payloads are
+    /// bounded by max_bulk_len instead.
+    pub var max_line_len int = 65536
+
+    /// Create Limits with every field at its default.
+    pub func __init__() {}
+
+    /// Return a copy with every non-positive field replaced by its default.
+    pub func sanitized() Limits {
+        let d = Limits()
+        let out = Limits()
+        out.max_bulk_len = if max_bulk_len > 0 { max_bulk_len } else { d.max_bulk_len }
+        out.max_array_len = if max_array_len > 0 { max_array_len } else { d.max_array_len }
+        out.max_depth = if max_depth > 0 { max_depth } else { d.max_depth }
+        out.max_line_len = if max_line_len > 0 { max_line_len } else { d.max_line_len }
+        return out
+    }
+}
+
+/// SetOptions carries the optional flags of the SET command.
+///
+/// `ex` and `px` are mutually exclusive; so are `nx` and `xx`. The server
+/// rejects an invalid combination, which surfaces as a failed SET.
+pub class SetOptions {
+    /// Expire after this many seconds; 0 means no EX flag, negative fails
+    /// set_opts locally.
+    pub var ex int = 0
+
+    /// Expire after this many milliseconds; 0 means no PX flag, negative
+    /// fails set_opts locally.
+    pub var px int = 0
+
+    /// Only set the key when it does not exist.
+    pub var nx bool = false
+
+    /// Only set the key when it already exists.
+    pub var xx bool = false
+
+    /// Keep the existing TTL instead of clearing it.
+    pub var keepttl bool = false
+
+    /// Create SetOptions with no flags.
+    pub func __init__() {}
+}

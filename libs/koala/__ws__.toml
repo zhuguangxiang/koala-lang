@@ -18,6 +18,7 @@ packages = [
     "random",
     "re",
     "readline",
+    "redis",
     "shlex",
     "socket",
     "sse",

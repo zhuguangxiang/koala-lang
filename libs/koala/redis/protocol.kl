@@ -1,0 +1,338 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+import "std/io"
+
+/// Encode a command as a RESP array of bulk strings.
+///
+/// ```
+/// ("PING",   [])                 -->  *1\r\n$4\r\nPING\r\n
+/// ("GET",    ["foo"])            -->  *2\r\n$3\r\nGET\r\n$3\r\nfoo\r\n
+/// ("SET",    ["foo", "bar"])     -->  *3\r\n$3\r\nSET\r\n$3\r\nfoo\r\n$3\r\nbar\r\n
+/// ("MGET",   ["a", "b"])         -->  *3\r\n$4\r\nMGET\r\n$1\r\na\r\n$1\r\nb\r\n
+/// ("CLIENT", ["ID"])             -->  *2\r\n$6\r\nCLIENT\r\n$2\r\nID\r\n
+/// ("CLIENT", ["SETNAME", "app"]) -->  *3\r\n$6\r\nCLIENT\r\n$7\r\nSETNAME\r\n$3\r\napp\r\n
+/// ```
+///
+/// Arguments
+/// - `id`:   The command word, e.g. "GET" or "CLIENT".
+/// - `args`: The argument words that follow `id`. For sub-commands like
+///   CLIENT SETNAME, the sub-command word is args[0].
+///
+/// Returns
+/// The complete command frame as bytes, ready to write to a connection.
+pub func encode(id str, args list[str]) bytes {
+    let bs = list[bytes]()
+    for a in args { bs.append(a.to_bytes()) }
+    return encode_bytes(id, bs)
+}
+
+/// Encode a command whose arguments are exact bytes (binary safe).
+///
+/// Same framing as `encode`; argument bytes are written unchanged, so values
+/// that are not valid UTF-8 survive the round trip.
+pub func encode_bytes(id str, args list[bytes]) bytes {
+    let buf = Buffer()
+
+    buf.write_byte('*')
+
+    let total = 1 + args.len()
+    buf.write_str(str(total))
+
+    buf.write_str("\r\n")
+
+    _write_bulk(buf, id.to_bytes())
+
+    for a in args { _write_bulk(buf, a) }
+
+    return buf.to_bytes()
+}
+
+/// Append one bulk-string frame to `buf`.
+func _write_bulk(buf Buffer, data bytes) {
+    buf.write_byte('$')
+    buf.write_str(str(data.len()))
+    buf.write_str("\r\n")
+    buf.write(data)
+    buf.write_str("\r\n")
+}
+
+/// Parse one RESP2 reply from `br`.
+///
+/// The five RESP2 reply types map to:
+/// - `+` -> Result.ok(StatusReply)
+/// - `-` -> Result.error(code, msg); the server error is data, not a panic
+/// - `:` -> Result.ok(IntReply)
+/// - `$` -> Result.ok(BulkReply), or Result.ok(NilReply()) for `$-1`
+/// - `*` -> Result.ok(ArrayReply), or Result.ok(NilReply()) for `*-1`
+///
+/// Strictness: every line must end with CRLF; integers must be plain decimal
+/// (optional '-', digits only, within int64 range); only length -1 means nil.
+/// Inside an array, a server error is kept as an ErrorReply element so mixed
+/// replies (EXEC, Lua) lose nothing; a wire-level failure still stops at once.
+///
+/// Wire-level failures (EOF, truncated frame, unknown type byte) become
+/// `Result.error(ERR_IO, "")` or `Result.error(ERR_PROTOCOL, "")`.
+///
+/// `limits` caps bulk size, array size, nesting depth and header line length;
+/// a frame past any limit fails with ERR_PROTOCOL before the decoder
+/// allocates for it. Values <= 0 in `limits` fall back to the defaults.
+pub func decode(br io.BufReader, limits Limits? = nil) Result {
+    var l = Limits()
+    if let lim = limits { l = lim.sanitized() }
+    return _decode(br, l, 0, Buffer())
+}
+
+/// Decode with limits that are already sanitized. Conn caches its sanitized
+/// Limits once in setup, so the hot receive path skips the per-reply copy.
+func decode_checked(br io.BufReader, limits Limits) Result {
+    return _decode(br, limits, 0, Buffer())
+}
+
+/// Read one header line into `line` (clearing it first), bounded by max_len.
+/// The '\n' is consumed but not appended, like BufReader.read_until; the
+/// trailing '\r' is left for the caller to check.
+///
+/// Returns 0 on success, -1 on EOF/IO failure, -2 when the line grows past
+/// max_len before a '\n' arrives (the stream is then untrusted).
+func _read_line(br io.BufReader, line Buffer, max_len int) int {
+    line.clear()
+    loop {
+        let n = br.avail()
+        if n > 0 {
+            // n == avail, so peek cannot panic or refill.
+            let view = br.peek(n)
+            var i = 0
+            while i < n {
+                if view[i] == '\n' {
+                    if line.len() + i > max_len { return -2 }
+                    if i > 0 { line.write(view.view(0, i)) }
+                    br.discard(i + 1)
+                    return 0
+                }
+                i = i + 1
+            }
+
+            if line.len() + n > max_len { return -2 }
+            line.write(view)
+            br.discard(n)
+        }
+        if br.fill() <= 0 { return -1 }
+    }
+}
+
+/// Decode one frame at nesting `depth`, reusing `line` as the header scratch
+/// buffer. The header is turned into a str before any recursion, so one
+/// buffer serves the whole reply tree.
+func _decode(br io.BufReader, limits Limits, depth int, line Buffer) Result {
+    // Type byte without a bytes(1) allocation: probe, peek, consume.
+    if br.avail() == 0 && br.fill() <= 0 {
+        return Result.error(ERR_IO, "")
+    }
+    let t = int(br.peek(1)[0])
+    br.discard(1)
+
+    let rc = _read_line(br, line, limits.max_line_len)
+    if rc == -1 { return Result.error(ERR_IO, "") }
+    if rc == -2 { return Result.error(ERR_PROTOCOL, "reply line too long") }
+
+    // The line must end with CRLF: read_until consumed the '\n', so the last
+    // remaining byte has to be '\r'.
+    if line.len() == 0 || line[line.len() - 1] != '\r' {
+        return Result.error(ERR_PROTOCOL, "")
+    }
+    line.pop()
+
+    let body = line.to_str()
+
+    if t == '+' {
+        // Simple strings must not carry a bare CR (RESP forbids it).
+        if body.index("\r") >= 0 { return Result.error(ERR_PROTOCOL, "") }
+        return Result.ok(StatusReply(body))
+    }
+
+    if t == '-' {
+        if body.index("\r") >= 0 { return Result.error(ERR_PROTOCOL, "") }
+        return _err_from_server(body)
+    }
+
+    if t == ':' {
+        let v = _parse_int(body) else {
+            return Result.error(ERR_PROTOCOL, "")
+        }
+        return Result.ok(IntReply(v))
+    }
+
+    if t == '$' {
+        let n = _parse_int(body) else {
+            return Result.error(ERR_PROTOCOL, "")
+        }
+        if n == -1 {
+            return Result.ok(NilReply())
+        }
+        if n < 0 {
+            return Result.error(ERR_PROTOCOL, "")
+        }
+        if n > limits.max_bulk_len {
+            return Result.error(ERR_PROTOCOL, "bulk reply too large")
+        }
+
+        let buf = bytes(n)
+        if io.read_exact(br, buf) != n {
+            return Result.error(ERR_IO, "")
+        }
+
+        let crlf = bytes(2)
+        if io.read_exact(br, crlf) != 2 {
+            return Result.error(ERR_IO, "")
+        }
+
+        if crlf[0] != '\r' || crlf[1] != '\n' {
+            return Result.error(ERR_PROTOCOL, "")
+        }
+        return Result.ok(BulkReply.from_bytes(buf))
+    }
+
+    if t == '*' {
+        let n = _parse_int(body) else {
+            return Result.error(ERR_PROTOCOL, "")
+        }
+        if n == -1 {
+            return Result.ok(NilReply())
+        }
+        if n < 0 {
+            return Result.error(ERR_PROTOCOL, "")
+        }
+        if n > limits.max_array_len {
+            return Result.error(ERR_PROTOCOL, "array reply too large")
+        }
+        // This array is nesting level depth + 1; scalars are never capped.
+        if depth >= limits.max_depth {
+            return Result.error(ERR_PROTOCOL, "reply nesting too deep")
+        }
+
+        // A server error inside an array is data: keep it as an ErrorReply
+        // element and read on. A wire-level failure stops at once.
+        let arr = ArrayReply()
+        var i = 0
+        while i < n {
+            let sub = _decode(br, limits, depth + 1, line)
+            if sub.err == ERR_IO || sub.err == ERR_PROTOCOL {
+                return sub
+            }
+
+            if sub.err == ERR_NOERR {
+                arr.items.append(sub.val)
+            } else {
+                arr.items.append(ErrorReply(_err_code(sub.errmsg), sub.errmsg))
+            }
+            i = i + 1
+        }
+
+        return Result.ok(arr)
+    }
+
+    return Result.error(ERR_PROTOCOL, "")
+}
+
+/// Parse a RESP integer strictly: optional '-', then one or more ASCII digits,
+/// nothing else, within int64 range. Returns nil when the text is not a valid
+/// RESP integer ("+5", " 5", "", "1x", overflow, ...).
+func _parse_int(body str) int? {
+    let bs = body.to_bytes()
+    if bs.len() == 0 { return nil }
+
+    var i = 0
+    var neg = false
+    if bs[0] == '-' {
+        neg = true
+        i = 1
+    }
+    if i == bs.len() { return nil }
+
+    var j = i
+    while j < bs.len() {
+        if bs[j] < '0' || bs[j] > '9' { return nil }
+        j = j + 1
+    }
+
+    // Range check on the digits with leading zeros skipped, so "0005" is fine
+    // but anything past int64 min/max is rejected.
+    while i < bs.len() - 1 && bs[i] == '0' { i = i + 1 }
+    let digits = body.substr(i).to_bytes()
+    let limit = if neg { "9223372036854775808" } else { "9223372036854775807" }
+    let lb = limit.to_bytes()
+    if digits.len() > lb.len() { return nil }
+    if digits.len() == lb.len() {
+        var k = 0
+        while k < lb.len() {
+            if digits[k] > lb[k] { return nil }
+            if digits[k] < lb[k] { break }
+            k = k + 1
+        }
+    }
+
+    // The format and range checks passed, so the parse cannot fail.
+    return body.to_int_or(0)
+}
+
+/// The first word of a server error message ("WRONGTYPE ... " -> "WRONGTYPE").
+func _err_code(msg str) str {
+    let sp = msg.index(" ")
+    if sp >= 0 {
+        return msg.substr(0, sp)
+    }
+    return msg
+}
+
+/// Classify a server error message into a failed Result.
+///
+/// Shared by the decoder (top-level errors) and the transaction (ErrorReply
+/// elements of an EXEC reply).
+pub func error_result(msg str) Result {
+    return _err_from_server(msg)
+}
+
+/// Classify a server error reply by its first word.
+///
+/// Known prefixes map to dedicated ERR_* constants (auth, transaction,
+/// scripting, retry/redirect conditions); anything else -> ERR_SERVER.
+/// The raw message is kept in `errmsg` and its first word in `errcode`.
+func _err_from_server(msg str) Result {
+    let prefix = _err_code(msg)
+
+    var code = ERR_SERVER
+    if prefix == "WRONGTYPE" {
+        code = ERR_WRONGTYPE
+    } else if prefix == "NOAUTH" {
+        code = ERR_NOAUTH
+    } else if prefix == "WRONGPASS" {
+        code = ERR_WRONGPASS
+    } else if prefix == "NOPERM" {
+        code = ERR_NOPERM
+    } else if prefix == "EXECABORT" {
+        code = ERR_EXECABORT
+    } else if prefix == "NOSCRIPT" {
+        code = ERR_NOSCRIPT
+    } else if prefix == "BUSY" {
+        code = ERR_BUSY
+    } else if prefix == "LOADING" {
+        code = ERR_LOADING
+    } else if prefix == "READONLY" {
+        code = ERR_READONLY
+    } else if prefix == "MASTERDOWN" {
+        code = ERR_MASTERDOWN
+    } else if prefix == "OOM" {
+        code = ERR_OOM
+    } else if prefix == "MOVED" {
+        code = ERR_MOVED
+    } else if prefix == "ASK" {
+        code = ERR_ASK
+    }
+
+    let r = Result.error(code, msg)
+    r.errcode = prefix
+    return r
+}

@@ -1,0 +1,653 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+import "std/io"
+import "std/ut"
+import "koala/redis"
+
+/// Wrap `text` in a buffered reader so decode has a byte stream.
+func _reader(text str) io.BufReader {
+    return io.BufReader(io.BytesIO.from_str(text))
+}
+
+/// Decode one reply from `text`.
+func _decode(text str) redis.Result {
+    return redis.decode(_reader(text))
+}
+
+@test
+func test_encode_set() {
+    let bs = redis.encode("SET", ["foo", "bar"])
+    ut.assert_eq(bs.to_str(), "*3\r\n$3\r\nSET\r\n$3\r\nfoo\r\n$3\r\nbar\r\n")
+}
+
+@test
+func test_parse_status() {
+    let r = (_decode("+OK\r\n").val as redis.StatusReply)!
+    ut.assert_eq(r.value, "OK")
+}
+
+@test
+func test_parse_pong() {
+    let r = (_decode("+PONG\r\n").val as redis.StatusReply)!
+    ut.assert_eq(r.value, "PONG")
+}
+
+@test
+func test_parse_integer() {
+    let r = (_decode(":42\r\n").val as redis.IntReply)!
+    ut.assert_eq(r.value, 42)
+}
+
+@test
+func test_parse_bulk() {
+    let r = (_decode("$3\r\nfoo\r\n").val as redis.BulkReply)!
+    ut.assert_eq(r.value, "foo")
+}
+
+@test
+func test_parse_nil_bulk() {
+    let r = _decode("$-1\r\n").val
+    ut.assert_true(r is redis.NilReply)
+}
+
+@test
+func test_parse_array() {
+    let r = (_decode("*2\r\n$1\r\na\r\n$1\r\nb\r\n").val as redis.ArrayReply)!
+    ut.assert_eq(r.items.len(), 2)
+    ut.assert_eq((r.items[0] as redis.BulkReply)!.value, "a")
+    ut.assert_eq((r.items[1] as redis.BulkReply)!.value, "b")
+}
+
+@test
+func test_parse_error() {
+    let res = _decode("-ERR bad command\r\n")
+    ut.assert_eq(res.err, redis.ERR_SERVER)
+    ut.assert_eq(res.errmsg, "ERR bad command")
+}
+
+@test
+func test_parse_nil_array() {
+    let r = _decode("*-1\r\n").val
+    ut.assert_true(r is redis.NilReply)
+}
+
+@test
+func test_parse_empty_array() {
+    let r = (_decode("*0\r\n").val as redis.ArrayReply)!
+    ut.assert_eq(r.items.len(), 0)
+}
+
+@test
+func test_parse_nested_array() {
+    let r = (_decode("*2\r\n*1\r\n:1\r\n$1\r\na\r\n").val as redis.ArrayReply)!
+    ut.assert_eq(r.items.len(), 2)
+    ut.assert_true(r.items[0] is redis.ArrayReply)
+    ut.assert_true(r.items[1] is redis.BulkReply)
+
+    let inner = (r.items[0] as redis.ArrayReply)!
+    ut.assert_eq(inner.items.len(), 1)
+    ut.assert_eq((inner.items[0] as redis.IntReply)!.value, 1)
+    ut.assert_eq((r.items[1] as redis.BulkReply)!.value, "a")
+}
+
+@test
+func test_encode_utf8_byte_length() {
+    let bs = redis.encode("SET", ["k", "你好"])
+    ut.assert_eq(bs.to_str(), "*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$6\r\n你好\r\n")
+}
+
+// ---------- encode ----------
+
+/// PING has no arguments.
+@test
+func test_encode_ping() {
+    let frame = redis.encode("PING", list[str]())
+    ut.assert_eq(frame.to_str(), "*1\r\n$4\r\nPING\r\n")
+}
+
+@test
+func test_encode_get() {
+    let frame = redis.encode("GET", ["foo"])
+    ut.assert_eq(frame.to_str(), "*2\r\n$3\r\nGET\r\n$3\r\nfoo\r\n")
+}
+
+/// The sub-command is the first argument.
+@test
+func test_encode_client_setname() {
+    let frame = redis.encode("CLIENT", ["SETNAME", "app"])
+    ut.assert_eq(frame.to_str(), "*3\r\n$6\r\nCLIENT\r\n$7\r\nSETNAME\r\n$3\r\napp\r\n")
+}
+
+@test
+func test_encode_empty_arg() {
+    let frame = redis.encode("SET", ["k", ""])
+    ut.assert_eq(frame.to_str(), "*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$0\r\n\r\n")
+}
+
+/// An argument may contain CRLF: its length frames it.
+@test
+func test_encode_crlf_in_arg() {
+    let frame = redis.encode("ECHO", ["a\r\nb"])
+    ut.assert_eq(frame.to_str(), "*2\r\n$4\r\nECHO\r\n$4\r\na\r\nb\r\n")
+}
+
+// ---------- decode: status ----------
+
+@test
+func test_decode_status_noerr() {
+    let r = _decode("+OK\r\n")
+    ut.assert_eq(r.err, redis.ERR_NOERR)
+    ut.assert_eq(r.errmsg, "")
+    ut.assert_true(r.val is redis.StatusReply)
+}
+
+@test
+func test_decode_empty_status() {
+    let r = (_decode("+\r\n").val as redis.StatusReply)!
+    ut.assert_eq(r.value, "")
+}
+
+// ---------- decode: server errors ----------
+
+/// The error class is the first word; errmsg keeps the original text.
+@test
+func test_decode_wrongtype() {
+    let r = _decode("-WRONGTYPE bad op\r\n")
+    ut.assert_eq(r.err, redis.ERR_WRONGTYPE)
+    ut.assert_eq(r.errmsg, "WRONGTYPE bad op")
+    ut.assert_true(r.val is redis.NilReply)
+}
+
+@test
+func test_decode_noauth() {
+    let r = _decode("-NOAUTH Authentication required.\r\n")
+    ut.assert_eq(r.err, redis.ERR_NOAUTH)
+    ut.assert_eq(r.errmsg, "NOAUTH Authentication required.")
+}
+
+@test
+func test_decode_error_single_word() {
+    let r = _decode("-ERR\r\n")
+    ut.assert_eq(r.err, redis.ERR_SERVER)
+    ut.assert_eq(r.errmsg, "ERR")
+}
+
+// ---------- decode: integer ----------
+
+@test
+func test_decode_negative_int() {
+    let r = (_decode(":-5\r\n").val as redis.IntReply)!
+    ut.assert_eq(r.value, -5)
+}
+
+/// -1 is a real value, not the invalid-text marker of `to_int_or`.
+@test
+func test_decode_minus_one_int() {
+    let r = _decode(":-1\r\n")
+    ut.assert_eq(r.err, redis.ERR_NOERR)
+    ut.assert_eq((r.val as redis.IntReply)!.value, -1)
+}
+
+@test
+func test_decode_bad_int() {
+    let r = _decode(":abc\r\n")
+    ut.assert_eq(r.err, redis.ERR_PROTOCOL)
+}
+
+// ---------- decode: bulk string ----------
+
+@test
+func test_decode_empty_bulk() {
+    let r = (_decode("$0\r\n\r\n").val as redis.BulkReply)!
+    ut.assert_eq(r.value, "")
+}
+
+/// The length frames the body, so it may contain CRLF.
+@test
+func test_decode_crlf_in_bulk() {
+    let r = (_decode("$4\r\na\r\nb\r\n").val as redis.BulkReply)!
+    ut.assert_eq(r.value, "a\r\nb")
+}
+
+@test
+func test_decode_utf8_bulk() {
+    let r = (_decode("$6\r\n你好\r\n").val as redis.BulkReply)!
+    ut.assert_eq(r.value, "你好")
+}
+
+@test
+func test_decode_bad_bulk_length() {
+    let r = _decode("$abc\r\n")
+    ut.assert_eq(r.err, redis.ERR_PROTOCOL)
+}
+
+/// The two bytes after the body must be CRLF.
+@test
+func test_decode_bulk_bad_terminator() {
+    let r = _decode("$3\r\nfooXX")
+    ut.assert_eq(r.err, redis.ERR_PROTOCOL)
+}
+
+@test
+func test_decode_truncated_bulk_body() {
+    let r = _decode("$3\r\nfo")
+    ut.assert_eq(r.err, redis.ERR_IO)
+}
+
+@test
+func test_decode_truncated_bulk_terminator() {
+    let r = _decode("$3\r\nfoo")
+    ut.assert_eq(r.err, redis.ERR_IO)
+}
+
+// ---------- decode: array ----------
+
+@test
+func test_decode_array_mixed() {
+    let r = (_decode("*3\r\n:1\r\n+OK\r\n$1\r\na\r\n").val as redis.ArrayReply)!
+    ut.assert_eq(r.items.len(), 3)
+    ut.assert_true(r.items[0] is redis.IntReply)
+    ut.assert_true(r.items[1] is redis.StatusReply)
+    ut.assert_true(r.items[2] is redis.BulkReply)
+}
+
+/// MGET replies with a nil element for a missing key.
+@test
+func test_decode_array_nil_element() {
+    let r = (_decode("*2\r\n$-1\r\n$1\r\na\r\n").val as redis.ArrayReply)!
+    ut.assert_eq(r.items.len(), 2)
+    ut.assert_true(r.items[0] is redis.NilReply)
+    ut.assert_true(r.items[1] is redis.BulkReply)
+}
+
+@test
+func test_decode_bad_array_length() {
+    let r = _decode("*abc\r\n")
+    ut.assert_eq(r.err, redis.ERR_PROTOCOL)
+}
+
+@test
+func test_decode_truncated_array() {
+    let r = _decode("*2\r\n:1\r\n")
+    ut.assert_eq(r.err, redis.ERR_IO)
+}
+
+/// A server error inside an array is reported, and the rest of the array is consumed.
+@test
+func test_decode_array_server_error() {
+    let br = _reader("*2\r\n-ERR x\r\n:1\r\n+OK\r\n")
+
+    let r1 = redis.decode(br)
+    ut.assert_eq(r1.err, redis.ERR_NOERR)
+    let arr = (r1.val as redis.ArrayReply)!
+    ut.assert_eq(arr.items.len(), 2)
+    let e = (arr.items[0] as redis.ErrorReply)!
+    ut.assert_eq(e.code, "ERR")
+    ut.assert_eq(e.msg, "ERR x")
+    ut.assert_eq((arr.items[1] as redis.IntReply)!.value, 1)
+
+    let r2 = redis.decode(br)
+    ut.assert_eq(r2.err, redis.ERR_NOERR)
+    ut.assert_eq((r2.val as redis.StatusReply)!.value, "OK")
+}
+
+/// Every error element of an array is preserved, in order.
+@test
+func test_decode_array_all_errors_kept() {
+    let r = _decode("*2\r\n-ERR first\r\n-WRONGTYPE second\r\n")
+    ut.assert_eq(r.err, redis.ERR_NOERR)
+    let arr = (r.val as redis.ArrayReply)!
+    ut.assert_eq((arr.items[0] as redis.ErrorReply)!.msg, "ERR first")
+    ut.assert_eq((arr.items[1] as redis.ErrorReply)!.code, "WRONGTYPE")
+}
+
+// ---------- decode: stream ----------
+
+@test
+func test_decode_two_frames() {
+    let br = _reader("+OK\r\n:7\r\n")
+    let r1 = redis.decode(br)
+    let r2 = redis.decode(br)
+    ut.assert_eq((r1.val as redis.StatusReply)!.value, "OK")
+    ut.assert_eq((r2.val as redis.IntReply)!.value, 7)
+}
+
+@test
+func test_decode_frames_of_every_type() {
+    let br = _reader("+OK\r\n-ERR x\r\n:1\r\n$1\r\na\r\n*0\r\n$-1\r\n")
+    ut.assert_true(redis.decode(br).val is redis.StatusReply)
+    ut.assert_eq(redis.decode(br).err, redis.ERR_SERVER)
+    ut.assert_true(redis.decode(br).val is redis.IntReply)
+    ut.assert_true(redis.decode(br).val is redis.BulkReply)
+    ut.assert_true(redis.decode(br).val is redis.ArrayReply)
+    ut.assert_true(redis.decode(br).val is redis.NilReply)
+}
+
+@test
+func test_decode_eof() {
+    let r = _decode("")
+    ut.assert_eq(r.err, redis.ERR_IO)
+}
+
+/// EOF after the last frame is a failure of the next decode only.
+@test
+func test_decode_eof_after_frame() {
+    let br = _reader("+OK\r\n")
+    ut.assert_eq(redis.decode(br).err, redis.ERR_NOERR)
+    ut.assert_eq(redis.decode(br).err, redis.ERR_IO)
+}
+
+@test
+func test_decode_truncated_line() {
+    let r = _decode("+OK")
+    ut.assert_eq(r.err, redis.ERR_IO)
+}
+
+@test
+func test_decode_unknown_type() {
+    let r = _decode("?x\r\n")
+    ut.assert_eq(r.err, redis.ERR_PROTOCOL)
+}
+
+// ---------- binary safety and strict parsing ----------
+
+/// Decode one reply from exact wire bytes.
+func _decode_bytes(data bytes) redis.Result {
+    return redis.decode(io.BufReader(io.BytesIO.from_bytes(data)))
+}
+
+/// Non-UTF-8 bulk content survives in `raw`.
+@test
+func test_decode_bulk_binary_raw() {
+    let r = _decode_bytes(b"$3\r\n\xff\x00A\r\n")
+    ut.assert_eq(r.err, redis.ERR_NOERR)
+    let bulk = (r.val as redis.BulkReply)!
+    ut.assert_eq(bulk.raw, b"\xff\x00A")
+}
+
+/// A string-built BulkReply carries the matching raw bytes.
+@test
+func test_bulk_reply_from_str_raw() {
+    let b = redis.BulkReply("hi")
+    ut.assert_eq(b.raw, b"hi")
+}
+
+/// encode_bytes writes binary arguments unchanged; decode reads them back.
+@test
+func test_encode_bytes_roundtrip() {
+    let args = list[bytes]()
+    args.append(b"k")
+    args.append(b"\xff\x00\xfe")
+    let frame = redis.encode_bytes("SET", args)
+
+    let r = _decode_bytes(frame)
+    ut.assert_eq(r.err, redis.ERR_NOERR)
+    let arr = (r.val as redis.ArrayReply)!
+    ut.assert_eq(arr.items.len(), 3)
+    ut.assert_eq((arr.items[0] as redis.BulkReply)!.raw, b"SET")
+    ut.assert_eq((arr.items[1] as redis.BulkReply)!.raw, b"k")
+    ut.assert_eq((arr.items[2] as redis.BulkReply)!.raw, b"\xff\x00\xfe")
+}
+
+/// Only length -1 means nil; other negative lengths are protocol errors.
+@test
+func test_decode_bulk_minus_two_rejected() {
+    ut.assert_eq(_decode("$-2\r\n").err, redis.ERR_PROTOCOL)
+}
+
+@test
+func test_decode_array_minus_three_rejected() {
+    ut.assert_eq(_decode("*-3\r\n").err, redis.ERR_PROTOCOL)
+}
+
+/// A bare LF without CR is a protocol error, on every line kind.
+@test
+func test_decode_missing_cr_rejected() {
+    ut.assert_eq(_decode("+OK\n").err, redis.ERR_PROTOCOL)
+    ut.assert_eq(_decode("$1\na\r\n").err, redis.ERR_PROTOCOL)
+    ut.assert_eq(_decode(":1\n").err, redis.ERR_PROTOCOL)
+}
+
+/// Integers must be plain decimal: no '+', no spaces, no trailing junk.
+@test
+func test_decode_int_rejects_non_decimal() {
+    ut.assert_eq(_decode(":+5\r\n").err, redis.ERR_PROTOCOL)
+    ut.assert_eq(_decode(": 5\r\n").err, redis.ERR_PROTOCOL)
+    ut.assert_eq(_decode(":5x\r\n").err, redis.ERR_PROTOCOL)
+    ut.assert_eq(_decode(":\r\n").err, redis.ERR_PROTOCOL)
+    ut.assert_eq(_decode("$+3\r\nfoo\r\n").err, redis.ERR_PROTOCOL)
+}
+
+/// Leading zeros are tolerated; int64 boundaries parse; overflow is rejected.
+@test
+func test_decode_int64_boundaries() {
+    let max = (_decode(":9223372036854775807\r\n").val as redis.IntReply)!
+    ut.assert_eq(max.value, 9223372036854775807)
+
+    let min = (_decode(":-9223372036854775808\r\n").val as redis.IntReply)!
+    ut.assert_eq(min.value, 0 - 9223372036854775807 - 1)
+
+    ut.assert_eq(_decode(":9223372036854775808\r\n").err, redis.ERR_PROTOCOL)
+    ut.assert_eq(_decode(":-9223372036854775809\r\n").err, redis.ERR_PROTOCOL)
+    ut.assert_eq((_decode(":007\r\n").val as redis.IntReply)!.value, 7)
+}
+
+// ---------- error classification (E1/E2) ----------
+
+/// Decode one server error and check code, message and raw code word.
+func _assert_err(text str, code int, word str) {
+    let r = _decode("-" + text + "\r\n")
+    ut.assert_eq(r.err, code)
+    ut.assert_eq(r.errmsg, text)
+    ut.assert_eq(r.errcode, word)
+}
+
+/// Auth and ACL errors get dedicated codes.
+@test
+func test_decode_error_auth_perms() {
+    _assert_err("WRONGPASS invalid username-password pair", redis.ERR_WRONGPASS, "WRONGPASS")
+    _assert_err("NOPERM this user has no permissions", redis.ERR_NOPERM, "NOPERM")
+}
+
+/// Transaction and scripting errors get dedicated codes.
+@test
+func test_decode_error_tx_script() {
+    _assert_err("EXECABORT Transaction discarded because of previous errors.", redis.ERR_EXECABORT, "EXECABORT")
+    _assert_err("NOSCRIPT No matching script. Please use EVAL.", redis.ERR_NOSCRIPT, "NOSCRIPT")
+}
+
+/// Retry / failover conditions get dedicated codes.
+@test
+func test_decode_error_retryable() {
+    _assert_err("BUSY Redis is busy running a script.", redis.ERR_BUSY, "BUSY")
+    _assert_err("LOADING Redis is loading the dataset in memory", redis.ERR_LOADING, "LOADING")
+    _assert_err("READONLY You can't write against a read only replica.", redis.ERR_READONLY, "READONLY")
+    _assert_err("MASTERDOWN Link with MASTER is down", redis.ERR_MASTERDOWN, "MASTERDOWN")
+    _assert_err("OOM command not allowed when used memory > 'maxmemory'.", redis.ERR_OOM, "OOM")
+}
+
+/// Cluster redirects get dedicated codes (reserved for Cluster support).
+@test
+func test_decode_error_cluster() {
+    _assert_err("MOVED 3999 127.0.0.1:6381", redis.ERR_MOVED, "MOVED")
+    _assert_err("ASK 3999 127.0.0.1:6381", redis.ERR_ASK, "ASK")
+}
+
+/// Unknown prefixes stay ERR_SERVER but keep the raw code word in errcode.
+@test
+func test_decode_error_unknown_prefix() {
+    _assert_err("ERR unknown command 'FOO'", redis.ERR_SERVER, "ERR")
+    _assert_err("CROSSSLOT Keys don't hash to the same slot", redis.ERR_SERVER, "CROSSSLOT")
+    _assert_err("ERR", redis.ERR_SERVER, "ERR")
+}
+
+/// Existing classifications also fill errcode; wire errors leave it empty.
+@test
+func test_decode_errcode_existing_and_local() {
+    _assert_err("WRONGTYPE bad op", redis.ERR_WRONGTYPE, "WRONGTYPE")
+    _assert_err("NOAUTH Authentication required.", redis.ERR_NOAUTH, "NOAUTH")
+
+    let r = _decode("$-2\r\n")
+    ut.assert_eq(r.err, redis.ERR_PROTOCOL)
+    ut.assert_eq(r.errcode, "")
+}
+
+/// error_result (used by Transaction for EXEC elements) classifies the same way.
+@test
+func test_error_result_classification() {
+    let r = redis.error_result("WRONGTYPE Operation against a key")
+    ut.assert_eq(r.err, redis.ERR_WRONGTYPE)
+    ut.assert_eq(r.errcode, "WRONGTYPE")
+    ut.assert_eq(r.errmsg, "WRONGTYPE Operation against a key")
+}
+
+// ---------- decode limits (D1-D3) ----------
+
+/// Decode one reply from `text` under `limits`.
+func _decode_with(text str, limits redis.Limits) redis.Result {
+    return redis.decode(_reader(text), limits)
+}
+
+/// A bulk past max_bulk_len is rejected before its payload is read; the
+/// boundary value and nil bulk still decode.
+@test
+func test_decode_bulk_over_limit() {
+    let l = redis.Limits()
+    l.max_bulk_len = 4
+
+    let r = _decode_with("$5\r\nhello\r\n", l)
+    ut.assert_eq(r.err, redis.ERR_PROTOCOL)
+
+    let ok = _decode_with("$4\r\nabcd\r\n", l)
+    ut.assert_eq(ok.err, redis.ERR_NOERR)
+    let b = ok.val
+    if b is redis.BulkReply { ut.assert_eq(b.value, "abcd") } else { ut.assert(false, "expected BulkReply") }
+
+    let nilr = _decode_with("$-1\r\n", l)
+    ut.assert_eq(nilr.err, redis.ERR_NOERR)
+
+    // A huge declared length is rejected under the default limits without
+    // reading (or allocating for) any payload.
+    let huge = _decode("$999999999\r\n")
+    ut.assert_eq(huge.err, redis.ERR_PROTOCOL)
+}
+
+/// An array past max_array_len is rejected; the boundary value and nil array
+/// still decode.
+@test
+func test_decode_array_over_limit() {
+    let l = redis.Limits()
+    l.max_array_len = 2
+
+    let r = _decode_with("*3\r\n:1\r\n:2\r\n:3\r\n", l)
+    ut.assert_eq(r.err, redis.ERR_PROTOCOL)
+
+    let ok = _decode_with("*2\r\n:1\r\n:2\r\n", l)
+    ut.assert_eq(ok.err, redis.ERR_NOERR)
+
+    let nilr = _decode_with("*-1\r\n", l)
+    ut.assert_eq(nilr.err, redis.ERR_NOERR)
+
+    let huge = _decode("*9999999\r\n")
+    ut.assert_eq(huge.err, redis.ERR_PROTOCOL)
+}
+
+/// Nesting past max_depth is rejected; the boundary depth still decodes.
+/// max_depth counts array levels: the top-level array is level 1, and
+/// scalars inside the deepest array are always allowed.
+@test
+func test_decode_depth_over_limit() {
+    let l = redis.Limits()
+    l.max_depth = 2
+
+    // Two array levels are fine; the third array is past the cap.
+    let r = _decode_with("*1\r\n*1\r\n*1\r\n:1\r\n", l)
+    ut.assert_eq(r.err, redis.ERR_PROTOCOL)
+
+    let ok = _decode_with("*1\r\n*1\r\n:1\r\n", l)
+    ut.assert_eq(ok.err, redis.ERR_NOERR)
+
+    // Scalars at the top level are never affected by the depth cap.
+    let s = _decode_with("+OK\r\n", l)
+    ut.assert_eq(s.err, redis.ERR_NOERR)
+
+    // max_depth = 1: a flat array is fine, any nested array is not.
+    let one = redis.Limits()
+    one.max_depth = 1
+    ut.assert_eq(_decode_with("*2\r\n:1\r\n$1\r\nx\r\n", one).err, redis.ERR_NOERR)
+    ut.assert_eq(_decode_with("*1\r\n*0\r\n", one).err, redis.ERR_PROTOCOL)
+}
+
+/// A header line past max_line_len is rejected, at the boundary it decodes,
+/// and an endless line without any '\n' cannot grow the buffer unbounded.
+@test
+func test_decode_line_over_limit() {
+    let l = redis.Limits()
+    l.max_line_len = 8
+
+    // "123456789\r" is 10 bytes, past the 8-byte cap.
+    let r = _decode_with("+123456789\r\n", l)
+    ut.assert_eq(r.err, redis.ERR_PROTOCOL)
+
+    // "1234567\r" is exactly 8 bytes.
+    let ok = _decode_with("+1234567\r\n", l)
+    ut.assert_eq(ok.err, redis.ERR_NOERR)
+
+    // 70000 bytes with no newline: the default 64KB cap stops the read.
+    let big = Buffer()
+    var i = 0
+    while i < 70000 {
+        big.write_byte('A')
+        i = i + 1
+    }
+    let endless = _decode("+" + big.to_str())
+    ut.assert_eq(endless.err, redis.ERR_PROTOCOL)
+
+    // Length lines are bounded too: "$99999999\r" is 10 bytes.
+    let hdr = _decode_with("$99999999\r\n", l)
+    ut.assert_eq(hdr.err, redis.ERR_PROTOCOL)
+}
+
+/// max_line_len bounds header lines only; bulk payloads are governed by
+/// max_bulk_len and may be larger than the line cap.
+@test
+func test_decode_line_limit_headers_only() {
+    let l = redis.Limits()
+    l.max_line_len = 4
+
+    // Header "$10\r" is 4 bytes; the 10-byte payload is not a line.
+    let ok = _decode_with("$10\r\n0123456789\r\n", l)
+    ut.assert_eq(ok.err, redis.ERR_NOERR)
+    let b = ok.val
+    if b is redis.BulkReply { ut.assert_eq(b.value, "0123456789") } else { ut.assert(false, "expected BulkReply") }
+
+    // ":12345\r" is 7 bytes, past the cap.
+    let r = _decode_with(":12345\r\n", l)
+    ut.assert_eq(r.err, redis.ERR_PROTOCOL)
+}
+
+/// RESP simple strings (+ and -) must not contain a bare CR.
+@test
+func test_decode_simple_string_cr_rejected() {
+    ut.assert_eq(_decode("+A\rB\r\n").err, redis.ERR_PROTOCOL)
+    ut.assert_eq(_decode("-ERR a\rb\r\n").err, redis.ERR_PROTOCOL)
+    ut.assert_eq(_decode("+OK\r\n").err, redis.ERR_NOERR)
+}
+
+/// Non-positive limit values fall back to the defaults instead of
+/// rejecting everything.
+@test
+func test_decode_limits_nonpositive_fallback() {
+    let l = redis.Limits()
+    l.max_bulk_len = 0
+    l.max_array_len = -1
+    l.max_depth = 0
+    l.max_line_len = 0
+
+    ut.assert_eq(_decode_with("$4\r\nabcd\r\n", l).err, redis.ERR_NOERR)
+    ut.assert_eq(_decode_with("*1\r\n:1\r\n", l).err, redis.ERR_NOERR)
+    ut.assert_eq(_decode_with("+OK\r\n", l).err, redis.ERR_NOERR)
+}

@@ -1,0 +1,217 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+import "std/io"
+import "koala/socket" as so
+
+/// Reader over a socket that remembers whether the last read timed out.
+///
+/// BufReader drops a failed read's return value, so Conn asks here after a failed decode.
+class SockReader : io.Reader {
+    /// Underlying socket.
+    let _sock so.Conn
+
+    /// True if the last read returned -2.
+    var _timed_out bool = false
+
+    /// Create a SockReader over `sock`.
+    func __init__(sock so.Conn) {
+        _sock = sock
+    }
+
+    /// Read from the socket and record whether the read timed out.
+    pub func read(bs bytes) int {
+        let r = _sock.read(bs)
+        _timed_out = r == -2
+        return r
+    }
+
+    /// True if the last read timed out.
+    func timed_out() bool { return _timed_out }
+}
+
+/// Writer over a socket that remembers whether a write came up short.
+///
+/// BufWriter drops the underlying write's return value, so Conn asks here after flush.
+/// TcpConn.write returns a short count on any failure (broken pipe, expired timeout).
+class SockWriter : io.Writer {
+    /// Underlying socket.
+    let _sock so.Conn
+
+    /// True once a write returned fewer bytes than requested.
+    var _failed bool = false
+
+    /// Create a SockWriter over `sock`.
+    func __init__(sock so.Conn) {
+        _sock = sock
+    }
+
+    /// Write to the socket and record whether the write came up short.
+    pub func write(bs bytes) int {
+        let n = _sock.write(bs)
+        if n < bs.len() { _failed = true }
+        return n
+    }
+
+    /// Write the UTF-8 encoding of `s`.
+    pub func write_str(s str) int { return write(s.to_bytes()) }
+
+    /// No-op: the socket is unbuffered.
+    pub func flush() {}
+
+    /// True if a previous write came up short.
+    func failed() bool { return _failed }
+}
+
+/// A blocking connection to a Redis server.
+///
+/// `write_cmd`/`write_commands` encode into the `BufWriter` without touching the socket,
+/// `flush` pushes the buffer out in one syscall.
+/// `receive` decodes one RESP frame from the `BufReader`.
+pub class Conn {
+    /// Underlying socket.
+    let _sock so.Conn
+
+    /// Reads from the socket for `_br`, recording timeouts.
+    let _reader SockReader
+
+    /// Read buffer bound to `_reader`.
+    let _br io.BufReader
+
+    /// Writes to the socket for `_bw`, recording short writes.
+    let _writer SockWriter
+
+    /// Write buffer bound to `_writer`.
+    let _bw io.BufWriter
+
+    /// True once a receive or a flush failed at the wire level; a broken Conn
+    /// must be discarded, not returned to the pool.
+    var _broken bool = false
+
+    /// True once close ran; the fd number may be reused by a new socket, so
+    /// a second close must not reach the OS.
+    var _closed bool = false
+
+    /// Decode limits applied to every reply, sanitized once in setup.
+    var _limits Limits = Limits()
+
+    /// Create a Conn over `sock`, allocating both buffers once.
+    pub func __init__(sock so.Conn) {
+        _sock = sock
+        _reader = SockReader(sock)
+        _br = io.BufReader(_reader)
+        _writer = SockWriter(sock)
+        _bw = io.BufWriter(_writer)
+    }
+
+    /// Apply `opts` to this new Conn: set the timeouts, then run the connection
+    /// handshake in order: AUTH (when a password is set), SELECT (when db != 0),
+    /// CLIENT SETNAME (when a name is set).
+    ///
+    /// Returns false when any handshake step fails; the caller must close the Conn.
+    pub func setup(opts Options) bool {
+        // A negative timeout makes setsockopt fail (negative tv_usec), and the
+        // failure is silent: the socket would keep no timeout anyway. Treat
+        // negatives as 0 (no timeout), the same way dial treats them.
+        var rt = opts.read_timeout_ms
+        if rt < 0 { rt = 0 }
+        var wt = opts.write_timeout_ms
+        if wt < 0 { wt = 0 }
+        set_read_timeout(rt)
+        set_write_timeout(wt)
+        _limits = opts.limits().sanitized()
+
+        if opts.password.len() > 0 {
+            var auth = Command(CMD_AUTH, opts.password)
+            if opts.username.len() > 0 {
+                auth = Command(CMD_AUTH, opts.username, opts.password)
+            }
+            if !_handshake(auth) { return false }
+        }
+
+        if opts.db != 0 {
+            if !_handshake(Command(CMD_SELECT, str(opts.db))) { return false }
+        }
+
+        if opts.name.len() > 0 {
+            if !_handshake(Command(CMD_CLIENT, "SETNAME", opts.name)) { return false }
+        }
+
+        return true
+    }
+
+    /// Run one handshake command and report whether the server accepted it.
+    func _handshake(cmd Command) bool {
+        write_cmd(cmd)
+        flush()
+        if _broken { return false }
+
+        let r = receive()
+        return r.err == ERR_NOERR
+    }
+
+    /// Encode `cmd` and append it to the write buffer.
+    pub func write_cmd(cmd Command) {
+        _bw.write(encode_bytes(cmd.op(), cmd.args_bytes()))
+    }
+
+    /// Encode every command in `cmds` into the write buffer.
+    pub func write_commands(cmds list[Command]) {
+        for cmd in cmds { write_cmd(cmd) }
+    }
+
+    /// Flush the write buffer to the socket in one syscall.
+    ///
+    /// A short write (broken pipe, expired write timeout) marks this Conn broken,
+    /// so the pipeline discards it instead of reading from a half-written stream.
+    pub func flush() {
+        _bw.flush()
+        if _writer.failed() { _broken = true }
+    }
+
+    /// Decode one RESP frame from the read buffer.
+    ///
+    /// IO, timeout and protocol failures are surfaced as `Result.error` with ERR_IO, ERR_TIMEOUT or
+    /// ERR_PROTOCOL; this method never panics on wire-level problems. Any of them marks
+    /// this Conn broken.
+    pub func receive() Result {
+        let r = decode_checked(_br, _limits)
+        if r.err == ERR_IO && _reader.timed_out() {
+            _broken = true
+            return Result.error(ERR_TIMEOUT, "")
+        }
+
+        if r.err == ERR_IO || r.err == ERR_PROTOCOL {
+            _broken = true
+        }
+        return r
+    }
+
+    /// True if a previous receive failed at the wire level.
+    pub func is_broken() bool { return _broken }
+
+    /// Mark this Conn unusable even though the wire read succeeded, e.g. a
+    /// reply that violates the protocol contract. The pool will discard it.
+    pub func mark_broken() { _broken = true }
+
+    /// Close the underlying socket, once. A closed Conn is broken: it must
+    /// never be used or returned to the pool again.
+    pub func close() {
+        if _closed { return }
+        _closed = true
+        _broken = true
+        _sock.close()
+    }
+
+    /// Set the read timeout in milliseconds. 0 clears it.
+    pub func set_read_timeout(ms int) {
+        _sock.set_read_timeout(ms)
+    }
+
+    /// Set the write timeout in milliseconds. 0 clears it.
+    pub func set_write_timeout(ms int) {
+        _sock.set_write_timeout(ms)
+    }
+}

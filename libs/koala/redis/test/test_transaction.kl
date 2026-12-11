@@ -1,0 +1,318 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+// Transaction over a scripted socket pair: a local listener, a client Conn,
+// and a peer that pre-writes the whole reply script before the client reads.
+// TCP buffers the script, so no concurrency and no real Redis are needed.
+// Setup only needs loopback TCP; a setup failure fails the test outright.
+
+import "std/ut"
+import "koala/redis"
+import "koala/socket" as so
+
+/// A pool holding one pre-built Conn, counting releases and discards.
+class ScriptPool : redis.ConnPool {
+    var conn redis.Conn?
+    var releases = 0
+    var discards = 0
+
+    func __init__(c redis.Conn) {
+        conn = c
+    }
+
+    pub func acquire() redis.Conn? {
+        let c = conn
+        conn = nil
+        return c
+    }
+
+    pub func release(c redis.Conn) {
+        releases += 1
+        conn = c
+    }
+
+    pub func discard(c redis.Conn) {
+        discards += 1
+        c.close()
+    }
+
+    pub func close() {
+        if let c = conn { c.close() }
+    }
+}
+
+/// The two ends of a scripted connection plus the listener behind it.
+class Scripted {
+    var conn redis.Conn? = nil
+    var peer so.TcpConn? = nil
+    var listener so.Listener? = nil
+
+    func close() {
+        if let c = conn { c.close() }
+        if let p = peer { p.close() }
+        if let l = listener { l.close() }
+    }
+}
+
+/// Build a client Conn whose peer has already written `script` as replies.
+/// Any setup failure fails the calling test: loopback TCP must work.
+func _scripted(script str) Scripted {
+    let s = Scripted()
+
+    // Port 0: the kernel picks a free port, so parallel suites never collide.
+    let l = so.listen("127.0.0.1:0", so.ListenOptions())
+    if l == nil {
+        ut.assert(false, "scripted setup: listen failed")
+        return s
+    }
+    s.listener = l
+
+    let url = "127.0.0.1:" + str(l.local_addr().port())
+    let spec = so.SocketTypeSpec.tcp()
+    let dial_opts = so.DialOptions().set_timeout_ms(1000)
+    let sock = so.dial(url, spec, dial_opts)
+    if sock == nil {
+        ut.assert(false, "scripted setup: dial failed")
+        return s
+    }
+
+    // The kernel completed the handshake via the backlog, so accept is ready.
+    let p = l.accept().conn()
+    if p == nil {
+        sock.close()
+        ut.assert(false, "scripted setup: accept failed")
+        return s
+    }
+    s.peer = p
+
+    // Pre-write the whole reply script; TCP buffers it until the client reads.
+    p.write(script.to_bytes())
+
+    let c = redis.Conn(sock)
+    c.set_read_timeout(1000)
+    s.conn = c
+    return s
+}
+
+/// EXEC must return one reply per queued command; a shorter array is a
+/// protocol violation: exec fails, pending commands get ERR_PROTOCOL, and
+/// the Conn is discarded rather than released.
+@test
+func test_exec_length_mismatch_is_protocol_error() {
+    let s = _scripted("+OK\r\n+QUEUED\r\n+QUEUED\r\n*1\r\n:7\r\n")
+    if let c = s.conn {
+        let pool = ScriptPool(c)
+        let tx = redis.Transaction(pool)
+        let a = redis.Command("INCR", "koala:test:a")
+        let b = redis.Command("INCR", "koala:test:b")
+        ut.assert_true(tx.add(a))
+        ut.assert_true(tx.add(b))
+
+        ut.assert_true(!tx.exec())
+        ut.assert_eq(a.result().err, redis.ERR_PROTOCOL)
+        ut.assert_eq(b.result().err, redis.ERR_PROTOCOL)
+        ut.assert_eq(pool.discards, 1)
+        ut.assert_eq(pool.releases, 0)
+    }
+    s.close()
+}
+
+/// EXEC answering with a status instead of an array or nil is a protocol
+/// violation, not a WATCH abort.
+@test
+func test_exec_unexpected_reply_is_protocol_error() {
+    let s = _scripted("+OK\r\n+QUEUED\r\n+OK\r\n")
+    if let c = s.conn {
+        let pool = ScriptPool(c)
+        let tx = redis.Transaction(pool)
+        let a = redis.Command("INCR", "koala:test:a")
+        ut.assert_true(tx.add(a))
+
+        ut.assert_true(!tx.exec())
+        ut.assert_eq(a.result().err, redis.ERR_PROTOCOL)
+        ut.assert_eq(pool.discards, 1)
+        ut.assert_eq(pool.releases, 0)
+    }
+    s.close()
+}
+
+/// A matching EXEC array commits: each command gets its own reply and the
+/// healthy Conn goes back to the pool.
+@test
+func test_exec_matching_array_commits() {
+    let s = _scripted("+OK\r\n+QUEUED\r\n*1\r\n:7\r\n")
+    if let c = s.conn {
+        let pool = ScriptPool(c)
+        let tx = redis.Transaction(pool)
+        let a = redis.Command("INCR", "koala:test:a")
+        ut.assert_true(tx.add(a))
+
+        ut.assert_true(tx.exec())
+        ut.assert_eq(a.result().err, redis.ERR_NOERR)
+        let v = a.result().val
+        if v is redis.IntReply { ut.assert_eq(v.value, 7) } else { ut.assert(false, "expected IntReply") }
+        ut.assert_eq(pool.releases, 1)
+        ut.assert_eq(pool.discards, 0)
+    }
+    s.close()
+}
+
+/// *-1 on EXEC is a WATCH abort: exec fails, commands keep ERR_NOEXEC, and
+/// the healthy Conn goes back to the pool.
+@test
+func test_exec_nil_is_watch_abort() {
+    let s = _scripted("+OK\r\n+QUEUED\r\n*-1\r\n")
+    if let c = s.conn {
+        let pool = ScriptPool(c)
+        let tx = redis.Transaction(pool)
+        let a = redis.Command("INCR", "koala:test:a")
+        ut.assert_true(tx.add(a))
+
+        ut.assert_true(!tx.exec())
+        ut.assert_eq(a.result().err, redis.ERR_NOEXEC)
+        ut.assert_eq(pool.releases, 1)
+        ut.assert_eq(pool.discards, 0)
+    }
+    s.close()
+}
+
+/// Read exactly `n` request bytes from the peer side; "" on timeout or EOF.
+func _peer_requests(p so.TcpConn, n int) str {
+    p.set_read_timeout(1000)
+    let buf = Buffer()
+    let scratch = bytes(256)
+    while buf.len() < n {
+        let r = p.read(scratch)
+        if r <= 0 { return "" }
+        buf.write(scratch[0:r])
+    }
+    return buf.to_str()
+}
+
+// WATCH ["k"] then UNWATCH, in RESP wire form (22 + 17 bytes).
+let _WATCH_UNWATCH_WIRE = "*2\r\n$5\r\nWATCH\r\n$1\r\nk\r\n*1\r\n$7\r\nUNWATCH\r\n"
+
+/// A watch-only discard sends UNWATCH so the watch cannot leak to the next
+/// borrower of the pooled Conn (W1).
+@test
+func test_watch_only_discard_sends_unwatch() {
+    let s = _scripted("+OK\r\n+OK\r\n")
+    if let c = s.conn {
+        let pool = ScriptPool(c)
+        let tx = redis.Transaction(pool)
+        ut.assert_true(tx.watch(["k"]))
+        tx.discard()
+
+        ut.assert_eq(pool.releases, 1)
+        ut.assert_eq(pool.discards, 0)
+        if let p = s.peer {
+            ut.assert_eq(_peer_requests(p, 39), _WATCH_UNWATCH_WIRE)
+        }
+    }
+    s.close()
+}
+
+/// A watch-only exec also clears the watch before returning the Conn.
+@test
+func test_watch_only_exec_sends_unwatch() {
+    let s = _scripted("+OK\r\n+OK\r\n")
+    if let c = s.conn {
+        let pool = ScriptPool(c)
+        let tx = redis.Transaction(pool)
+        ut.assert_true(tx.watch(["k"]))
+
+        ut.assert_true(!tx.exec())
+        ut.assert_eq(pool.releases, 1)
+        ut.assert_eq(pool.discards, 0)
+        if let p = s.peer {
+            ut.assert_eq(_peer_requests(p, 39), _WATCH_UNWATCH_WIRE)
+        }
+    }
+    s.close()
+}
+
+/// A failed UNWATCH leaves the watch state unknown: the Conn is discarded,
+/// not returned to the pool.
+@test
+func test_unwatch_failure_discards_conn() {
+    let s = _scripted("+OK\r\n-ERR nope\r\n")
+    if let c = s.conn {
+        let pool = ScriptPool(c)
+        let tx = redis.Transaction(pool)
+        ut.assert_true(tx.watch(["k"]))
+        tx.discard()
+
+        ut.assert_eq(pool.discards, 1)
+        ut.assert_eq(pool.releases, 0)
+    }
+    s.close()
+}
+
+/// Closing a Conn twice must not close a reused fd number: the second close
+/// is a no-op and the Conn stays broken (X2).
+@test
+func test_conn_double_close_is_safe() {
+    let s = _scripted("+OK\r\n")
+    if let c = s.conn {
+        c.close()
+        ut.assert_true(c.is_broken())
+        c.close()
+        ut.assert_true(c.is_broken())
+    }
+    s.close()
+}
+
+/// HGETALL must reply with field/value pairs: an odd-length array is a
+/// malformed reply and yields nil, not a dict with a silently dropped slot.
+/// The stream stays aligned: the following PING reads its own reply (Z2).
+@test
+func test_hgetall_odd_reply_returns_nil() {
+    let s = _scripted("*3\r\n$1\r\na\r\n$1\r\nb\r\n$1\r\nc\r\n+PONG\r\n")
+    if let c = s.conn {
+        let pool = ScriptPool(c)
+        let client = redis.RedisClient(pool)
+
+        ut.assert_true(client.hgetall("koala:test:h") == nil)
+        ut.assert_true(client.ping())
+        ut.assert_eq(pool.releases, 2)
+        ut.assert_eq(pool.discards, 0)
+    }
+    s.close()
+}
+
+/// HSCAN items alternate field, value: an odd item count is a malformed
+/// reply and yields nil; the following PING reads its own reply (A3).
+@test
+func test_hscan_odd_reply_returns_nil() {
+    let s = _scripted("*2\r\n$1\r\n0\r\n*3\r\n$1\r\na\r\n$1\r\nb\r\n$1\r\nc\r\n+PONG\r\n")
+    if let c = s.conn {
+        let pool = ScriptPool(c)
+        let client = redis.RedisClient(pool)
+
+        ut.assert_true(client.hscan("koala:test:h", 0) == nil)
+        ut.assert_true(client.ping())
+        ut.assert_eq(pool.releases, 2)
+        ut.assert_eq(pool.discards, 0)
+    }
+    s.close()
+}
+
+/// Negative timeouts are treated as 0 (no timeout): setsockopt would fail
+/// silently on a negative timeval, so setup clamps them (B2).
+@test
+func test_setup_negative_timeouts_are_no_timeout() {
+    let s = _scripted("+PONG\r\n")
+    if let c = s.conn {
+        let opts = redis.Options()
+        opts.read_timeout_ms = -1
+        opts.write_timeout_ms = -1
+        ut.assert_true(c.setup(opts))
+
+        let pool = ScriptPool(c)
+        let client = redis.RedisClient(pool)
+        ut.assert_true(client.ping())
+    }
+    s.close()
+}

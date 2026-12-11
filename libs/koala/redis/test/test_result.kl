@@ -1,0 +1,68 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+import "std/ut"
+import "koala/redis"
+
+@test
+func test_zero_result_is_noexec() {
+    let r = redis.Result()
+    ut.assert_eq(r.err, redis.ERR_NOEXEC)
+    ut.assert_eq(r.errmsg, "command not executed")
+    ut.assert_true(r.val is redis.NilReply)
+}
+
+@test
+func test_ok() {
+    let r = redis.Result.ok(redis.IntReply(7))
+    ut.assert_eq(r.err, redis.ERR_NOERR)
+    ut.assert_eq(r.errmsg, "")
+    ut.assert_eq((r.val as redis.IntReply)!.value, 7)
+}
+
+@test
+func test_error_keeps_message() {
+    let r = redis.Result.error(redis.ERR_SERVER, "ERR unknown command")
+    ut.assert_eq(r.err, redis.ERR_SERVER)
+    ut.assert_eq(r.errmsg, "ERR unknown command")
+    ut.assert_true(r.val is redis.NilReply)
+}
+
+/// An empty message falls back to the default message of the code.
+@test
+func test_error_default_messages() {
+    ut.assert_eq(redis.Result.error(redis.ERR_SERVER, "").errmsg, "server error")
+    ut.assert_eq(redis.Result.error(redis.ERR_WRONGTYPE, "").errmsg, "wrong kind of value")
+    ut.assert_eq(redis.Result.error(redis.ERR_NOAUTH, "").errmsg, "authentication required")
+    ut.assert_eq(redis.Result.error(redis.ERR_IO, "").errmsg, "io error")
+    ut.assert_eq(redis.Result.error(redis.ERR_TIMEOUT, "").errmsg, "timeout")
+    ut.assert_eq(redis.Result.error(redis.ERR_PROTOCOL, "").errmsg, "protocol error")
+    ut.assert_eq(redis.Result.error(redis.ERR_NOEXEC, "").errmsg, "command not executed")
+}
+
+/// Default messages of the extended server-error codes.
+@test
+func test_error_default_messages_ext() {
+    ut.assert_eq(redis.Result.error(redis.ERR_WRONGPASS, "").errmsg, "wrong password")
+    ut.assert_eq(redis.Result.error(redis.ERR_NOPERM, "").errmsg, "no permission")
+    ut.assert_eq(redis.Result.error(redis.ERR_EXECABORT, "").errmsg, "transaction aborted")
+    ut.assert_eq(redis.Result.error(redis.ERR_NOSCRIPT, "").errmsg, "script not found")
+    ut.assert_eq(redis.Result.error(redis.ERR_BUSY, "").errmsg, "server busy")
+    ut.assert_eq(redis.Result.error(redis.ERR_LOADING, "").errmsg, "server loading")
+    ut.assert_eq(redis.Result.error(redis.ERR_READONLY, "").errmsg, "readonly replica")
+    ut.assert_eq(redis.Result.error(redis.ERR_MASTERDOWN, "").errmsg, "master down")
+    ut.assert_eq(redis.Result.error(redis.ERR_OOM, "").errmsg, "out of memory")
+    ut.assert_eq(redis.Result.error(redis.ERR_MOVED, "").errmsg, "slot moved")
+    ut.assert_eq(redis.Result.error(redis.ERR_ASK, "").errmsg, "slot ask")
+}
+
+/// errcode is empty on success, on the zero result and on local errors.
+@test
+func test_errcode_empty_for_local() {
+    ut.assert_eq(redis.Result().errcode, "")
+    ut.assert_eq(redis.Result.ok(redis.IntReply(1)).errcode, "")
+    ut.assert_eq(redis.Result.error(redis.ERR_IO, "").errcode, "")
+    ut.assert_eq(redis.Result.error(redis.ERR_PROTOCOL, "bad frame").errcode, "")
+}
