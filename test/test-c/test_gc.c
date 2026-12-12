@@ -14,7 +14,7 @@
 #include <sys/wait.h>
 #include "gc.h"
 #include "safepoint.h"
-#include "proc.h"
+#include "co/co.h"
 #include "testhelp.h"
 
 /* Node: an object with two references, freed nodes are counted */
@@ -79,7 +79,7 @@ static Processor procs[MAX_PROCS];
 static _Thread_local int proc_id;
 static _Thread_local ThreadState tls;
 
-ThreadState *kl_ts(void)
+ThreadState *kl_m_current(void)
 {
     tls.p = &procs[proc_id];
     return &tls;
@@ -88,14 +88,14 @@ ThreadState *kl_ts(void)
 /* mutators the GC thread waits for, one per P */
 static int nmutators = 1;
 
-int kl_nprocs(void) { return nmutators; }
+int kl_p_count(void) { return nmutators; }
 
-Processor *kl_proc_at(int id) { return &procs[id]; }
+Processor *kl_p_at(int id) { return &procs[id]; }
 
 /* the alive G: just the root one */
 static List all_g;
 
-void kl_procs_mark(void (*mark)(void *))
+void kl_p_mark(void (*mark)(void *))
 {
     KoalaState *ks;
     list_foreach(ks, task.all_link, &all_g) mark(ks);

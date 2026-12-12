@@ -301,7 +301,7 @@ GC 也能按帧链枚举（§14.1）。`bench` 中 ack/fib/tak 是 self-only，�
 
 - **栈检查**：调用前检查新一层的寄存器 + 调用区
   （`RBX + (2*nlocals + max_call_args)*16`）不超过 `ks->stack_limit`，且
-  `rsp > ks->c_stack_limit`（C 栈底 + 余量：普通 G 为 `kl_co_c_margin()`，默认 64KB；
+  `rsp > ks->c_stack_limit`（C 栈底 + 余量：普通 G 为 `kl_g_c_margin()`，默认 64KB；
   main G 的 C 栈是主线程栈，余量固定 256KB，由 `kl_setup_main` 用 `pthread_getattr_np` 求得；NULL 时不检查）。任一越界调
   `kl_jit_raise_at(JIT_RAISE_STACK_OVERFLOW)` 抛 "stack overflow"
   （解释器目前只 ASSERT，见 Koala_TODO）。

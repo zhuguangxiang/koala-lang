@@ -240,7 +240,7 @@ JIT DESIGN §14.1，规则 4：GC 只在 helper 或运行时调用内部运行�
  GC sweeper thread (Phase 5) ── frees white blocks, never runs finalizers
 ```
 
-主循环形态：**没有独立的调度器 fiber**。`kl_park()` 挑选下一个可运行协程并直接切换过去。若没有可运行的，就在当前栈上轮询 I/O 和定时器，然后切换。每次交接一次切换，而非两次。
+主循环形态：**没有独立的调度器 fiber**。`kl_g_park()` 挑选下一个可运行协程并直接切换过去。若没有可运行的，就在当前栈上轮询 I/O 和定时器，然后切换。每次交接一次切换，而非两次。
 
 ---
 
@@ -250,20 +250,20 @@ JIT DESIGN §14.1，规则 4：GC 只在 helper 或运行时调用内部运行�
 
 | 文件 | 内容 |
 |---|---|
-| `include/runtime/fiber.h` *(新增)* | `FiberCtx`、`Region`、`kl_fiber_switch`、`kl_fiber_init`、栈区池 API |
-| `src/runtime/fiber_x86_64.S` *(新增)* | 上下文切换与入口 trampoline，System V x86-64 |
+| `include/runtime/co/co_internal.h` *(新增)* | `FiberCtx`、`Region`、`kl_g_ctx_switch`、`kl_g_ctx_init`、栈区池 API |
+| `src/runtime/co/co_ctx_x86_64.S` *(新增)* | 上下文切换与入口 trampoline，System V x86-64 |
 | `src/runtime/fiber_arm64.S` *(新增)* | AArch64 版同上（当 JIT 或构建需要 arm64 时） |
-| `src/runtime/fiber.c` *(新增)* | 栈区分配、池、sanitizer 与 Valgrind 注解 |
+| `src/runtime/co/co_stack.c` *(新增)* | 栈区分配、池、sanitizer 与 Valgrind 注解 |
 
 ### 5.2 上下文切换（x86-64）
 
-只保留 callee-saved 状态：`rbx`、`rbp`、`r12`–`r15`、`rsp`，以及 MXCSR 和 x87 控制字（System V 规定这些跨调用保留）。caller-saved 寄存器已由调用 `kl_fiber_switch` 的 C 代码保存。
+只保留 callee-saved 状态：`rbx`、`rbp`、`r12`–`r15`、`rsp`，以及 MXCSR 和 x87 控制字（System V 规定这些跨调用保留）。caller-saved 寄存器已由调用 `kl_g_ctx_switch` 的 C 代码保存。
 
 ```asm
-# void kl_fiber_switch(FiberCtx *from, FiberCtx *to)
+# void kl_g_ctx_switch(FiberCtx *from, FiberCtx *to)
 #   rdi = from, rsi = to; FiberCtx's first field is `void *sp`
-    .globl kl_fiber_switch
-kl_fiber_switch:
+    .globl kl_g_ctx_switch
+kl_g_ctx_switch:
     push    %rbp
     push    %rbx
     push    %r12
@@ -287,19 +287,19 @@ kl_fiber_switch:
     ret
 
 # first entry of a new fiber: r12 = entry function, r13 = its argument
-    .globl kl_fiber_trampoline
-kl_fiber_trampoline:
+    .globl kl_g_ctx_trampoline
+kl_g_ctx_trampoline:
     mov     %r13, %rdi
     and     $-16, %rsp          # SysV: rsp % 16 == 0 at the call
     call    *%r12
     ud2                         # entry functions never return (see §6.4)
 ```
 
-`kl_fiber_init(ctx, region, fn, arg)` 构造一个让 `kl_fiber_switch`"返回"进去的帧。`top` 是 C 栈部分 16 字节对齐的高端：
+`kl_g_ctx_init(ctx, region, fn, arg)` 构造一个让 `kl_g_ctx_switch`"返回"进去的帧。`top` 是 C 栈部分 16 字节对齐的高端：
 
 | 地址 | 值 | 弹入 |
 |---|---|---|
-| `top - 16` | `kl_fiber_trampoline` | `ret` |
+| `top - 16` | `kl_g_ctx_trampoline` | `ret` |
 | `top - 24` | 0 | `rbp` |
 | `top - 32` | 0 | `rbx` |
 | `top - 40` | `fn` | `r12` |
@@ -327,7 +327,7 @@ kl_fiber_trampoline:
 
 - **C 栈在低端，其下是守护页。** 越过 `c_stack_limit` 的 C helper（例如 native 库内部的深递归）会撞上守护页并 fault，正如今天 pthread 的栈那样。
 - **VM 栈在高端，无需守护。** 每次增长都对照 `stack_limit` 检查（`kl_call_code` 里的 `vm_frame_fits` 与 JIT 直接调用检查），所以 VM 栈绝不会写过 `hi`。
-- C 栈的栈顶是 `mid`，`kl_fiber_init` 把 trampoline 帧放在那里。
+- C 栈的栈顶是 `mid`，`kl_g_ctx_init` 把 trampoline 帧放在那里。
 - **`mid` 落在页内，而不是页边界上**（issue #142）。`region_new` 把它下移 `page/4`：边界页的低 3/4 归 C 栈，VM 栈从最后 1/4 开始。空闲 G（trampoline 帧在 `mid` 之下、首批 locals 在 `mid`）因此只触碰 **1 个**物理页而非 2 个。`c_size`/`vm_size` 报告可用尺寸，故 `mid == lo + guard + c_size` 与 `hi == mid + vm_size` 仍成立；映射总大小、guard 与回收（`MADV_DONTNEED`）范围不变。`page/4` 是 16 的倍数，`mid` 对 `FiberFrame` 与 `TValue` 都保持对齐。
 
 **为什么用一个映射：** 每个 `mprotect` 的守护页都会分裂一个映射（VMA）。Linux 默认 `vm.max_map_count` 是 65530。一个栈区加一个守护页花费**每协程 2 个 VMA**，默认上限约 32,000 个协程。VM 栈与 C 栈分开建栈区会花 3–4 个 VMA，把上限减半。要更多协程：
@@ -340,7 +340,7 @@ kl_fiber_trampoline:
 | 设置 | 默认 | 环境变量 | 备注 |
 |---|---|---|---|
 | 每 task C 栈 | 预留 512 KB | `KOALA_CO_CSTACK` | 仅虚拟；物理内存 = 被触碰的页。解释器约可递归 1800 层（release，每层 ~230 B）；只作用于 task，不含 main G |
-| main G C 栈 | 预留 8 MB | `KOALA_MAIN_CSTACK` | 仅第一个 G（`kl_spawn_main`）；其 region 不进复用池 |
+| main G C 栈 | 预留 8 MB | `KOALA_MAIN_CSTACK` | 仅第一个 G（`kl_g_spawn_main`）；其 region 不进复用池 |
 | C 栈余量 | 64 KB | `KOALA_CO_CMARGIN` | 在 `c_stack_limit` 之下留空给 C helper。今天的 `C_STACK_MARGIN`（256 KB，`src/runtime/vm.c`）保留给主线程 |
 | 每协程 VM 栈 | 2 MB（128K 槽） | `KOALA_CO_VMSTACK` | 从 `mid` 向上增长 |
 | 守护页 | 开 | `KOALA_CO_GUARD` | §5.3 |
@@ -397,11 +397,11 @@ typedef struct _KoalaState {
 - TSan：`__tsan_create_fiber`、`__tsan_switch_to_fiber`、`__tsan_destroy_fiber`。
 - Valgrind：创建栈区时 `VALGRIND_STACK_REGISTER(lo, hi)`，释放时 `VALGRIND_STACK_DEREGISTER`。
 
-把这些包在 `fiber.c` 的 `#ifdef` 后面，使 release 构建零代价。
+把这些包在 `co_stack.c` 的 `#ifdef` 后面，使 release 构建零代价。
 
 ### 5.8 Phase 1 交付物
 
-`kl_spawn_raw(fn, args, n)` 在一个新 fiber 上运行一个 Koala 函数，并用仅测试用的 `kl_yield()` 切换回来。这足以在调度器存在之前完成 §14 的 M1 测试。
+`kl_spawn_raw(fn, args, n)` 在一个新 fiber 上运行一个 Koala 函数，并用仅测试用的 `kl_g_yield()` 切换回来。这足以在调度器存在之前完成 §14 的 M1 测试。
 
 ---
 
@@ -435,16 +435,16 @@ void kl_ready(KoalaState *ks);
 
 /* suspend the current coroutine until someone calls kl_ready on it.
    returns KL_PARK_OK, KL_PARK_CANCELLED or KL_PARK_TIMEOUT. */
-int  kl_park(WaitRecord *w);
+int  kl_g_park(WaitRecord *w);
 
 /* create a coroutine running fn(args); runnable but not started */
-KoalaState *kl_spawn(Object *fn, TValue *args, int nargs);
+KoalaState *kl_g_spawn(Object *fn, TValue *args, int nargs);
 
 /* give up the CPU; stay runnable */
-void kl_yield(void);
+void kl_g_yield(void);
 ```
 
-`kl_park` 算法：
+`kl_g_park` 算法：
 
 ```
 current.state = PARKED; current.wait = w
@@ -455,13 +455,13 @@ loop:
         report deadlock (§12.2) and exit with error
     poller_wait(timeout)       # wakes coroutines with kl_ready
     fire expired timers        # kl_ready, with result TIMEOUT
-switch_to(next)                # kl_fiber_switch(&cur->ctx, &next->ctx); __ts->current = next
+switch_to(next)                # kl_g_ctx_switch(&cur->ctx, &next->ctx); __ts->current = next
 on return: recycle regions in sched.dead; return current.wait->result
 ```
 
 切换规则：
 
-1. `__ts->current` 在 `kl_fiber_switch` **之前**更新，因为新栈上的代码会立刻读 `__ks()`。
+1. `__ts->current` 在 `kl_g_ctx_switch` **之前**更新，因为新栈上的代码会立刻读 `__ks()`。
 2. 切换只发生在 native 函数内部：由 §2.5 那是安全点，所以挂起的 `ks` 有有效的 `stack_top`。
 3. **没人写挂起协程的 VM 栈。** 结果放进它的 `WaitRecord`，协程醒来后自己拷进寄存器。Phase 5 依赖这条规则（§9.4）。
 
@@ -483,19 +483,19 @@ typedef struct _WaitRecord {
 ### 6.4 协程生命周期
 
 ```
-kl_spawn ──► RUNNABLE ──(picked)──► RUNNING ──(kl_park)──► PARKED
+kl_g_spawn ──► RUNNABLE ──(picked)──► RUNNING ──(kl_g_park)──► PARKED
                 ▲                      │                       │
                 └──────(kl_ready)──────┴───────────────────────┘
 RUNNING ──(entry function returns)──► DEAD ──(region recycled by the next park)──► freed
 ```
 
-fiber 入口函数 `kl_co_main(KoalaState *ks)`：
+fiber 入口函数 `co_main(void *arg)`（co_g.c，arg 为 KoalaState *）：
 
 1. 调用 `kl_call_code(task->fn, task->args, n)`。
 2. 把结果存进 `TaskObject`。若是 `error_value`，把异常从 `ks->exc` 移进 `task->exc`。
 3. 唤醒每个 joiner（`kl_ready`）。
 4. 设 `state = DEAD`，把 `ks` 从 `sched.all` 移到 `sched.dead`。
-5. 切换走且永不返回。协程不能释放自己正在运行的栈，所以另一个协程的下一次 `kl_park` 回收该栈区。
+5. 切换走且永不返回。协程不能释放自己正在运行的栈，所以另一个协程的下一次 `kl_g_park` 回收该栈区。
 
 ### 6.5 `TaskObject`（GC 对象）
 
@@ -617,7 +617,7 @@ v1 是协作式：协程运行直到 park。CPU 密集循环会饿死其他协�
 
 - 定时器信号（`setitimer`，例如每 10 ms）设一个 `volatile` 标志 `ks->preempt`。
 - 解释器在回边和调用处检查它。JIT 在计划中的 OSR 回边计数器（JIT DESIGN §17）已经递减的地方检查，所以循环里没有额外分支。
-- 置位时，检查调用 `kl_yield()`。回边和调用是安全点，所以这对 GC 安全。
+- 置位时，检查调用 `kl_g_yield()`。回边和调用是安全点，所以这对 GC 安全。
 
 ### 6.12 标注会 park 的 native
 
@@ -642,7 +642,7 @@ pub func read_line() str?
 ```c
 int  poller_init(Poller *p);
 int  poller_wait_fd(int fd, int events, int64_t deadline_ns);   /* parks; returns KL_PARK_* */
-void poller_poll(Poller *p, int timeout_ms);                    /* called from kl_park */
+void poller_poll(Poller *p, int timeout_ms);                    /* called from kl_g_park */
 void poller_forget(int fd);                                     /* before close() */
 ```
 
@@ -760,7 +760,7 @@ static void gc_mark_ks(KoalaState *ks)
 
 ### 8.2 不变式（必须成立，在 debug 构建中测试）
 
-1. **协程只在 native 函数内部切换**（§6.2，规则 2）。在 `kl_fiber_switch` 的 C 包装里断言调用者是 C 函数（例如每 `ks` 的 `in_native` 深度计数器 > 0）。
+1. **协程只在 native 函数内部切换**（§6.2，规则 2）。在 `kl_g_ctx_switch` 的 C 包装里断言调用者是 C 函数（例如每 `ks` 的 `in_native` 深度计数器 > 0）。
 2. **对每个挂起的 `ks`，`stack_top` 覆盖所有活跃寄存器。** 由 JIT 规则 4 成立，因为 park 发生在 helper 调用内部。
 3. **没人写挂起协程的 VM 栈**（§6.2，规则 3）。
 4. **跨 park 或跨分配，没有任何对 Koala 对象的引用仅持有在 C 局部变量里**，除非它被保护（§8.3）。
@@ -792,7 +792,7 @@ static TValue _os_pipe(TValue *self, TValue *args, int nargs)
 
 两步，以免 issue #11 变成崩溃：
 
-- **4a：仅在 park 点触发。** 在 `kl_park` 中、切换之前：若 `gc_get_count()` 或 `gc_used()` 超过阈值，`gc_collect()`。会 park 的 native 必须已遵循不变式 4，而压力模式 `KOALA_GC_STRESS=park`（§12.4）在**每次** park 都回收以找出违规。
+- **4a：仅在 park 点触发。** 在 `kl_g_park` 中、切换之前：若 `gc_get_count()` 或 `gc_used()` 超过阈值，`gc_collect()`。会 park 的 native 必须已遵循不变式 4，而压力模式 `KOALA_GC_STRESS=park`（§12.4）在**每次** park 都回收以找出违规。
 - **4b：在分配时触发**（`gc_alloc_block`），待 §8.3 审计完成后。`KOALA_GC_STRESS=alloc` 每第 N 次分配回收。
 
 阈值：从 Lua 式节奏起步，当 `gc_used()` 达到上次回收后存活大小的两倍时回收，带一个下限（例如 4 MB）。做成可配置（`KOALA_GC_PAUSE`）。
@@ -914,7 +914,7 @@ static inline void gc_write_obj(Object **slot, Object *val)
 
 挂起协程**稍后、但在它们能改变之前**扫描：
 
-- `kl_park` 在切换到 `next` 之前：若 `gc_marking && next->gc_epoch != gc_cycle`，调用 `gc_mark_ks(next)` 并设其 epoch。
+- `kl_g_park` 在切换到 `next` 之前：若 `gc_marking && next->gc_epoch != gc_cycle`，调用 `gc_mark_ks(next)` 并设其 epoch。
 - 标记切片也扫描一些尚未扫描的挂起栈，使 `GC_REMARK` 几乎无事可做。
 - `GC_REMARK` 扫描每个仍未到当前 epoch 的 `ks`。
 
@@ -944,7 +944,7 @@ static inline void gc_write_obj(Object **slot, Object *val)
   - 黑 → 白，`age++`（如今天）
   - 白且无 `_free` → `free()`（libc `free` 线程安全）
   - 白且有 `_free` → 移入**终结队列**，尚不释放
-- mutator 在 `kl_park` 空闲时（以非零超时轮询之前）或下一周期开始时清空终结队列：运行 `_free`，然后释放块。
+- mutator 在 `kl_g_park` 空闲时（以非零超时轮询之前）或下一周期开始时清空终结队列：运行 `_free`，然后释放块。
 - 因此终结器总在 mutator 线程运行，那里可以安全使用 `mm_*`、关闭 fd、触碰其他状态。
 - `gc_hooks.on_free`（`src/modules/gc.c` 的 debug 输出）也从队列调用，在 mutator 线程。
 
@@ -953,7 +953,7 @@ static inline void gc_write_obj(Object **slot, Object *val)
 Lua 式：
 
 - **按分配节奏的切片：** 每分配 `KOALA_GC_STEP` 字节（默认 64 KB）后，做该量 `KOALA_GC_STEPMUL`% 的标记工作（默认 200%）。在下一个安全点运行，而非 `gc_alloc_block` 内部，直到 §8.3 审计完成。
-- **空闲切片：** 在 `kl_park` 中，若没有可运行协程且下一个定时器未到期，轮询前标记最多约 1 ms。事件驱动程序于是主要在等 I/O 时回收。
+- **空闲切片：** 在 `kl_g_park` 中，若没有可运行协程且下一个定时器未到期，轮询前标记最多约 1 ms。事件驱动程序于是主要在等 I/O 时回收。
 - 当 `gc_used()` 达到上轮结束后存活大小的 `KOALA_GC_PAUSE`%（默认 200%）时启动一轮。
 
 ### 9.9 以后：并行标记
@@ -1024,7 +1024,7 @@ Lua 式：
 
 ### 12.2 死锁检测
 
-当 `kl_park` 发现没有可运行协程、没有注册的 fd、没有定时器、没有待决 offload 时，没有任何东西能唤醒任何人。打印"all tasks are parked"加 `co.dump()` 并以错误码退出（这也使 usage issue #8——出错时退出码 0——更值得修）。
+当 `kl_g_park` 发现没有可运行协程、没有注册的 fd、没有定时器、没有待决 offload 时，没有任何东西能唤醒任何人。打印"all tasks are parked"加 `co.dump()` 并以错误码退出（这也使 usage issue #8——出错时退出码 0——更值得修）。
 
 ### 12.3 统计
 
@@ -1069,7 +1069,7 @@ Lua 式：
 
 ### M1：fiber 与调度器核心（Phase 1–2，仅定时器）
 
-交付物：`fiber_x86_64.S`、栈区与池、`kl_new_co_ks`、调度器、`TaskObject`、`spawn`/`join`、`Channel`、`group`、`sleep`、取消、来自所有 `ks` 的 GC 根（§8.1），GC 仅在显式 `gc.collect()` 时。
+交付物：`co_ctx_x86_64.S`、栈区与池、`kl_new_co_ks`、调度器、`TaskObject`、`spawn`/`join`、`Channel`、`group`、`sleep`、取消、来自所有 `ks` 的 GC 根（§8.1），GC 仅在显式 `gc.collect()` 时。
 
 测试：
 - `test_task_basic.kl`：spawn、join、各种结果值（int、float、ref、intf、optional）

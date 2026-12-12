@@ -18,7 +18,7 @@
 #include <unistd.h>
 #include "list.h"
 #include "log.h"
-#include "proc.h"
+#include "co/co.h"
 #include "safepoint.h"
 #include "shadowstack.h"
 #include "wsdeque.h"
@@ -267,7 +267,7 @@ static void *gc_alloc_block(int size, uint8_t kind, uint8_t age, List *list)
     if (size == 0) size = 16;
 
     /* a normal small block is a slot of the P's span */
-    ThreadState *ts = kl_ts();
+    ThreadState *ts = kl_m_current();
     if (age != 255 && size <= GC_SMALL_MAX && ts && ts->p) {
         return gc_alloc_small(ts->p, gc_size_class((size_t)size), size, kind);
     }
@@ -451,7 +451,7 @@ static void gc_mark_roots(void)
     }
 
     /* a G is an object: its _mark scans its stack */
-    kl_procs_mark(gc_mark);
+    kl_p_mark(gc_mark);
 
     log_debug("gc: mark roots, %ld gray", (long)wsdq_size(&gc.gray_dq));
 }
@@ -487,8 +487,8 @@ static void gc_scan(void)
  */
 static void gc_flush_mcaches(void)
 {
-    for (int i = 0; i < kl_nprocs(); i++) {
-        MCache *mc = &kl_proc_at(i)->mc;
+    for (int i = 0; i < kl_p_count(); i++) {
+        MCache *mc = &kl_p_at(i)->mc;
         for (int sc = 0; sc < GC_NUM_CLASSES; sc++) {
             GCSpan *s = mc->cur[sc];
             if (s) {
@@ -633,7 +633,7 @@ static double gc_now_ms(void)
  */
 static size_t gc_min_trigger(void)
 {
-    size_t min = (size_t)kl_nprocs() * ((size_t)2 << 20);
+    size_t min = (size_t)kl_p_count() * ((size_t)2 << 20);
     if (min < GC_MIN_TRIGGER) min = GC_MIN_TRIGGER;
     return min;
 }
@@ -669,8 +669,8 @@ static size_t gc_do_collect(void)
 
 #ifndef NDEBUG
     /* the sweep returned every span, no P holds one any more */
-    for (int i = 0; i < kl_nprocs(); i++) {
-        MCache *mc = &kl_proc_at(i)->mc;
+    for (int i = 0; i < kl_p_count(); i++) {
+        MCache *mc = &kl_p_at(i)->mc;
         for (int sc = 0; sc < GC_NUM_CLASSES; sc++) ASSERT(mc->cur[sc] == NULL);
     }
 #endif
@@ -847,7 +847,7 @@ static void *gc_thread_main(void *arg)
 
         /* one mutator per P, each stops at its next safepoint */
         gc_stop_world();
-        gc_wait_stopped(kl_nprocs());
+        gc_wait_stopped(kl_p_count());
         gc_do_collect();
         gc_start_world();
 
@@ -885,7 +885,7 @@ size_t gc_collect(void)
  */
 static void gc_settle_local(void)
 {
-    ThreadState *ts = kl_ts();
+    ThreadState *ts = kl_m_current();
     if (!ts || !ts->p) return;
     MCache *mc = &ts->p->mc;
     CNT_ADD(gc.used_size, (size_t)mc->local_bytes);

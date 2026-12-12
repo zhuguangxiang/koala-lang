@@ -5,14 +5,14 @@
 
 /*
  * The koala `std/co` module: spawn, yield_now and current over the M-P-G
- * scheduler (runtime/proc.c). A Task is the G itself (task_type, vm.c);
+ * scheduler (runtime/co/). A Task is the G itself (task_type, vm.c);
  * its methods get, cancel and state are registered here. Mutex lives in
  * mutex.c (mutex_type).
  */
 
 #include "co/mutex.h"
 #include "excobj.h"
-#include "proc.h"
+#include "co/co.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -36,9 +36,9 @@ static TValue task_get(TValue *self, TValue *args, int nargs)
     if (t == __ks()) return nil_value;
 
     /* woken when it ends or is cancelled */
-    kl_wait_done(t);
+    kl_g_wait(t);
 
-    if (kl_ks_cancelled(t)) return nil_value;
+    if (kl_g_cancelled(t)) return nil_value;
     return t->task.result;
 }
 
@@ -46,7 +46,7 @@ static TValue task_get(TValue *self, TValue *args, int nargs)
 static TValue task_cancel(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 0);
-    return bool_value(kl_cancel_ks(SELF_AS(task_type)));
+    return bool_value(kl_g_cancel(SELF_AS(task_type)));
 }
 
 /* state() State: a cancel request wins over the end */
@@ -54,8 +54,8 @@ static TValue task_state(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 0);
     KoalaState *t = SELF_AS(task_type);
-    if (kl_ks_cancelled(t)) return int64_value(STATE_CANCELLED);
-    if (kl_ks_dead(t)) return int64_value(STATE_DONE);
+    if (kl_g_cancelled(t)) return int64_value(STATE_CANCELLED);
+    if (kl_g_dead(t)) return int64_value(STATE_DONE);
     return int64_value(STATE_RUNNING);
 }
 
@@ -85,15 +85,15 @@ static TValue co_spawn(TValue *self, TValue *args, int nargs)
         n = (int)TUPLE_SIZE(tup);
         argv = TUPLE_ITEMS(tup);
     }
-    /* the args are copied by kl_spawn */
-    return obj_value(kl_spawn(fn, argv, n));
+    /* the args are copied by kl_g_spawn */
+    return obj_value(kl_g_spawn(fn, argv, n));
 }
 
 /* yield_now() */
 static TValue co_yield_now(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 0);
-    kl_yield();
+    kl_g_yield();
     return no_value;
 }
 

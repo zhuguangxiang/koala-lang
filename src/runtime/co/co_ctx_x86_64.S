@@ -4,17 +4,17 @@
  *
  * x86-64 System V fiber context switch. Only callee-saved state is kept:
  * rbx, rbp, r12-r15, rsp, MXCSR and the x87 control word. Caller-saved
- * registers are already saved by the C code that called kl_fiber_switch.
+ * registers are already saved by the C code that called kl_g_ctx_switch.
  */
 
     .text
 
-# void kl_fiber_switch(FiberContext *from, FiberContext *to)
+# void kl_g_ctx_switch(FiberContext *from, FiberContext *to)
 #   rdi = from, rsi = to; FiberContext's first field is `void *stack_pointer`
-    .globl kl_fiber_switch
-    .type kl_fiber_switch, @function
+    .globl kl_g_ctx_switch
+    .type kl_g_ctx_switch, @function
     .p2align 4
-kl_fiber_switch:
+kl_g_ctx_switch:
     push    %rbp
     push    %rbx
     push    %r12
@@ -36,18 +36,18 @@ kl_fiber_switch:
     pop     %rbx
     pop     %rbp
     ret
-    .size kl_fiber_switch, .-kl_fiber_switch
+    .size kl_g_ctx_switch, .-kl_g_ctx_switch
 
 # first entry of a new fiber: r12 = entry function, r13 = its argument
-    .globl kl_fiber_trampoline
-    .type kl_fiber_trampoline, @function
+    .globl kl_g_ctx_trampoline
+    .type kl_g_ctx_trampoline, @function
     .p2align 4
-kl_fiber_trampoline:
+kl_g_ctx_trampoline:
     mov     %r13, %rdi
     and     $-16, %rsp          # SysV: rsp % 16 == 0 at the call
     call    *%r12
     ud2                         # entry functions never return
-    .size kl_fiber_trampoline, .-kl_fiber_trampoline
+    .size kl_g_ctx_trampoline, .-kl_g_ctx_trampoline
 
 # no executable stack
     .section .note.GNU-stack,"",@progbits

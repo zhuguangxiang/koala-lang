@@ -4,7 +4,7 @@
  */
 
 #include "gc.h"
-#include "proc.h"
+#include "co/co.h"
 #include "shadowstack.h"
 #include "testhelp.h"
 
@@ -24,12 +24,12 @@ static TypeObject root_type = {
 static Processor proc;
 static ThreadState ts = { .p = &proc };
 
-ThreadState *kl_ts(void) { return &ts; }
+ThreadState *kl_m_current(void) { return &ts; }
 
 /* the GC thread finds the roots through the P array: just `proc` */
-int kl_nprocs(void) { return 1; }
+int kl_p_count(void) { return 1; }
 
-Processor *kl_proc_at(int id)
+Processor *kl_p_at(int id)
 {
     (void)id;
     return &proc;
@@ -38,7 +38,7 @@ Processor *kl_proc_at(int id)
 /* the alive G: just the root one */
 static List all_g;
 
-void kl_procs_mark(void (*mark)(void *))
+void kl_p_mark(void (*mark)(void *))
 {
     KoalaState *ks;
     list_foreach(ks, task.all_link, &all_g) mark(ks);

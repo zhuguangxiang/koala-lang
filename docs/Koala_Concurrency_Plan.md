@@ -272,7 +272,7 @@ Where it is used in this plan:
  GC sweeper thread (Phase 5) ── frees white blocks, never runs finalizers
 ```
 
-Main-loop shape: there is **no separate scheduler fiber**. `kl_park()` picks the next runnable
+Main-loop shape: there is **no separate scheduler fiber**. `kl_g_park()` picks the next runnable
 coroutine and switches straight to it. If none is runnable, it polls for I/O and timers on the
 current stack, then switches. One switch per handoff, not two.
 
@@ -284,22 +284,22 @@ current stack, then switches. One switch per handoff, not two.
 
 | File | Contents |
 |---|---|
-| `include/runtime/fiber.h` *(new)* | `FiberCtx`, `Region`, `kl_fiber_switch`, `kl_fiber_init`, region pool API |
-| `src/runtime/fiber_x86_64.S` *(new)* | Context switch and entry trampoline, System V x86-64 |
+| `include/runtime/co/co_internal.h` *(new)* | `FiberCtx`, `Region`, `kl_g_ctx_switch`, `kl_g_ctx_init`, region pool API |
+| `src/runtime/co/co_ctx_x86_64.S` *(new)* | Context switch and entry trampoline, System V x86-64 |
 | `src/runtime/fiber_arm64.S` *(new)* | Same for AArch64 (when the JIT or build needs arm64) |
-| `src/runtime/fiber.c` *(new)* | Region allocation, pool, sanitizer and Valgrind annotations |
+| `src/runtime/co/co_stack.c` *(new)* | Region allocation, pool, sanitizer and Valgrind annotations |
 
 ### 5.2 Context switch (x86-64)
 
 Only callee-saved state is kept: `rbx`, `rbp`, `r12`–`r15`, `rsp`, and the MXCSR and x87 control words
 (System V says these are preserved across calls). Caller-saved registers are already saved by the C
-code that called `kl_fiber_switch`.
+code that called `kl_g_ctx_switch`.
 
 ```asm
-# void kl_fiber_switch(FiberCtx *from, FiberCtx *to)
+# void kl_g_ctx_switch(FiberCtx *from, FiberCtx *to)
 #   rdi = from, rsi = to; FiberCtx's first field is `void *sp`
-    .globl kl_fiber_switch
-kl_fiber_switch:
+    .globl kl_g_ctx_switch
+kl_g_ctx_switch:
     push    %rbp
     push    %rbx
     push    %r12
@@ -323,20 +323,20 @@ kl_fiber_switch:
     ret
 
 # first entry of a new fiber: r12 = entry function, r13 = its argument
-    .globl kl_fiber_trampoline
-kl_fiber_trampoline:
+    .globl kl_g_ctx_trampoline
+kl_g_ctx_trampoline:
     mov     %r13, %rdi
     and     $-16, %rsp          # SysV: rsp % 16 == 0 at the call
     call    *%r12
     ud2                         # entry functions never return (see §6.4)
 ```
 
-`kl_fiber_init(ctx, region, fn, arg)` builds a frame that `kl_fiber_switch` "returns" into.
+`kl_g_ctx_init(ctx, region, fn, arg)` builds a frame that `kl_g_ctx_switch` "returns" into.
 `top` is the 16-byte-aligned high end of the C-stack part:
 
 | Address | Value | Popped into |
 |---|---|---|
-| `top - 16` | `kl_fiber_trampoline` | `ret` |
+| `top - 16` | `kl_g_ctx_trampoline` | `ret` |
 | `top - 24` | 0 | `rbp` |
 | `top - 32` | 0 | `rbx` |
 | `top - 40` | `fn` | `r12` |
@@ -369,7 +369,7 @@ Each coroutine gets **one** `mmap` region holding both stacks:
 - **VM stack at the high end needs no guard.** Every growth is checked against `stack_limit`
   (`vm_frame_fits` in `kl_call_code` and the JIT direct-call check), so the VM stack never
   writes past `hi`.
-- The C stack's top is `mid`, and `kl_fiber_init` puts the trampoline frame there.
+- The C stack's top is `mid`, and `kl_g_ctx_init` puts the trampoline frame there.
 - **`mid` sits inside a page, not on a page boundary** (issue #142). `region_new` shifts it
   down by `page/4`: the C stack keeps the lower 3/4 of the boundary page, the VM stack starts
   at its last 1/4. An idle G — trampoline frame below `mid`, first locals at `mid` — then
@@ -393,7 +393,7 @@ VMAs and halve that. For more coroutines:
 | Setting | Default | Env var | Notes |
 |---|---|---|---|
 | Task C stack | 512 KB reserved | `KOALA_CO_CSTACK` | Virtual only; physical memory = pages touched. ~1800 interpreter levels (release, ~230 B/level); tasks only, not the main G |
-| Main-G C stack | 8 MB reserved | `KOALA_MAIN_CSTACK` | First G only (`kl_spawn_main`); its region is never pooled |
+| Main-G C stack | 8 MB reserved | `KOALA_MAIN_CSTACK` | First G only (`kl_g_spawn_main`); its region is never pooled |
 | C-stack margin | 64 KB | `KOALA_CO_CMARGIN` | Kept free below `c_stack_limit` for C helpers. Today's `C_STACK_MARGIN` (256 KB, `src/runtime/vm.c`) stays for the main thread |
 | VM stack per coroutine | 2 MB (128K slots) | `KOALA_CO_VMSTACK` | Grows up from `mid` |
 | Guard page | on | `KOALA_CO_GUARD` | §5.3 |
@@ -466,12 +466,12 @@ annotated or those tools give false reports:
 - TSan: `__tsan_create_fiber`, `__tsan_switch_to_fiber`, `__tsan_destroy_fiber`.
 - Valgrind: `VALGRIND_STACK_REGISTER(lo, hi)` when a region is created, `VALGRIND_STACK_DEREGISTER` when freed.
 
-Wrap these in `fiber.c` behind `#ifdef` so release builds pay nothing.
+Wrap these in `co_stack.c` behind `#ifdef` so release builds pay nothing.
 
 ### 5.8 Phase 1 deliverable
 
 `kl_spawn_raw(fn, args, n)` runs a Koala function on a new fiber and switches back with a test-only
-`kl_yield()`. This is enough for the M1 tests in §14 before the scheduler exists.
+`kl_g_yield()`. This is enough for the M1 tests in §14 before the scheduler exists.
 
 ---
 
@@ -506,16 +506,16 @@ void kl_ready(KoalaState *ks);
 
 /* suspend the current coroutine until someone calls kl_ready on it.
    returns KL_PARK_OK, KL_PARK_CANCELLED or KL_PARK_TIMEOUT. */
-int  kl_park(WaitRecord *w);
+int  kl_g_park(WaitRecord *w);
 
 /* create a coroutine running fn(args); runnable but not started */
-KoalaState *kl_spawn(Object *fn, TValue *args, int nargs);
+KoalaState *kl_g_spawn(Object *fn, TValue *args, int nargs);
 
 /* give up the CPU; stay runnable */
-void kl_yield(void);
+void kl_g_yield(void);
 ```
 
-`kl_park` algorithm:
+`kl_g_park` algorithm:
 
 ```
 current.state = PARKED; current.wait = w
@@ -526,13 +526,13 @@ loop:
         report deadlock (§12.2) and exit with error
     poller_wait(timeout)       # wakes coroutines with kl_ready
     fire expired timers        # kl_ready, with result TIMEOUT
-switch_to(next)                # kl_fiber_switch(&cur->ctx, &next->ctx); __ts->current = next
+switch_to(next)                # kl_g_ctx_switch(&cur->ctx, &next->ctx); __ts->current = next
 on return: recycle regions in sched.dead; return current.wait->result
 ```
 
 Switching rules:
 
-1. `__ts->current` is updated **before** `kl_fiber_switch`, because code on the new stack reads
+1. `__ts->current` is updated **before** `kl_g_ctx_switch`, because code on the new stack reads
    `__ks()` straight away.
 2. A switch happens only inside a native function: by §2.5 that's a safepoint, so the suspended
    `ks` has a valid `stack_top`.
@@ -559,13 +559,13 @@ record is reachable through `ks->wait`, and `gc_mark_roots` marks `ks->wait->val
 ### 6.4 Coroutine lifetime
 
 ```
-kl_spawn ──► RUNNABLE ──(picked)──► RUNNING ──(kl_park)──► PARKED
+kl_g_spawn ──► RUNNABLE ──(picked)──► RUNNING ──(kl_g_park)──► PARKED
                 ▲                      │                       │
                 └──────(kl_ready)──────┴───────────────────────┘
 RUNNING ──(entry function returns)──► DEAD ──(region recycled by the next park)──► freed
 ```
 
-The fiber entry function `kl_co_main(KoalaState *ks)`:
+The fiber entry function `co_main(void *arg)` (co_g.c, arg is the KoalaState *):
 
 1. Calls `kl_call_code(task->fn, task->args, n)`.
 2. Stores the result in the `TaskObject`. If it's `error_value`, moves the exception from `ks->exc`
@@ -573,7 +573,7 @@ The fiber entry function `kl_co_main(KoalaState *ks)`:
 3. Wakes every joiner (`kl_ready`).
 4. Sets `state = DEAD`, moves `ks` from `sched.all` to `sched.dead`.
 5. Switches away and never returns. A coroutine can't free the stack it's running on, so the next
-   `kl_park` on another coroutine recycles the region.
+   `kl_g_park` on another coroutine recycles the region.
 
 ### 6.5 `TaskObject` (GC object)
 
@@ -717,7 +717,7 @@ Later option, with no cost for code that doesn't need it:
 - A timer signal (`setitimer`, e.g. every 10 ms) sets a `volatile` flag `ks->preempt`.
 - The interpreter checks it at back-edges and calls. The JIT checks it where the planned OSR
   back-edge counter (JIT DESIGN §17) already decrements, so there's no extra branch in loops.
-- When set, the check calls `kl_yield()`. Back-edges and calls are safepoints, so this is safe for
+- When set, the check calls `kl_g_yield()`. Back-edges and calls are safepoints, so this is safe for
   the GC.
 
 ### 6.12 Marking natives that park
@@ -745,7 +745,7 @@ would, without colored function types.
 ```c
 int  poller_init(Poller *p);
 int  poller_wait_fd(int fd, int events, int64_t deadline_ns);   /* parks; returns KL_PARK_* */
-void poller_poll(Poller *p, int timeout_ms);                    /* called from kl_park */
+void poller_poll(Poller *p, int timeout_ms);                    /* called from kl_g_park */
 void poller_forget(int fd);                                     /* before close() */
 ```
 
@@ -888,7 +888,7 @@ Dead coroutines waiting for region recycling are removed from `all`, so they are
 ### 8.2 Invariants (must hold, test in debug builds)
 
 1. **A coroutine switches only inside a native function** (§6.2, rule 2). Assert in
-   `kl_fiber_switch`'s C wrapper that the caller is a C function (for example a per-`ks`
+   `kl_g_ctx_switch`'s C wrapper that the caller is a C function (for example a per-`ks`
    `in_native` depth counter > 0).
 2. **For every parked `ks`, `stack_top` covers all live registers.** Holds by JIT rule 4,
    because parks happen inside helper calls.
@@ -926,7 +926,7 @@ Audit order, from the native functions most likely to park or allocate in betwee
 
 Two steps, to keep issue #11 from becoming a crash:
 
-- **4a: trigger at park points only.** In `kl_park`, before switching: if
+- **4a: trigger at park points only.** In `kl_g_park`, before switching: if
   `gc_get_count()` or `gc_used()` is over a threshold, `gc_collect()`. Natives that park must already
   follow invariant 4, and the stress mode `KOALA_GC_STRESS=park` (§12.4) collects on **every** park
   to find violations.
@@ -1083,7 +1083,7 @@ The atomic `GC_SNAPSHOT` step scans:
 
 Parked coroutines are scanned **later but before they can change**:
 
-- `kl_park`, just before switching to `next`: if `gc_marking && next->gc_epoch != gc_cycle`,
+- `kl_g_park`, just before switching to `next`: if `gc_marking && next->gc_epoch != gc_cycle`,
   call `gc_mark_ks(next)` and set its epoch.
 - Mark slices also scan some parked stacks that haven't been scanned yet, so `GC_REMARK` has
   little left to do.
@@ -1123,7 +1123,7 @@ starts empty; the function and arguments live in the black `TaskObject`).
   - black → white, `age++` (as today)
   - white without `_free` → `free()` (libc `free` is thread-safe)
   - white with `_free` → move to a **finalize queue**, not freed yet
-- The mutator drains the finalize queue in `kl_park` when idle (before polling with a non-zero
+- The mutator drains the finalize queue in `kl_g_park` when idle (before polling with a non-zero
   timeout) or at the next cycle start: run `_free`, then release the block.
 - Finalizers therefore always run on the mutator thread, where they can safely use `mm_*`, close
   fds and touch other state.
@@ -1137,7 +1137,7 @@ Lua-style:
 - **Allocation-paced slices:** after every `KOALA_GC_STEP` bytes allocated (default 64 KB), do
   `KOALA_GC_STEPMUL`% of that much marking work (default 200%). Run at the next safepoint, not
   inside `gc_alloc_block`, until §8.3's audit is done.
-- **Idle slices:** in `kl_park`, if no coroutine is runnable and the next timer isn't due, mark
+- **Idle slices:** in `kl_g_park`, if no coroutine is runnable and the next timer isn't due, mark
   for up to ~1 ms before polling. Event-driven programs then mostly collect while waiting for I/O.
 - Start a cycle when `gc_used()` reaches `KOALA_GC_PAUSE`% of the live size after the last cycle
   (default 200%).
@@ -1224,7 +1224,7 @@ isolates prove too limiting.
 
 ### 12.2 Deadlock detection
 
-When `kl_park` finds no runnable coroutine, no registered fds, no timers and no pending offloads,
+When `kl_g_park` finds no runnable coroutine, no registered fds, no timers and no pending offloads,
 nothing can ever wake anyone. Print "all tasks are parked" plus `co.dump()` and exit with an
 error code (this also makes usage issue #8, exit code 0 on errors, more important to fix).
 
@@ -1275,7 +1275,7 @@ All tests go into the existing lit and FileCheck suites (`test/test-run`, `test/
 
 ### M1: fibers and the scheduler core (Phases 1–2, timers only)
 
-Deliverables: `fiber_x86_64.S`, regions and pool, `kl_new_co_ks`, scheduler, `TaskObject`, `spawn`/`join`,
+Deliverables: `co_ctx_x86_64.S`, regions and pool, `kl_new_co_ks`, scheduler, `TaskObject`, `spawn`/`join`,
 `Channel`, `group`, `sleep`, cancellation, GC roots from all `ks` (§8.1) with GC only on explicit
 `gc.collect()`.
 

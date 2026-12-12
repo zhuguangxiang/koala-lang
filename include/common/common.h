@@ -146,6 +146,25 @@ static inline double now_ns(void)
 #endif
 #endif
 
+/*
+ * Mark a thread-local accessor: it must stay a real out-of-line call.
+ * The compiler assumes a function runs on one pthread, so an inlined TLS
+ * read lets it cache the TLS address across opaque calls; a G may resume
+ * on another pthread after a context switch, so every access must re-read
+ * the thread pointer. noipa additionally stops GCC from deducing purity
+ * and CSE-ing two calls inside one TU (clang lacks noipa; noinline is
+ * enough there).
+ */
+#ifndef KOALA_NOINLINE_TLS
+#if defined(__clang__)
+#define KOALA_NOINLINE_TLS __attribute__((noinline))
+#elif defined(__GNUC__) && __GNUC__ >= 8
+#define KOALA_NOINLINE_TLS __attribute__((noinline, noipa))
+#else
+#define KOALA_NOINLINE_TLS __attribute__((noinline))
+#endif
+#endif
+
 // A none-zero-terminated string
 typedef struct nstr {
     char *data;

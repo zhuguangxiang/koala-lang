@@ -87,7 +87,7 @@ func main() {
 <details>
 <parameter=summary><b>🧩 受影响文件</b></summary>
 
-`include/runtime/vm.h`、`include/common/opcode_list.h`、`include/runtime/vm_ops.h`、`src/runtime/eval.c`、`src/parser/irgen.c`、`src/runtime/gc.c`（标记 withs，可选）、cgen/JIT（新 op）、`src/runtime/proc.c`（G 结束兜底）、新增 `test/test-run/test_with_exc.kl`。
+`include/runtime/vm.h`、`include/common/opcode_list.h`、`include/runtime/vm_ops.h`、`src/runtime/eval.c`、`src/parser/irgen.c`、`src/runtime/gc.c`（标记 withs，可选）、cgen/JIT（新 op）、`src/runtime/co/co_g.c`（G 结束兜底）、新增 `test/test-run/test_with_exc.kl`。
 
 </details>
 

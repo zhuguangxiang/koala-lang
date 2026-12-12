@@ -8,7 +8,7 @@
  * caller and are never resumed after their final switch. Deep C recursion
  * lives in test_fiber_deep.c: it needs a larger task stack (ASan frames). */
 
-#include "fiber.h"
+#include "co/co_internal.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,23 +26,23 @@ static int one_value;
 static void one_fn(void *arg)
 {
     one_value = *(int *)arg;
-    kl_fiber_switch(&one_ctx, &main_ctx);
+    kl_g_ctx_switch(&one_ctx, &main_ctx);
     abort(); /* never resumed */
 }
 
 static void test_one_shot(void)
 {
-    Region *r = kl_region_get(&pool);
+    Region *r = kl_g_stack_get(&pool);
     int arg = 42;
-    kl_fiber_init(&one_ctx, r->mid, one_fn, &arg);
+    kl_g_ctx_init(&one_ctx, r->mid, one_fn, &arg);
 #if defined(__x86_64__)
     /* x86-64 System V: rsp == 8 (mod 16) right after a call */
     test_cond("fiber ctx sp is 8 mod 16 (post-call alignment)",
               ((uintptr_t)one_ctx.stack_pointer & 15) == 8);
 #endif
-    kl_fiber_switch(&main_ctx, &one_ctx);
+    kl_g_ctx_switch(&main_ctx, &one_ctx);
     test_cond("fiber ran and switched back", one_value == 42);
-    kl_region_recycle(&pool, r);
+    kl_g_stack_recycle(&pool, r);
 }
 
 /* ---------- ping-pong between two fibers ---------- */
@@ -55,10 +55,10 @@ static void a_fn(void *arg)
 {
     for (int i = 0; i < 10; i++) {
         seq[nseq++] = 1;
-        kl_fiber_switch(&a_ctx, &b_ctx);
+        kl_g_ctx_switch(&a_ctx, &b_ctx);
     }
     seq[nseq++] = 11;
-    kl_fiber_switch(&a_ctx, &main_ctx);
+    kl_g_ctx_switch(&a_ctx, &main_ctx);
     abort();
 }
 
@@ -66,29 +66,29 @@ static void b_fn(void *arg)
 {
     for (int i = 0; i < 10; i++) {
         seq[nseq++] = 2;
-        kl_fiber_switch(&b_ctx, &a_ctx);
+        kl_g_ctx_switch(&b_ctx, &a_ctx);
     }
     seq[nseq++] = 22;
-    kl_fiber_switch(&b_ctx, &main_ctx);
+    kl_g_ctx_switch(&b_ctx, &main_ctx);
     abort();
 }
 
 static void test_ping_pong(void)
 {
-    Region *ra = kl_region_get(&pool);
-    Region *rb = kl_region_get(&pool);
+    Region *ra = kl_g_stack_get(&pool);
+    Region *rb = kl_g_stack_get(&pool);
     nseq = 0;
-    kl_fiber_init(&a_ctx, ra->mid, a_fn, NULL);
-    kl_fiber_init(&b_ctx, rb->mid, b_fn, NULL);
-    kl_fiber_switch(&main_ctx, &a_ctx);
+    kl_g_ctx_init(&a_ctx, ra->mid, a_fn, NULL);
+    kl_g_ctx_init(&b_ctx, rb->mid, b_fn, NULL);
+    kl_g_ctx_switch(&main_ctx, &a_ctx);
     /* a finished its loop; let b finish too */
-    kl_fiber_switch(&main_ctx, &b_ctx);
+    kl_g_ctx_switch(&main_ctx, &b_ctx);
     int ok = nseq == 22;
     for (int i = 0; i < 20 && ok; i++) ok = seq[i] == (i % 2 == 0 ? 1 : 2);
     ok = ok && seq[20] == 11 && seq[21] == 22;
     test_cond("ping-pong alternates and both fibers finish", ok);
-    kl_region_recycle(&pool, ra);
-    kl_region_recycle(&pool, rb);
+    kl_g_stack_recycle(&pool, ra);
+    kl_g_stack_recycle(&pool, rb);
 }
 
 /* ---------- C locals survive switches ---------- */
@@ -101,22 +101,22 @@ static void loc_fn(void *arg)
     long a = 11, b = 22, c = 33, d = 44, e = 55, f = 66;
     long acc = 0;
     for (int i = 1; i <= 5; i++) {
-        kl_fiber_switch(&loc_ctx, &main_ctx);
+        kl_g_ctx_switch(&loc_ctx, &main_ctx);
         acc += a + b + c + d + e + f + i;
     }
     loc_result = acc;
-    kl_fiber_switch(&loc_ctx, &main_ctx);
+    kl_g_ctx_switch(&loc_ctx, &main_ctx);
     abort();
 }
 
 static void test_locals(void)
 {
-    Region *r = kl_region_get(&pool);
-    kl_fiber_init(&loc_ctx, r->mid, loc_fn, NULL);
-    for (int i = 0; i < 6; i++) kl_fiber_switch(&main_ctx, &loc_ctx);
+    Region *r = kl_g_stack_get(&pool);
+    kl_g_ctx_init(&loc_ctx, r->mid, loc_fn, NULL);
+    for (int i = 0; i < 6; i++) kl_g_ctx_switch(&main_ctx, &loc_ctx);
     /* sum over i=1..5 of (231 + i) */
     test_cond("C locals preserved across 5 switches", loc_result == 231 * 5 + 15);
-    kl_region_recycle(&pool, r);
+    kl_g_stack_recycle(&pool, r);
 }
 
 /* ---------- many fibers ---------- */
@@ -129,7 +129,7 @@ static void many_fn(void *arg)
 {
     int i = *(int *)arg;
     many_values[i] = i * i;
-    kl_fiber_switch(&many_ctx[i], &main_ctx);
+    kl_g_ctx_switch(&many_ctx[i], &main_ctx);
     abort();
 }
 
@@ -139,32 +139,32 @@ static void test_many(void)
     int args[MANY];
     for (int i = 0; i < MANY; i++) {
         args[i] = i;
-        regions[i] = kl_region_get(&pool);
-        kl_fiber_init(&many_ctx[i], regions[i]->mid, many_fn, &args[i]);
+        regions[i] = kl_g_stack_get(&pool);
+        kl_g_ctx_init(&many_ctx[i], regions[i]->mid, many_fn, &args[i]);
     }
-    for (int i = 0; i < MANY; i++) kl_fiber_switch(&main_ctx, &many_ctx[i]);
+    for (int i = 0; i < MANY; i++) kl_g_ctx_switch(&main_ctx, &many_ctx[i]);
     int ok = 1;
     for (int i = 0; i < MANY; i++) ok = ok && many_values[i] == i * i;
     test_cond("64 fibers each ran once", ok);
-    for (int i = 0; i < MANY; i++) kl_region_recycle(&pool, regions[i]);
+    for (int i = 0; i < MANY; i++) kl_g_stack_recycle(&pool, regions[i]);
 }
 
 /* ---------- region pool ---------- */
 
 static void test_pool(void)
 {
-    Region *r1 = kl_region_new();
+    Region *r1 = kl_g_stack_new();
     test_cond("region layout: guard + C stack + VM stack",
               r1->mid == r1->lo + r1->guard + r1->c_size && r1->hi == r1->mid + r1->vm_size);
     memset(r1->mid, 0xAB, 64);
-    kl_region_recycle(&pool, r1);
-    Region *r2 = kl_region_get(&pool);
+    kl_g_stack_recycle(&pool, r1);
+    Region *r2 = kl_g_stack_get(&pool);
     test_cond("pool returns the recycled region", r2 == r1);
     int zeroed = 1;
     for (int i = 0; i < 64; i++) zeroed = zeroed && r2->mid[i] == 0;
     test_cond("VM stack pages come back zeroed (nil)", zeroed);
-    kl_region_recycle(&pool, r2);
-    kl_region_pool_fini(&pool);
+    kl_g_stack_recycle(&pool, r2);
+    kl_g_stack_pool_fini(&pool);
 }
 
 /* ---------- C-stack top and VM-stack base share one page ---------- */
@@ -172,22 +172,22 @@ static void test_pool(void)
 static void test_shared_page(void)
 {
     size_t page = (size_t)sysconf(_SC_PAGESIZE);
-    Region *r = kl_region_new();
+    Region *r = kl_g_stack_new();
     uintptr_t mid = (uintptr_t)r->mid;
     test_cond("mid is 16-byte aligned inside a page",
               (mid & 15) == 0 && (mid & (page - 1)) != 0);
     test_cond("last C-stack byte and first VM-stack byte share a page",
               ((mid - 1) & ~(page - 1)) == (mid & ~(page - 1)));
-    kl_region_recycle(&pool, r);
-    kl_region_pool_fini(&pool);
+    kl_g_stack_recycle(&pool, r);
+    kl_g_stack_pool_fini(&pool);
 }
 
 /* ---------- main-G region: KOALA_MAIN_CSTACK, never pooled ---------- */
 
 static void test_main_region(void)
 {
-    Region *m = kl_region_new_main();
-    Region *t = kl_region_new();
+    Region *m = kl_g_stack_new_main();
+    Region *t = kl_g_stack_new();
     /* c_size/vm_size are usable sizes: the shared page splits page/4 off
      * the C stack onto the VM stack, so check the configured sum instead */
     test_cond("main region honors KOALA_MAIN_CSTACK (1M, task stays 512K)",
@@ -198,15 +198,15 @@ static void test_main_region(void)
     test_cond("main region flagged no_pool, task region not", m->no_pool == 1 && t->no_pool == 0);
     test_cond("64K margin fits both regions, no clamping needed",
               m->c_margin == 64 * 1024 && t->c_margin == 64 * 1024);
-    kl_region_recycle(&pool, m);
+    kl_g_stack_recycle(&pool, m);
     test_cond("recycled main region is not pooled", pool.count == 0 && pool.free == NULL);
-    kl_region_recycle(&pool, t);
-    kl_region_pool_fini(&pool);
+    kl_g_stack_recycle(&pool, t);
+    kl_g_stack_pool_fini(&pool);
 }
 
 int main(void)
 {
-    /* before the first kl_co_config: a small main stack, distinct from
+    /* before the first kl_g_config: a small main stack, distinct from
      * tasks; pin the task sizes too so ambient env cannot skew assertions */
     setenv("KOALA_MAIN_CSTACK", "1M", 1);
     setenv("KOALA_CO_CSTACK", "512K", 1);

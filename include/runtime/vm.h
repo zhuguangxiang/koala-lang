@@ -7,7 +7,7 @@
 #define _KOALA_VM_H_
 
 #include <pthread.h>
-#include "fiber.h"
+#include "co/co_internal.h"
 #include "list.h"
 #include "object.h"
 
@@ -46,7 +46,7 @@ typedef struct _CallFrame {
  * M-P-G model, as Go's scheduler:
  *
  *   M  ThreadState  one pthread
- *   P  Processor    run queue and region pool (proc.h)
+ *   P  Processor    run queue and region pool (co/co.h)
  *   G  KoalaState   one coroutine, also the Task object
  */
 
@@ -57,10 +57,10 @@ struct _Processor;
 
 /* KoalaState.task.state, dead from KS_DONE on */
 #define KS_RUNNING   0 /* running on an M, or in a run queue */
-#define KS_PARKED    1 /* in kl_park, on one wait queue */
+#define KS_PARKED    1 /* in kl_g_park, on one wait queue */
 #define KS_DONE      2 /* its function ended; task.result, nil after an exception */
 
-/* Parking of a G (Go's sudog), see kl_park */
+/* Parking of a G (Go's sudog), see kl_g_park */
 typedef struct _WaitStruct {
     /* on the wait queue of the object waited for */
     List link;
@@ -68,7 +68,7 @@ typedef struct _WaitStruct {
     int reason;
     /* KL_PARK_* */
     int result;
-    /* lock of the wait queue, held from kl_park until the scheduler has
+    /* lock of the wait queue, held from kl_g_park until the scheduler has
      * switched away from this G; NULL if none
      */
     pthread_mutex_t *lock;
@@ -143,10 +143,10 @@ typedef struct _KoalaState {
     /* native temporary roots (shadowstack.h) */
     struct _ShadowStack *shadow;
 
-    /* task, see proc.c */
+    /* task, see co/co_g.c */
     TaskStruct task;
 
-    /* parking, see kl_park */
+    /* parking, see kl_g_park */
     WaitStruct wait;
 } KoalaState;
 
@@ -154,7 +154,7 @@ typedef struct _KoalaState {
 typedef struct _ThreadState {
     /* G running on this M, NULL while in the scheduler loop */
     KoalaState *current;
-    /* P held by this M, see proc.h */
+    /* P held by this M, see co/co.h */
     struct _Processor *p;
     /* dedicated scheduler stack: a G leaving its stack (mcall) lands at its top
      * (sched_sp) and the scheduler runs there, isolated from the pthread stack
@@ -162,23 +162,27 @@ typedef struct _ThreadState {
     void *sched_sp;
     void *sched_stack_lo;
     size_t sched_stack_size;
-    /* where the scheduler returns once no G is alive, see proc.c */
+    /* where the scheduler returns once no G is alive, see co/co_p.c */
     FiberContext *exit_ctx;
     /* index in the M array, 0 is the main pthread */
     int id;
+    /* pthread of this M; M 0 records pthread_self of the main pthread */
+    pthread_t tid;
 } ThreadState;
 
 /* Task type of a G, see vm.c */
 extern TypeObject task_type;
 
-/* Current M; out-of-line, a G may resume on another pthread */
-ThreadState *kl_ts(void);
+/* Current M. Must stay an out-of-line call (see KOALA_NOINLINE_TLS):
+ * an inlined TLS read lets the compiler cache the TLS address across a
+ * context switch, but a G may resume on another pthread. Do not inline. */
+ThreadState *kl_m_current(void);
 
 /* Bind the calling pthread to its M */
-void kl_set_ts(ThreadState *ts);
+void kl_m_set_current(ThreadState *ts);
 
 /* current G */
-static inline KoalaState *__ks(void) { return kl_ts()->current; }
+static inline KoalaState *__ks(void) { return kl_m_current()->current; }
 
 #ifdef __cplusplus
 }

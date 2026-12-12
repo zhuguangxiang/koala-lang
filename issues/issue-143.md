@@ -61,7 +61,7 @@ callgrind（V4/T1，N=10k，4357 Ir/G）：libc malloc/free 家族 ≈25%、pthr
 <summary>⚠️ 基准公平性（报告 §6 口径不对等）</summary>
 
 - Go `bench/go/co_idle.go`：打印 "parked" 后 main 返回，**进程直接退出，弃置全部 parked goroutine**，不付唤醒/回收成本。
-- Koala：「process does not end while a G is alive」（`src/runtime/proc.c`），退出前唤醒并跑完全部 G、逐个回收 region。
+- Koala：「process does not end while a G is alive」（`src/runtime/co/co_p.c`），退出前唤醒并跑完全部 G、逐个回收 region。
 - 因此 `N/(墙钟−sleep)` 让 Koala 承担全生命周期、Go 只承担 spawn+park。**纯 spawn 对比：Koala 24.5 万/s（T2）vs Go 56–61 万/s ≈ 2.5×，而非 5–6×**；稳态串行 spawn-join（V4/T1）Koala 已达 60 万/s，与 Go 相当。
 
 </details>
@@ -98,8 +98,8 @@ callgrind（V4/T1，N=10k，4357 Ir/G）：libc malloc/free 家族 ≈25%、pthr
 
 - **单改 loop 降不了 RSS**：4.57KB = 4KB（per-G mmap region 最少常驻 1 页，#142 pagemap 证实）+ ~0.5KB 堆。去掉 C 调用链后 VM 栈仍要至少 1 页。
 - 要降到 ~1.5–2KB/G 须**同时**把 VM 栈改为堆上小块（初始 ~1KB、拷贝扩容），并消除 per-G 页表（~5KB/G）。附带收益：创建路径省掉 mmap/guard/DONTNEED（≈3.5µs/G）。
-- 难点：① native 函数内 park（`mutex.c` 的 `lock()`、`task.get()` 直接 `kl_park`，C 帧在栈上）；② C 回调 Koala（`kl_call_code` 多处调用方）；③ JIT 帧在 C 栈上递归、`rbx` 直持 regs 指针；④ VM 栈扩容需重定位 CallFrame regs / `stack_top` / JIT 寄存器。
-- 路线：混合 stackless（仅 C/JIT 场景按需借 C 栈）工作量大、需改 `kl_park` 语义为 continuation；完全 stackless 相当于重写 runtime 调用约定。
+- 难点：① native 函数内 park（`mutex.c` 的 `lock()`、`task.get()` 直接 `kl_g_park`，C 帧在栈上）；② C 回调 Koala（`kl_call_code` 多处调用方）；③ JIT 帧在 C 栈上递归、`rbx` 直持 regs 指针；④ VM 栈扩容需重定位 CallFrame regs / `stack_top` / JIT 寄存器。
+- 路线：混合 stackless（仅 C/JIT 场景按需借 C 栈）工作量大、需改 `kl_g_park` 语义为 continuation；完全 stackless 相当于重写 runtime 调用约定。
 - **用户决定暂缓**（2026-12-08）。若将来重启，先做 parked G 的 park 点分布测量（纯解释器帧 / native 内 / JIT 帧占比），再定路线。
 
 </details>

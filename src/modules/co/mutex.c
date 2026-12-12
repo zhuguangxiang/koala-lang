@@ -5,7 +5,7 @@
 
 /*
  * Mutex of std/co: a mutual-exclusion lock for tasks. A contended lock() parks
- * the G on the mutex's wait queue (kl_park) and frees the M to run other tasks;
+ * the G on the mutex's wait queue (kl_g_park) and frees the M to run other tasks;
  * unlock() wakes the waiters. Waiting never blocks the OS thread, so it is safe
  * on a single M and across co.yield_now(). Non-recursive: a task that already
  * holds it parks forever on a second lock(). Registered by co_native_lib_init.
@@ -14,7 +14,7 @@
 #include "co/mutex.h"
 #include <pthread.h>
 #include "common/list.h"
-#include "proc.h"
+#include "co/co.h"
 
 typedef struct _MutexObject {
     OBJECT_HEAD
@@ -45,7 +45,7 @@ static TValue mutex_lock(TValue *self, TValue *args, int nargs)
     pthread_mutex_lock(&mu->lock);
     while (mu->locked) {
         /* park releases mu->lock once switched away; re-acquire on wake */
-        kl_park(WAIT_MUTEX, &mu->waiters, &mu->lock);
+        kl_g_park(WAIT_MUTEX, &mu->waiters, &mu->lock);
         pthread_mutex_lock(&mu->lock);
     }
     mu->locked = 1;
@@ -59,7 +59,7 @@ static TValue mutex_unlock(TValue *self, TValue *args, int nargs)
     MutexObject *mu = SELF_AS(mutex_type);
     pthread_mutex_lock(&mu->lock);
     mu->locked = 0;
-    kl_unpark_all(&mu->waiters);
+    kl_g_unpark_all(&mu->waiters);
     pthread_mutex_unlock(&mu->lock);
     return no_value;
 }

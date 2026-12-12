@@ -9,7 +9,7 @@
 
 > **测量口径要点**：
 > ① 切换/计算用 `KOALA_THREADS=1` 单 P ↔ Go `GOMAXPROCS(1)`，公平对比。
-> ② 内存/数量/创建用 `KOALA_THREADS=2`：`THREADS=1` 时无 worker M（`kl_threads_start(n)` 只起 n−1 个），`time.sleep` 阻塞唯一的 M，G 在 cancel 前从未运行，测到的是「已 spawn 未运行」的足迹；真 parked 需 ≥2 个 M。Go 的 sleep 走 timer 不阻塞 P，`GOMAXPROCS(1)` 即真 park。
+> ② 内存/数量/创建用 `KOALA_THREADS=2`：`THREADS=1` 时无 worker M（`kl_m_start(n)` 只起 n−1 个），`time.sleep` 阻塞唯一的 M，G 在 cancel 前从未运行，测到的是「已 spawn 未运行」的足迹；真 parked 需 ≥2 个 M。Go 的 sleep 走 timer 不阻塞 P，`GOMAXPROCS(1)` 即真 park。
 > ③ 内存同时报 **RSS 与页表（VmPTE）**：Koala 固定大栈预留使页表成为每 G 开销的大头，只比 RSS 会低估差距。
 
 ---

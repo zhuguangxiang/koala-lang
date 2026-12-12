@@ -17,7 +17,7 @@
 #include "jit/jit.h"
 #include "log.h"
 #include "modobj.h"
-#include "proc.h"
+#include "co/co.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,13 +26,15 @@ extern "C" {
 /* pthread */
 static thread_local ThreadState *__ts;
 
-/* out of line on purpose: see vm.h, a G may resume on another pthread */
-__attribute__((noinline)) ThreadState *kl_ts(void) { return __ts; }
+/* out of line on purpose: see KOALA_NOINLINE_TLS and vm.h; an inlined TLS
+ * read may have its address cached across a context switch, but a G may
+ * resume on another pthread */
+KOALA_NOINLINE_TLS ThreadState *kl_m_current(void) { return __ts; }
 
-__attribute__((noinline)) void kl_set_ts(ThreadState *ts) { __ts = ts; }
+KOALA_NOINLINE_TLS void kl_m_set_current(ThreadState *ts) { __ts = ts; }
 
 /* Mark what a G refers to; its stack until it is released */
-static void kl_co_mark(Object *obj)
+static void kl_g_mark(Object *obj)
 {
     KoalaState *ks = (KoalaState *)obj;
     TaskStruct *t = &ks->task;
@@ -45,7 +47,7 @@ static void kl_co_mark(Object *obj)
 }
 
 /* Release what a collected G still holds; the GC frees the object itself */
-static void kl_co_free(Object *obj)
+static void kl_g_free(Object *obj)
 {
     KoalaState *ks = (KoalaState *)obj;
     /* unfinished and dead G are GC roots: only released G are collected */
@@ -61,8 +63,8 @@ TypeObject task_type = {
     .name = "Task",
     .flags = TP_FLAGS_CLASS,
     .objsize = sizeof(KoalaState),
-    ._mark = kl_co_mark,
-    ._free = kl_co_free,
+    ._mark = kl_g_mark,
+    ._free = kl_g_free,
 };
 
 /* number of P and M, KOALA_THREADS */
@@ -105,10 +107,10 @@ int kl_run_first_g(char *path, char *verb, int (*body)(Object *m))
     first.verb = verb;
     first.body = body;
     first.status = 0;
-    kl_spawn_main(kl_new_cfunc("main", first_main, NULL), NULL, 0);
+    kl_g_spawn_main(kl_new_cfunc("main", first_main, NULL), NULL, 0);
     /* after the first G: a worker with no G alive would leave at once */
-    kl_threads_start(nthreads);
-    kl_schedule();
+    kl_m_start(nthreads);
+    kl_p_schedule();
     return first.status;
 }
 
@@ -129,19 +131,14 @@ static int run_main(Object *_m)
 
 int koala_run_file(char *path) { return kl_run_first_g(path, "run", run_main); }
 
-/* M of the main pthread */
-static ThreadState m0;
-
-/* n M and P; the main pthread is m0, an M like the others; the workers
- * start with the first G (kl_run_first_g)
+/* n M and P; the main pthread is M 0 (co_m.c), an M like the others; the
+ * workers start with the first G (kl_run_first_g)
  */
 static void init_threads(int n)
 {
     nthreads = n;
-    kl_procs_init(n);
-    m0.id = 0;
-    m0.p = kl_proc_at(0);
-    kl_set_ts(&m0);
+    kl_p_init(n);
+    kl_m_init();
 }
 
 /* KOALA_THREADS: number of P, 1 by default */
@@ -173,7 +170,7 @@ void koala_initialize(void)
     /* init global mock registry (consulted only in test mode) */
     kl_init_mock_stbl();
 
-    /* the main pthread is m0 */
+    /* the main pthread is M 0 */
     init_threads(nthreads_config());
 
     /* shared objects, before any other M can ask for them */
@@ -205,8 +202,8 @@ void koala_finalize(void)
     kl_fini_static_types();
 
     /* no G is alive: join the workers, release what the dead G held */
-    kl_threads_stop();
-    kl_procs_abandon();
+    kl_m_stop();
+    kl_p_abandon();
 
     if (kl_fast_exit_enabled()) {
         /* Fast exit: stop the GC thread, then leave the whole heap to the
@@ -215,8 +212,7 @@ void koala_finalize(void)
          * Open fds are closed by the kernel, orphan children by init.
          */
         gc_stop();
-        m0.p = NULL;
-        kl_set_ts(NULL);
+        kl_m_fini();
         fini_log();
         return;
     }
@@ -230,10 +226,9 @@ void koala_finalize(void)
     /* finalize global mock registry */
     kl_fini_mock_stbl();
 
-    kl_procs_destroy();
+    kl_p_destroy();
 
-    m0.p = NULL;
-    kl_set_ts(NULL);
+    kl_m_fini();
 
     /* finalize atom string table */
     fini_atom();

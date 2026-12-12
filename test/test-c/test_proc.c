@@ -7,7 +7,7 @@
  * and get cancelled; regions are reused through the P's pool.
  */
 
-#include "proc.h"
+#include "co/co.h"
 #include <stddef.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -15,16 +15,17 @@
 #include "gc.h"
 #include "testhelp.h"
 
-/* the test is its own M: no VM linked */
-static ThreadState m0;
+/* the test is its own M: no VM linked, the current-M accessors are local;
+ * M 0 itself is allm[0] of co_m.c, bound by kl_m_init
+ */
 /* the first P of the P array, as the GC thread sees it */
-#define p0 (*kl_proc_at(0))
+#define p0 (*kl_p_at(0))
 static thread_local ThreadState *cur_ts;
 
-ThreadState *kl_ts(void) { return cur_ts; }
-void kl_set_ts(ThreadState *ts) { cur_ts = ts; }
+ThreadState *kl_m_current(void) { return cur_ts; }
+void kl_m_set_current(ThreadState *ts) { cur_ts = ts; }
 
-/* no VM linked: the types and the exception API proc.c and gc.c need */
+/* no VM linked: the types and the exception API the co sources and gc.c need */
 TypeObject type_type;
 TypeObject cfunc_type;
 
@@ -78,7 +79,7 @@ TValue kl_call_code(Object *code, TValue *args, int nargs)
 static KoalaState *spawn_fn(CFn *f, int64_t v)
 {
     TValue arg = int64_value(v);
-    return kl_spawn((Object *)f, &arg, 1);
+    return kl_g_spawn((Object *)f, &arg, 1);
 }
 
 #define SPAWN(f, v) ({ \
@@ -89,18 +90,15 @@ static KoalaState *spawn_fn(CFn *f, int64_t v)
 static void setup(void)
 {
     gc_init();
-    kl_procs_init(1);
-    m0.id = 0;
-    m0.p = &p0;
-    m0.current = NULL;
-    kl_set_ts(&m0);
+    kl_p_init(1);
+    kl_m_init();
 }
 
 static void teardown(void)
 {
-    kl_procs_abandon();
+    kl_p_abandon();
     gc_fini();
-    kl_procs_destroy();
+    kl_p_destroy();
 }
 
 /* ---------- spawn and run to completion ---------- */
@@ -117,13 +115,13 @@ static void test_spawn(void)
 {
     setup();
     for (intptr_t i = 0; i < 8; i++) SPAWN(set_flag, i);
-    test_cond("spawned G are runnable, not started", kl_nlive() == 8 && ran[0] == 0);
-    kl_schedule();
+    test_cond("spawned G are runnable, not started", kl_g_nlive() == 8 && ran[0] == 0);
+    kl_p_schedule();
     int ok = 1;
     for (int i = 0; i < 8; i++) ok = ok && ran[i];
-    test_cond("schedule runs every G and returns", ok && kl_nlive() == 0);
+    test_cond("schedule runs every G and returns", ok && kl_g_nlive() == 0);
     test_cond("finished G gave their region back", p0.regions.count == 8);
-    test_cond("scheduler back, no current G", m0.current == NULL);
+    test_cond("scheduler back, no current G", kl_m_current()->current == NULL);
     teardown();
 }
 
@@ -138,7 +136,7 @@ static void yielder(TValue *args, int nargs)
     int id = (int)args[0].ival;
     for (int i = 0; i < 3; i++) {
         seq[nseq++] = id;
-        kl_yield();
+        kl_g_yield();
     }
 }
 
@@ -148,7 +146,7 @@ static void test_yield(void)
     nseq = 0;
     SPAWN(yielder, 1);
     SPAWN(yielder, 2);
-    kl_schedule();
+    kl_p_schedule();
     int expect[] = { 1, 2, 1, 2, 1, 2 };
     int ok = nseq == 6;
     for (int i = 0; i < 6 && ok; i++) ok = seq[i] == expect[i];
@@ -165,15 +163,15 @@ static void pr_target_fn(TValue *args, int nargs)
 {
     (void)args;
     (void)nargs;
-    kl_yield();
+    kl_g_yield();
 }
 
 static void pr_waiter(TValue *args, int nargs)
 {
     (void)args;
     (void)nargs;
-    kl_wait_done(pr_target);
-    pr_seen = kl_ks_dead(pr_target);
+    kl_g_wait(pr_target);
+    pr_seen = kl_g_dead(pr_target);
 }
 
 static void test_park(void)
@@ -182,10 +180,10 @@ static void test_park(void)
     pr_seen = 0;
     pr_target = SPAWN(pr_target_fn, 0);
     KoalaState *w = SPAWN(pr_waiter, 0);
-    kl_schedule();
+    kl_p_schedule();
     test_cond("park: the waiter resumes once its target ended", pr_seen == 1);
     test_cond("park: the waiter left the wait queue", list_empty(&pr_target->task.waiters));
-    test_cond("park: both ended", kl_ks_state(w) == KS_DONE && kl_nlive() == 0);
+    test_cond("park: both ended", kl_g_state(w) == KS_DONE && kl_g_nlive() == 0);
     teardown();
 }
 
@@ -198,7 +196,7 @@ static void self_checker(TValue *args, int nargs)
 {
     (void)args;
     (void)nargs;
-    saw_cancel = kl_ks_cancelled(__ks());
+    saw_cancel = kl_g_cancelled(__ks());
 }
 
 static KoalaState *cv_target;
@@ -210,23 +208,23 @@ static void cv_target_fn(TValue *args, int nargs)
 {
     (void)args;
     (void)nargs;
-    while (!kl_ks_cancelled(__ks())) kl_yield();
+    while (!kl_g_cancelled(__ks())) kl_g_yield();
 }
 
 static void cv_waiter(TValue *args, int nargs)
 {
     (void)args;
     (void)nargs;
-    kl_wait_done(cv_target);
+    kl_g_wait(cv_target);
     cv_woke = 1;
-    cv_target_state = kl_ks_state(cv_target);
+    cv_target_state = kl_g_state(cv_target);
 }
 
 static void cv_canceller(TValue *args, int nargs)
 {
     (void)args;
     (void)nargs;
-    kl_cancel_ks(cv_target);
+    kl_g_cancel(cv_target);
 }
 
 static void test_cancel(void)
@@ -234,11 +232,11 @@ static void test_cancel(void)
     setup();
     saw_cancel = -1;
     KoalaState *g = SPAWN(self_checker, 0);
-    test_cond("cancel: accepted once", kl_cancel_ks(g) == 1 && kl_cancel_ks(g) == 0);
-    kl_schedule();
+    test_cond("cancel: accepted once", kl_g_cancel(g) == 1 && kl_g_cancel(g) == 0);
+    kl_p_schedule();
     test_cond("cancel before start: still runs, sees the flag",
-              saw_cancel == 1 && kl_ks_state(g) == KS_DONE);
-    test_cond("cancel an ended G: refused", kl_cancel_ks(g) == 0);
+              saw_cancel == 1 && kl_g_state(g) == KS_DONE);
+    test_cond("cancel an ended G: refused", kl_g_cancel(g) == 0);
 
     /* the waiters of a cancelled G wake at once; the G itself decides */
     cv_woke = 0;
@@ -246,9 +244,9 @@ static void test_cancel(void)
     cv_target = SPAWN(cv_target_fn, 0);
     SPAWN(cv_waiter, 0);
     SPAWN(cv_canceller, 0);
-    kl_schedule();
+    kl_p_schedule();
     test_cond("cancel: a waiter wakes before the G ends", cv_woke && cv_target_state == KS_RUNNING);
-    test_cond("cancel: the G stops by itself", kl_ks_state(cv_target) == KS_DONE);
+    test_cond("cancel: the G stops by itself", kl_g_state(cv_target) == KS_DONE);
     teardown();
 }
 
@@ -261,7 +259,7 @@ static void bump(TValue *args, int nargs)
     (void)args;
     (void)nargs;
     counter++;
-    kl_yield();
+    kl_g_yield();
     counter++;
 }
 
@@ -271,7 +269,7 @@ static void test_many(void)
     counter = 0;
     for (int round = 0; round < 4; round++) {
         for (int i = 0; i < 100; i++) SPAWN(bump, 0);
-        kl_schedule();
+        kl_p_schedule();
     }
     test_cond("400 G each ran to the end", counter == 800);
     test_cond("region pool is reused across rounds", p0.regions.count == 100);
@@ -294,7 +292,7 @@ static void test_task_object(void)
     test_cond("a new task is running (queued)", g->task.state == KS_RUNNING);
     gc_collect();
     test_cond("an unfinished G survives a collection", g->task.nargs == 1);
-    kl_schedule();
+    kl_p_schedule();
     test_cond("a finished G gave its region back", g->task.region == NULL && p0.regions.count == 1);
     test_cond("its object stays with the outcome", g->task.state == KS_DONE);
     test_cond("its call args are released", g->task.args == NULL);
@@ -320,7 +318,7 @@ static void idler(TValue *args, int nargs)
 {
     (void)args;
     (void)nargs;
-    kl_wait_done(idle_target);
+    kl_g_wait(idle_target);
     idle_woke = 1;
 }
 
@@ -330,7 +328,7 @@ static void test_parked_rooted(void)
     idle_woke = 0;
     idle_target = SPAWN(collector, 0);
     SPAWN(idler, 0);
-    kl_schedule();
+    kl_p_schedule();
     test_cond("a parked G survives collections and resumes", idle_woke);
     teardown();
 }
@@ -350,7 +348,7 @@ static void waiter(TValue *args, int nargs)
 {
     (void)args;
     (void)nargs;
-    kl_wait_done(joined_g);
+    kl_g_wait(joined_g);
     join_seen = joined_g->task.state;
 }
 
@@ -360,7 +358,7 @@ static void test_join_wakeup(void)
     join_seen = -1;
     SPAWN(waiter, 0);
     joined_g = SPAWN(short_task, 0);
-    kl_schedule();
+    kl_p_schedule();
     test_cond("a waiter wakes when the task is done", join_seen == KS_DONE);
     teardown();
 }
@@ -381,7 +379,7 @@ static void later_child(TValue *args, int nargs)
 {
     (void)args;
     (void)nargs;
-    kl_yield();
+    kl_g_yield();
     child_ran++;
 }
 
@@ -393,17 +391,17 @@ static void first_g(TValue *args, int nargs)
     (void)args;
     (void)nargs;
     KoalaState *m = __ks();
-    int ok = m->task.region != NULL && kl_ks_state(m) == KS_RUNNING;
+    int ok = m->task.region != NULL && kl_g_state(m) == KS_RUNNING;
 
     SPAWN(child, 0);
-    kl_yield();
+    kl_g_yield();
 
     KoalaState *g = SPAWN(child, 0);
-    kl_wait_done(g);
-    ok = ok && kl_ks_dead(g);
+    kl_g_wait(g);
+    ok = ok && kl_g_dead(g);
 
     gc_collect();
-    ok = ok && kl_ks_state(m) == KS_RUNNING;
+    ok = ok && kl_g_state(m) == KS_RUNNING;
 
     /* still alive when this G returns */
     SPAWN(later_child, 0);
@@ -416,10 +414,11 @@ static void test_first_g(void)
     child_ran = 0;
     first_ok = 0;
     SPAWN(first_g, 0);
-    kl_schedule();
+    kl_p_schedule();
     test_cond("first G: on a region, yields, waits, survives a collection", first_ok);
     test_cond("first G ended: G it left alive still run", child_ran == 3);
-    test_cond("schedule returns once no G is alive", kl_nlive() == 0 && m0.current == NULL);
+    test_cond("schedule returns once no G is alive",
+              kl_g_nlive() == 0 && kl_m_current()->current == NULL);
     teardown();
 }
 
@@ -438,9 +437,9 @@ static void mt_worker(TValue *args, int nargs)
     (void)nargs;
     for (int i = 0; i < MT_YIELDS; i++) {
         atomic_fetch_add(&mt_steps, 1);
-        atomic_store(&mt_seen[kl_ts()->id], 1);
-        kl_yield();
-        /* Hand the OS CPU to the other M as well. kl_yield only rotates the G
+        atomic_store(&mt_seen[kl_m_current()->id], 1);
+        kl_g_yield();
+        /* Hand the OS CPU to the other M as well. kl_g_yield only rotates the G
          * on this M; on a single core (or under load) M 0 would otherwise drain
          * all 400 G before the OS schedules a worker, so "seen > 1" was a flaky
          * race. sched_yield lets a worker run and steal even on one core. The G
@@ -455,27 +454,24 @@ static void mt_worker(TValue *args, int nargs)
 static void test_threads(void)
 {
     gc_init();
-    kl_procs_init(MT_THREADS);
-    m0.id = 0;
-    m0.p = kl_proc_at(0);
-    m0.current = NULL;
-    kl_set_ts(&m0);
+    kl_p_init(MT_THREADS);
+    kl_m_init();
     atomic_store(&mt_steps, 0);
     for (int i = 0; i < MT_THREADS; i++) atomic_store(&mt_seen[i], 0);
     /* G first: a worker started with no G alive would leave at once */
     for (int i = 0; i < MT_G; i++) SPAWN(mt_worker, 0);
-    kl_threads_start(MT_THREADS);
-    kl_schedule();
+    kl_m_start(MT_THREADS);
+    kl_p_schedule();
     test_cond("threads: every G ran to the end", atomic_load(&mt_steps) == MT_G * MT_YIELDS);
-    test_cond("threads: no G left", kl_nlive() == 0);
+    test_cond("threads: no G left", kl_g_nlive() == 0);
     int seen = 0;
     for (int i = 0; i < MT_THREADS; i++) seen += atomic_load(&mt_seen[i]);
     test_cond("threads: G were stolen by other M", seen > 1);
-    kl_threads_stop();
+    kl_m_stop();
     test_cond("threads: the workers left", 1);
-    kl_procs_abandon();
+    kl_p_abandon();
     gc_fini();
-    kl_procs_destroy();
+    kl_p_destroy();
 }
 
 /* ---------- waiters on several M ---------- */
@@ -496,45 +492,42 @@ static void wt_waiter(TValue *args, int nargs)
 {
     (void)nargs;
     KoalaState *t = wt_target[args[0].ival];
-    kl_wait_done(t);
-    if (kl_ks_dead(t)) atomic_fetch_add(&wt_woken, 1);
+    kl_g_wait(t);
+    if (kl_g_dead(t)) atomic_fetch_add(&wt_woken, 1);
 }
 
 /* G wait for G ending on other M at the same time: every waiter wakes once */
 static void test_waiters_mt(void)
 {
     gc_init();
-    kl_procs_init(MT_THREADS);
-    m0.id = 0;
-    m0.p = kl_proc_at(0);
-    m0.current = NULL;
-    kl_set_ts(&m0);
+    kl_p_init(MT_THREADS);
+    kl_m_init();
     atomic_store(&wt_woken, 0);
     for (int r = 0; r < WT_ROUNDS; r++) {
         wt_target[r] = SPAWN(wt_short, 0);
         for (int w = 0; w < WT_WAITERS; w++) SPAWN(wt_waiter, r);
     }
-    kl_threads_start(MT_THREADS);
-    kl_schedule();
+    kl_m_start(MT_THREADS);
+    kl_p_schedule();
     test_cond("waiters: every waiter woke after its target ended",
-              atomic_load(&wt_woken) == WT_ROUNDS * WT_WAITERS && kl_nlive() == 0);
-    kl_threads_stop();
-    kl_procs_abandon();
+              atomic_load(&wt_woken) == WT_ROUNDS * WT_WAITERS && kl_g_nlive() == 0);
+    kl_m_stop();
+    kl_p_abandon();
     gc_fini();
-    kl_procs_destroy();
+    kl_p_destroy();
 }
 
 /* ---------- the P array ---------- */
 
 static void test_procs(void)
 {
-    kl_procs_init(3);
-    test_cond("P array holds n P", kl_nprocs() == 3);
-    test_cond("P id is its index", kl_proc_at(0)->id == 0 && kl_proc_at(2)->id == 2);
-    test_cond("P array is static", kl_proc_at(1) == kl_proc_at(1) && kl_nlive() == 0);
-    kl_procs_abandon();
-    kl_procs_destroy();
-    test_cond("P array is empty after destroy", kl_nprocs() == 0);
+    kl_p_init(3);
+    test_cond("P array holds n P", kl_p_count() == 3);
+    test_cond("P id is its index", kl_p_at(0)->id == 0 && kl_p_at(2)->id == 2);
+    test_cond("P array is static", kl_p_at(1) == kl_p_at(1) && kl_g_nlive() == 0);
+    kl_p_abandon();
+    kl_p_destroy();
+    test_cond("P array is empty after destroy", kl_p_count() == 0);
 }
 
 int main(void)

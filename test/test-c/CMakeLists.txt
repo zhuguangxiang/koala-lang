@@ -12,17 +12,19 @@
 
 # runtime sources compiled into the tests below
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
-    set(KOALA_FIBER_ARCH x86_64)
+    set(KOALA_CO_ARCH x86_64)
 else()
-    message(FATAL_ERROR "fiber: unsupported CPU architecture '${CMAKE_SYSTEM_PROCESSOR}'")
+    message(FATAL_ERROR "co: unsupported CPU architecture '${CMAKE_SYSTEM_PROCESSOR}'")
 endif()
-set(KOALA_FIBER_SOURCES
-    ${PROJECT_SOURCE_DIR}/src/runtime/fiber.c
-    ${PROJECT_SOURCE_DIR}/src/runtime/fiber_${KOALA_FIBER_ARCH}.c
-    ${PROJECT_SOURCE_DIR}/src/runtime/fiber_${KOALA_FIBER_ARCH}.S)
-set(KOALA_PROC_SOURCES
-    ${KOALA_FIBER_SOURCES}
-    ${PROJECT_SOURCE_DIR}/src/runtime/proc.c)
+set(KOALA_CO_STACK_SOURCES
+    ${PROJECT_SOURCE_DIR}/src/runtime/co/co_stack.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/co/co_ctx_${KOALA_CO_ARCH}.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/co/co_ctx_${KOALA_CO_ARCH}.S)
+set(KOALA_CO_SOURCES
+    ${KOALA_CO_STACK_SOURCES}
+    ${PROJECT_SOURCE_DIR}/src/runtime/co/co_m.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/co/co_p.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/co/co_g.c)
 
 function(common_utest name)
     add_executable(test_${name} test_${name}.c)
@@ -84,22 +86,23 @@ target_link_libraries(test_gc_span koala_common pthread m)
 add_test(NAME c_gc_span COMMAND test_gc_span)
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_gc_span)
 
-# fiber primitives: compiled into the test with the arch-specific sources.
-add_executable(test_fiber test_fiber.c ${KOALA_FIBER_SOURCES})
+# G stack and context primitives: compiled into the test with the
+# arch-specific sources.
+add_executable(test_fiber test_fiber.c ${KOALA_CO_STACK_SOURCES})
 target_link_libraries(test_fiber koala_common m)
 add_test(NAME c_fiber COMMAND test_fiber)
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_fiber)
 
-# deep C recursion needs a 2M task stack (ASan frames); kl_co_config caches
+# deep C recursion needs a 2M task stack (ASan frames); kl_g_config caches
 # the environment per process, so it lives in its own executable
-add_executable(test_fiber_deep test_fiber_deep.c ${KOALA_FIBER_SOURCES})
+add_executable(test_fiber_deep test_fiber_deep.c ${KOALA_CO_STACK_SOURCES})
 target_link_libraries(test_fiber_deep koala_common m)
 add_test(NAME c_fiber_deep COMMAND test_fiber_deep)
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_fiber_deep)
 
-# scheduler: proc.c, gc.c and the fiber sources are compiled into the test,
-# which provides its own M (kl_ts) instead of linking the VM.
-add_executable(test_proc test_proc.c ${KOALA_PROC_SOURCES}
+# scheduler: the co sources and gc.c are compiled into the test,
+# which provides its own M (kl_m_current) instead of linking the VM.
+add_executable(test_proc test_proc.c ${KOALA_CO_SOURCES}
     ${PROJECT_SOURCE_DIR}/src/runtime/gc.c
     ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c)
 target_link_libraries(test_proc koala_common pthread m)
@@ -107,12 +110,12 @@ add_test(NAME c_proc COMMAND test_proc)
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_proc)
 
 # scheduler under AddressSanitizer: the same sources as test_proc, instrumented
-# so heap/stack/global overflows in proc.c, gc.c and the fiber code are caught.
+# so heap/stack/global overflows in the co code and gc.c are caught.
 # ASan cannot be combined with TSan, so this is separate from test_wsdeque_tsan.
 # -O0 (as in DebugASAN): at -O1 GCC infers schedule() noreturn and emits
 # __asan_handle_no_return on the mmap'd scheduler stack, which ASan misreads as a
 # stack-buffer-overflow (sanitizers issue #189). -O0 avoids that inference.
-add_executable(test_proc_asan test_proc.c ${KOALA_PROC_SOURCES}
+add_executable(test_proc_asan test_proc.c ${KOALA_CO_SOURCES}
     ${PROJECT_SOURCE_DIR}/src/runtime/gc.c
     ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c)
 target_compile_options(test_proc_asan PRIVATE

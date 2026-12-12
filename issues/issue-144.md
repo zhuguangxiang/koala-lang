@@ -44,7 +44,7 @@ func main() {
 <details>
 <summary>🧠 根因</summary>
 
-`src/runtime/proc.c` 的 `idle_wait()`：只在 `sched.nlive == 0` 时置 stop 退出；「G alive but none runnable it sleeps on」——10ms 一轮的 `pthread_cond_timedwait` 无限循环，没有死锁判定。全库 grep 无 deadlock 检测。
+`src/runtime/co/co_p.c` 的 `idle_wait()`：只在 `sched.nlive == 0` 时置 stop 退出；「G alive but none runnable it sleeps on」——10ms 一轮的 `pthread_cond_timedwait` 无限循环，没有死锁判定。全库 grep 无 deadlock 检测。
 
 </details>
 

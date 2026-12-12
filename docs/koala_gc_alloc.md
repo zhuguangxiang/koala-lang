@@ -100,7 +100,7 @@ typedef struct _MCache {
 
 - 位置：`Processor.gcl` 改为 `Processor.mc`。
 - 所有字段**只有 owner P 写**。GC 线程只在 STW 时访问。其他线程不读这些字段，因此**不需要原子操作**。GC 线程能看到 mcache 的最新值，是因为 STW 的握手本身起内存屏障的作用：mutator 进入 safepoint、GC 线程确认它已停止，这一来一回保证了可见性。GC 线程归还 span 之后的修改，mutator 在离开 safepoint 时同样能看到。
-- **P 和 M 一对一绑定。** `kl_threads_start` 在启动时设置 `ts->p = &allp[i]`，之后不再更换，所以 mcache 跟着 P 走就等于每个线程一份。这是快路径不需要同步的前提。以后如果引入 P 交接（例如阻塞的系统调用期间把 P 交给别的 M），交接前必须先把 mcache 归还给 central。
+- **P 和 M 一对一绑定。** `kl_m_start` 在启动时设置 `ts->p = &allp[i]`，之后不再更换，所以 mcache 跟着 P 走就等于每个线程一份。这是快路径不需要同步的前提。以后如果引入 P 交接（例如阻塞的系统调用期间把 P 交给别的 M），交接前必须先把 mcache 归还给 central。
 
 ## 5. 全局结构
 
@@ -162,7 +162,7 @@ s->nfree--; p->mc.local_bytes += slot_size; p->mc.local_count++
 
 ### 6.3 大对象、perm、无 P 线程
 
-- 条件：`size > SMALL_MAX`，或 `kl_ts() == NULL`（线程没有绑定 M），或 `kl_ts()->p == NULL`，或者是 perm/root 分配。`kl_ts()` 返回的是线程局部指针，没有绑定 M 的线程上它是 NULL，所以要先判空再取 `p`。
+- 条件：`size > SMALL_MAX`，或 `kl_m_current() == NULL`（线程没有绑定 M），或 `kl_m_current()->p == NULL`，或者是 perm/root 分配。`kl_m_current()` 返回的是线程局部指针，没有绑定 M 的线程上它是 NULL，所以要先判空再取 `p`。
 - 加 `gc.lock`，`calloc(sizeof(GCLarge) + size)`，挂到 `large_list`、`perm_list` 或 `root_list`，并对 `used_size` 原子加 `sizeof(GCLarge) + size`，和小对象按 `slot_size` 计量的口径一致，都包含头部。如果是 perm 或 root 分配，再把 `perm_size` 加上同样的字节数。需要触发 GC 时，先调用 `gc_collect()`，再加锁分配。之后检查上限：`used_size` 大于 `max_size` 时触发 panic，GC 触发过的话这里读取的是 sweep 重算后的值。
 - 这条路径频率低，加锁可以接受。
 - **无 P 线程不得在 GC 进行期间分配**：sweep 在 GC 线程上不持锁遍历 `large_list`，此时任何走大对象路径的分配都会与它竞争。`gc_alloc_block` 入口的 `ASSERT(gc.state == GC_DONE)` 在 Debug 构建下强制这条约束（与第 8 节 sweep 回调不得分配的约束同源）。
@@ -187,11 +187,11 @@ if (age != 255 && size <= SMALL_MAX && ts && ts->p) {
 | perm/root 块（`age == 255`），不论大小 | **calloc** + `GCLarge`，挂 `perm_list`/`root_list` | 永不回收：放在 span 里会把整个 span 钉住，无法回收也无法 madvise；root 块还要挂在 `root_list` 上供标记阶段调用 `_mark`，而 span 槽没有 `link` |
 | 没有 P 的线程（`ts` 或 `ts->p` 为 NULL） | **calloc** | mcache 是 per-P 的，没有 P 就没有快路径可用；受 6.3 的「GC 期间不得分配」约束 |
 
-**无 P 分支是防御性兜底，当前没有常规路径命中它**：主 pthread 就是 m0（`init_threads` 里绑定 `p`），worker M 在 `kl_threads_start` 时绑定，树内也没有其他裸线程。它覆盖三种理论场景：
+**无 P 分支是防御性兜底，当前没有常规路径命中它**：主 pthread 就是 M 0（`kl_m_init` 里绑定 `p`），worker M 在 `kl_m_start` 时绑定，树内也没有其他裸线程。它覆盖三种理论场景：
 
 1. GC 线程——唯一真正无 ts 的线程，但收集期间分配被断言禁止，收集之外只等待，不分配；
-2. 初始化/退出窗口——`gc_init()` 先于 `init_threads()`，退出时 `m0.p = NULL` 之后还有收尾代码；目前窗口里没有 GC 分配，将来若有，会安全落到 calloc 路径而不是解引用空 mcache；
-3. 嵌入方/外部 native 线程——宿主程序在自己的 pthread 里调公开 API，从没走过 `kl_set_ts`，兜底让这类分配仍然正确，只是没有快路径。
+2. 初始化/退出窗口——`gc_init()` 先于 `init_threads()`，退出时 `kl_m_fini()` 解绑之后还有收尾代码；目前窗口里没有 GC 分配，将来若有，会安全落到 calloc 路径而不是解引用空 mcache；
+3. 嵌入方/外部 native 线程——宿主程序在自己的 pthread 里调公开 API，从没走过 `kl_m_set_current`，兜底让这类分配仍然正确，只是没有快路径。
 
 代价是每次小分配多两个判空（`ts && ts->p`），热路径上可忽略。
 
@@ -219,7 +219,7 @@ if (age != 255 && size <= SMALL_MAX && ts && ts->p) {
 2. **flush 所有 mcache**（替换 `gc_merge_all`）：
    - 对每个 P，把每个 `cur[sc]` 归还给 central（有空槽进 partial，否则进 full），并置 `owner = -1`。
    - 结算 `local_bytes` 和 `local_count`。
-3. **mark roots**：`root_list` 加 `kl_procs_mark`，保持现状。
+3. **mark roots**：`root_list` 加 `kl_p_mark`，保持现状。
 4. **scan**：保持现状。
 5. **sweep**：
    - small：遍历每个 central 的 partial 和 full 中的所有 span，对 `i < bump` 的槽逐个处理：
@@ -276,8 +276,8 @@ if (age != 255 && size <= SMALL_MAX && ts && ts->p) {
 | `src/runtime/gc.c` | 重写分配、flush、sweep 和 `gc_fini`；`GCHeader` 缩为 16B（去掉 `link` 和 `owner`，新增 `flags`，删除 `GC_IN_HEAP`）；新增大对象头；`gc_free` 改为 static 并合并 `gc_free_block`；删除 `normal_list` 和 `gc_local_*` |
 | `src/modules/builtin.c`、`src/objects/funcobj.c`、`src/runtime/native_libs.c` | 删除 `kl_free_str` 的直接调用 |
 | `src/objects/strobj.c`、`include/runtime/object.h` | 删除 `kl_free_str` 的定义和声明 |
-| `include/runtime/proc.h` | `GCLocal gcl` 改为 `MCache mc` |
-| `src/runtime/proc.c`（`kl_procs_init` 中） | `gc_local_init` 改为 `gc_mcache_init` |
+| `include/runtime/co/co.h` | `GCLocal gcl` 改为 `MCache mc` |
+| `src/runtime/co/co_p.c`（`kl_p_init` 中） | `gc_local_init` 改为 `gc_mcache_init` |
 | `src/modules/gc.c` | 适配统计接口的语义 |
 | `test/test-c/test_gc.c`、`test/test-c/test_gc_shadowstack.c` | `gc_local_init(&proc.gcl, 0)` 改为 `gc_mcache_init(&proc.mc, 0)`（`test_gc.c` 第 105 行，`test_gc_shadowstack.c` 第 50 行）；删除 `proc.gcl` 相关的断言（`test_gc.c` 第 398、402 行），改为断言一次 GC 之后 `cur[]` 全部为 NULL；删除手动释放的测试（第 487 行的 `gc_free(a)`） |
 | 新增 `test/test-c/test_gc_span.c` | size class 映射；头部与 payload 的对齐；bump 与 freelist；refill；sweep 后 span 归类；empty 回收；大对象；age 阈值；hooks 计数 |

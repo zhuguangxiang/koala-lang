@@ -84,12 +84,12 @@ set(COMMON_SOURCES
 add_library(koala_common STATIC ${COMMON_SOURCES})
 set_target_properties(koala_common PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-# fiber context switch: one C file (initial frame) + one asm file (switch)
-# per CPU architecture, runtime/fiber_<arch>.{c,S}
+# G context switch: one C file (initial frame) + one asm file (switch)
+# per CPU architecture, runtime/co/co_ctx_<arch>.{c,S}
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
-    set(KOALA_FIBER_ARCH x86_64)
+    set(KOALA_CO_ARCH x86_64)
 else()
-    message(FATAL_ERROR "fiber: unsupported CPU architecture '${CMAKE_SYSTEM_PROCESSOR}'")
+    message(FATAL_ERROR "co: unsupported CPU architecture '${CMAKE_SYSTEM_PROCESSOR}'")
 endif()
 
 set(KOALA_SHARED_SOURCES
@@ -121,10 +121,12 @@ set(KOALA_SHARED_SOURCES
     runtime/symtbl.c
     runtime/gc.c
     runtime/gcspan.c
-    runtime/fiber.c
-    runtime/fiber_${KOALA_FIBER_ARCH}.c
-    runtime/fiber_${KOALA_FIBER_ARCH}.S
-    runtime/proc.c
+    runtime/co/co_stack.c
+    runtime/co/co_ctx_${KOALA_CO_ARCH}.c
+    runtime/co/co_ctx_${KOALA_CO_ARCH}.S
+    runtime/co/co_m.c
+    runtime/co/co_p.c
+    runtime/co/co_g.c
     runtime/native_libs.c
     runtime/args.c
     runtime/do_cast.c

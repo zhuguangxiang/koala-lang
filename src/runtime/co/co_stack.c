@@ -6,7 +6,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE /* MAP_ANONYMOUS, MAP_STACK */
 #endif
-#include "fiber.h"
+#include "co/co_internal.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -66,10 +66,10 @@ static size_t co_parse_size(const char *s, size_t dflt)
     return (size_t)n << shift;
 }
 
-void kl_co_config(void)
+void kl_g_config(void)
 {
     /* the first call happens on the main thread before any worker starts
-     * (kl_spawn_main); a racing later call would write identical values */
+     * (kl_g_spawn_main); a racing later call would write identical values */
     if (__atomic_load_n(&co_cfg_ready, __ATOMIC_ACQUIRE)) return;
     co_cfg.page = (size_t)sysconf(_SC_PAGESIZE);
     /* 512K fits ~1800 interpreter levels (release, ~230 bytes/level; debug
@@ -168,9 +168,9 @@ static Region *region_new(size_t c_size)
     return r;
 }
 
-Region *kl_region_new(void)
+Region *kl_g_stack_new(void)
 {
-    kl_co_config();
+    kl_g_config();
     return region_new(co_cfg.c_size);
 }
 
@@ -178,9 +178,9 @@ Region *kl_region_new(void)
  * the interpreter: it keeps the large KOALA_MAIN_CSTACK stack and is never
  * pooled, so the pool holds task-sized regions only
  */
-Region *kl_region_new_main(void)
+Region *kl_g_stack_new_main(void)
 {
-    kl_co_config();
+    kl_g_config();
     Region *r = region_new(co_cfg.main_c_size);
     if (r) r->no_pool = 1;
     return r;
@@ -196,7 +196,7 @@ static void region_destroy(Region *r)
 }
 
 /* pooled regions: physical pages released, zero-filled on reuse */
-void kl_region_recycle(RegionPool *pool, Region *r)
+void kl_g_stack_recycle(RegionPool *pool, Region *r)
 {
     if (!r) return;
     /* the main region is one of a kind: unmap it, keep the pool uniform */
@@ -216,9 +216,9 @@ void kl_region_recycle(RegionPool *pool, Region *r)
     }
 }
 
-Region *kl_region_get(RegionPool *pool)
+Region *kl_g_stack_get(RegionPool *pool)
 {
-    kl_co_config();
+    kl_g_config();
     Region *r = pool->free;
     if (r) {
         pool->free = r->next;
@@ -226,10 +226,10 @@ Region *kl_region_get(RegionPool *pool)
         r->next = NULL;
         return r;
     }
-    return kl_region_new();
+    return kl_g_stack_new();
 }
 
-void kl_region_pool_fini(RegionPool *pool)
+void kl_g_stack_pool_fini(RegionPool *pool)
 {
     while (pool->free) {
         Region *r = pool->free;
@@ -239,9 +239,9 @@ void kl_region_pool_fini(RegionPool *pool)
     pool->count = 0;
 }
 
-size_t kl_co_c_margin(void)
+size_t kl_g_c_margin(void)
 {
-    kl_co_config();
+    kl_g_config();
     return co_cfg.c_margin;
 }
 

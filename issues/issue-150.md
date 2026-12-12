@@ -48,7 +48,7 @@
 | GC 调试标志 | `KOALA_GC_DEBUG=stats,free` | ✗ | 关 |
 | 退出跳过逐对象释放 | `KOALA_FAST_EXIT=0/1` | `--fast-exit` ✅ | 关（所有构建） |
 
-**协程 / 线程（8 项，`src/runtime/fiber.c`、`vm.c`、`proc.c`）**
+**协程 / 线程（8 项，`src/runtime/co/co_stack.c`、`vm.c`、`co/co_p.c`）**
 
 | 配置 | 环境变量 | 现有 CLI | 默认值 |
 |---|---|---|---|
@@ -67,15 +67,15 @@
 <summary><b>🔍 实现要点与坑</b></summary>
 
 - **消费点分散**：jit.c 各开关为 `static int cached` 首次调用缓存；
-  `kl_co_config()`（fiber.c）一次性读 6 个 env；`nthreads_config()`（vm.c）、
-  `gc_init()`（gc.c）、`gc_debug_init()`（modules/gc.c）、`kl_procs_abandon()`
-  （proc.c，CO_STATS）各读各的。CLI 值须在 `kl_parse_args` 后就绪
+  `kl_g_config()`（co_stack.c）一次性读 6 个 env；`nthreads_config()`（vm.c）、
+  `gc_init()`（gc.c）、`gc_debug_init()`（modules/gc.c）、`kl_p_abandon()`
+  （co_p.c，CO_STATS）各读各的。CLI 值须在 `kl_parse_args` 后就绪
   （现状满足：解析先于 `koala_initialize`）。
 - **`kl_jit_enabled` 语义变更**：现为 `!disable_jit && env!='0'`（AND）；
   双设置后应为 CLI 显式值优先，env 次之。`--no-jit` 保留兼容。
 - **`KOALA_CO_STATS` 是存在性开关**（`getenv` 非 NULL 即开，`0` 也开），
   与其他 0/1 开关不一致，实现时宜统一为 0/1 语义（记录行为变化）。
-- **尺寸解析复用**：fiber.c `co_parse_size`（K/M/G，0 回退默认）与
+- **尺寸解析复用**：co_stack.c `co_parse_size`（K/M/G，0 回退默认）与
   gc.c `gc_parse_size`（非法即 panic）语义不同，CLI 解析需选定一致口径。
 - **布尔 CLI 风格待定**（见修复方案）：成对 `--xxx/--no-xxx` 选项数翻倍；
   统一 `--xxx=0/1` 选项少且可双向覆盖 env。
@@ -109,8 +109,8 @@
 - [ ] `src/runtime/args.c`：long_opts 表 + case 分支 + 帮助文本
 - [ ] 各消费点改为「CLI 显式值 > env > 默认」：`src/jit/jit.c`（8 项）、
   `src/runtime/gc.c`（GC_MAX）、`src/modules/gc.c`（GC_DEBUG）、
-  `src/runtime/fiber.c`（6 项）、`src/runtime/vm.c`（THREADS）、
-  `src/runtime/proc.c`（CO_STATS）
+  `src/runtime/co/co_stack.c`（6 项）、`src/runtime/vm.c`（THREADS）、
+  `src/runtime/co/co_p.c`（CO_STATS）
 - [ ] `test/parse_args.test` 补 CLI/env 优先级用例；全量回归
   （debug / release / ASan 忽略 issue-147）
 - [ ] 文档同步（README / docs 中 env 说明处）
