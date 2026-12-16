@@ -29,7 +29,8 @@ pub func collect() int {}
 pub func get_count() (int, int, int) {}
 
 /// Return the statistics accumulated over all collections:
-/// `collections`, `collected` blocks and `collected_size` in a readable unit.
+/// `collections`, `collected` blocks, `collected_size` in a readable unit and
+/// `cms_cycles` (CMS cycles that passed VERIFY, 0 in FULL mode).
 @native
 pub func get_stats() dict[str, str] {}
 

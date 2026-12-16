@@ -120,6 +120,8 @@ set(KOALA_SHARED_SOURCES
     runtime/slice_adjust.c
     runtime/symtbl.c
     runtime/gc.c
+    runtime/gcwb.c
+    runtime/gcnb.c
     runtime/gcspan.c
     runtime/co/co_stack.c
     runtime/co/co_ctx_${KOALA_CO_ARCH}.c

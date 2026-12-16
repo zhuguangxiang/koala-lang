@@ -1,0 +1,16 @@
+# Issue 160: plain stores must not cross kl_safepoint_poll() at -O2.
+# Args: CC, SRC, INC, OUT
+execute_process(COMMAND ${CC} -O2 -S -I${INC} -o ${OUT} ${SRC} RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "poll_order: compile failed")
+endif()
+file(READ ${OUT} asm)
+string(FIND "${asm}" "$1, poll_order_g" s1)
+string(FIND "${asm}" "kl_poll_page" sp)
+string(FIND "${asm}" "$2, poll_order_g" s2)
+if(s1 LESS 0 OR sp LESS 0 OR s2 LESS 0)
+    message(FATAL_ERROR "poll_order: a store or the poll is missing")
+endif()
+if(NOT (s1 LESS sp AND sp LESS s2))
+    message(FATAL_ERROR "poll_order: a store crossed the poll")
+endif()

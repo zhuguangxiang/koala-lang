@@ -1,0 +1,166 @@
+// RUN: env KOALA_GC=cms KOALA_THREADS=2 koala %s | filecheck %s
+// RUN: env KOALA_GC=cms KOALA_THREADS=4 koala %s | filecheck %s
+// RUN: env KOALA_GC=cms KOALA_THREADS=4 KOALA_JIT=0 koala %s | filecheck %s
+// RUN: env KOALA_GC=cms KOALA_THREADS=4 KOALA_JIT_THRESHOLD=1 koala %s | filecheck %s
+// RUN: env KOALA_GC=cms KOALA_THREADS=2 KOALA_GC_MAX=64M koala %s | filecheck %s
+//
+// CMS step 10B: real concurrent mark, class-field barrier only. Workers on
+// several P rewrite class fields (chains, cycles, shared nodes, str / bytes
+// leaves) while collections run; VERIFY panics on any missed mark, so a
+// clean run with the expected sums is the check.
+
+import "std/co"
+import "std/gc"
+
+class Leaf {
+    var s str
+    var b bytes
+    func __init__(_s str, _b bytes) { s = _s; b = _b }
+}
+
+class Node {
+    var v int
+    var next Node?
+    var other Node?
+    var leaf Leaf?
+    func __init__(_v int) { v = _v; next = nil; other = nil; leaf = nil }
+}
+
+func pat(n int, tag int) bytes {
+    var b = bytes(n)
+    var k = 0
+    while k < n {
+        b[k] = uint8((tag + k) % 256)
+        k = k + 1
+    }
+    return b
+}
+
+func pat_ok(b bytes, n int, tag int) bool {
+    if b.len() != n {
+        return false
+    }
+    var k = 0
+    while k < n {
+        if int(b[k]) != (tag + k) % 256 {
+            return false
+        }
+        k = k + 1
+    }
+    return true
+}
+
+// the language has no reference identity operator, so identity of the shared
+// node is checked structurally: unique negative tag, its own leaf, and the
+// back edge shared.other -> the final keep node (the shared <-> keep cycle)
+func shared_ok(o Node?, seed int, last int) bool {
+    if o == nil {
+        return false
+    }
+    let s = o
+    if s.v != -seed || s.leaf == nil || s.other == nil {
+        return false
+    }
+    if s.leaf!.s != "s" + str(seed) || !pat_ok(s.leaf!.b, 16, seed) {
+        return false
+    }
+    let k = s.other!
+    if k.v != last || k.next != nil || k.other == nil {
+        return false
+    }
+    return k.other!.v == -seed
+}
+
+func churn(seed int, rounds int) int {
+    var head = Node(seed)
+    var shared = Node(-seed) // negative: never equal to a chain node value
+    shared.leaf = Leaf("s" + str(seed), pat(16, seed))
+    var i = 0
+    while i < rounds {
+        var n = Node(i)
+        n.next = head
+        n.other = shared
+        n.leaf = Leaf("x" + str(i), pat(32, i))
+        head = n
+        if i % 50 == 49 {
+            // really cut the chain: the old chain becomes unreachable garbage;
+            // keep <-> shared stays a reachable cycle
+            var keep = Node(i)
+            keep.next = nil
+            keep.other = shared
+            shared.other = keep
+            head = keep
+        }
+        if i % 400 == 399 {
+            gc.collect()
+        }
+        i = i + 1
+    }
+    // the final live chain must survive at least one collection
+    gc.collect()
+    // exact check: chain is (rounds-1)..(rounds-30) then keep(rounds-31)
+    var sum = 0
+    var count = 0
+    var p Node? = head
+    while p != nil {
+        if count >= 31 {
+            return -1 // bounded walk: a corrupted cycle must not hang
+        }
+        var n = p
+        if count < 30 {
+            if n.v != rounds - 1 - count || n.next == nil || n.leaf == nil {
+                return -1
+            }
+            if n.leaf!.s != "x" + str(n.v) || !pat_ok(n.leaf!.b, 32, n.v) {
+                return -1
+            }
+            if !shared_ok(n.other, seed, rounds - 31) {
+                return -1
+            }
+        } else {
+            if n.v != rounds - 31 || n.next != nil {
+                return -1
+            }
+            if !shared_ok(n.other, seed, rounds - 31) {
+                return -1
+            }
+        }
+        sum = sum + n.v
+        count = count + 1
+        p = n.next
+    }
+    if count != 31 {
+        return -1
+    }
+    if shared.leaf!.s != "s" + str(seed) || !pat_ok(shared.leaf!.b, 16, seed) {
+        return -1
+    }
+    return sum
+}
+
+let tasks = [
+    co.spawn[int](churn, 1, 4030),
+    co.spawn[int](churn, 2, 4030),
+    co.spawn[int](churn, 3, 4030),
+    co.spawn[int](churn, 4, 4030),
+]
+for t in tasks {
+    print(t.get()!)
+}
+// CHECK: 124434
+// CHECK-NEXT: 124434
+// CHECK-NEXT: 124434
+// CHECK-NEXT: 124434
+
+// positive check: the collections above really ran the CMS path (a runtime
+// silently falling back to FULL reports 0)
+let cms = gc.get_stats()["cms_cycles"].to_int()
+if cms > 0 {
+    print("cms ok")
+} else {
+    print("cms missing")
+}
+// CHECK-NEXT: cms ok
+// actual VERIFY-passed CMS cycles, read by test/stress/gc_cms_stress.sh
+print("cms_cycles=" + str(cms))
+// CHECK-NEXT: cms_cycles={{[0-9]+}}

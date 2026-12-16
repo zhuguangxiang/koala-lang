@@ -1,0 +1,19 @@
+// RUN: sh -c 'KOALA_THREADS=1 KOALA_GC_MAX=1 timeout 20 koala "$0" > "$1" 2>&1; echo "rc=$?" >> "$1"' %s %t
+// RUN: filecheck %s < %t
+// RUN: sh -c 'KOALA_THREADS=4 KOALA_GC_MAX=1 timeout 20 koala "$0" > "$1" 2>&1; echo "rc=$?" >> "$1"' %s %t
+// RUN: filecheck %s < %t
+// RUN: sh -c 'KOALA_THREADS=4 KOALA_GC_MAX=65536 timeout 20 koala "$0" > "$1" 2>&1; echo "rc=$?" >> "$1"' %s %t
+// RUN: filecheck %s < %t
+// RUN: sh -c 'KOALA_GC=cms KOALA_THREADS=1 KOALA_GC_MAX=1 timeout 20 koala "$0" > "$1" 2>&1; echo "rc=$?" >> "$1"' %s %t
+// RUN: filecheck %s < %t
+// RUN: sh -c 'KOALA_GC=cms KOALA_THREADS=4 KOALA_GC_MAX=65536 timeout 20 koala "$0" > "$1" 2>&1; echo "rc=$?" >> "$1"' %s %t
+// RUN: filecheck %s < %t
+//
+// CMS 10A.5 (docs/koala_gc_cms_v1.md §3.1 startup strategy A): a tiny heap
+// cap during startup must end in a clear OOM panic (abort, rc 134), never
+// hang waiting for mutators that have not started (timeout gives rc 124),
+// never retry forever.
+
+// CHECK: panic: gc: out of memory
+// CHECK: rc=134
+print(1)

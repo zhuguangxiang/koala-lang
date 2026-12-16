@@ -1,0 +1,81 @@
+// RUN: koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT_THRESHOLD=1 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT_THRESHOLD=1 KOALA_JIT_CHECK_CACHE=1 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT_THRESHOLD=1 KOALA_JIT_TRACE=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=TRACE
+// CMS v1 step 5: OP_SET_FIELD stores through gc_wb_store (interpreter) and
+// kl_jit_set_field (JIT). GC_FULL keeps the barrier off, so field writes must
+// behave exactly as before in both engines: construction init, reference
+// overwrite, aliasing stores, value stores, nil stores, and stores across
+// full collections inside JIT-compiled loops.
+
+import "std/gc"
+
+class Cell {
+    var n int
+    func __init__(_n int) { n = _n }
+}
+
+class Box {
+    var a Cell
+    var b Cell
+    var tail Cell?
+    func __init__(c Cell) { a = c; b = c; tail = nil }
+}
+
+func rewrite(n int) int {
+    var box = Box(Cell(0))
+    var i = 0
+    while i < n {
+        box.a = Cell(i)
+        box.b = box.a
+        i = i + 1
+    }
+    return box.a.n + box.b.n
+}
+
+func values(n int) int {
+    var c = Cell(0)
+    var i = 0
+    while i < n {
+        c.n = i
+        c.n = c.n + 1
+        i = i + 1
+    }
+    return c.n
+}
+
+func across_gc(n int) int {
+    var box = Box(Cell(0))
+    var i = 0
+    while i < n {
+        box.a = Cell(i)
+        if i % 16 == 0 { gc.collect() }
+        box.b = box.a
+        i = i + 1
+    }
+    return box.a.n + box.b.n
+}
+
+func nil_tail() int {
+    var box = Box(Cell(7))
+    box.tail = Cell(3)
+    let t = box.tail!
+    box.tail = nil
+    return t.n + box.a.n
+}
+
+print(rewrite(50))
+print(values(50))
+print(across_gc(64))
+print(nil_tail())
+// CHECK: 98
+// CHECK-NEXT: 50
+// CHECK-NEXT: 126
+// CHECK-NEXT: 10
+
+// compilation actually happened (no silent interpreter fallback)
+// TRACE: [jit] func @rewrite
+// TRACE: [jit] func @values
+// TRACE: [jit] func @across_gc
+// TRACE: [jit] func @nil_tail

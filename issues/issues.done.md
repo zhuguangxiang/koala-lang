@@ -72,3 +72,11 @@
 ## 149. GC 无 per-P 本地分配：每次 calloc + 逐块 free，GCLocal 仅登记
 
 - [x] 第 3–5 步全部完成（2026-12-11）：span+bump（Step 4）+ empty span madvise 回收（`KOALA_GC_MALLOC` 开关曾实现后移除，一律 span 模式）；alloc_obj 纯计算 1.55×、垃圾密集并发 4–10×（≥4P 反超 Go）；debug/ASan lit 693/693、ctest 15/14 全绿 → [详情](done/issue-149.md)
+
+## 160. C 侧 `kl_safepoint_poll()` 缺少编译器屏障，普通堆访问可能越过安全点
+
+- [x] 已修复：poll 前后加 signal fence；JIT 回边根集合审计通过；新增 `c_poll_order` 汇编回归（含反向验证）→ [详情](done/issue-160.md)
+
+## 162. `str!` 被推断为 `Sequence[str]`；`int(str)` 不支持，应用 `.to_int()`
+
+- [x] 不修复（2026-12-16）：`str!` 报错、dict 下标比 nil 报错均属合理；转整数用 `.to_int()`，`test_gc_cms_class.kl` 已同步 → [详情](done/issue-162.md)

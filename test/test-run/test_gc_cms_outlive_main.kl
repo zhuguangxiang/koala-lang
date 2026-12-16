@@ -1,0 +1,129 @@
+// RUN: env KOALA_GC=cms KOALA_THREADS=1 KOALA_FAST_EXIT=0 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_GC=cms KOALA_THREADS=2 KOALA_FAST_EXIT=0 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_GC=cms KOALA_THREADS=4 KOALA_FAST_EXIT=0 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_GC=cms KOALA_THREADS=8 KOALA_FAST_EXIT=0 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_GC=cms KOALA_THREADS=3 KOALA_FAST_EXIT=0 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_GC=cms KOALA_THREADS=1 KOALA_FAST_EXIT=1 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_GC=cms KOALA_THREADS=2 KOALA_FAST_EXIT=1 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_GC=cms KOALA_THREADS=4 KOALA_FAST_EXIT=1 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_GC=cms KOALA_THREADS=8 KOALA_FAST_EXIT=1 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_GC=cms KOALA_THREADS=4 KOALA_FAST_EXIT=0 koala --fast-exit %s 2>&1 | filecheck %s
+// RUN: env KOALA_GC=cms KOALA_THREADS=4 KOALA_FAST_EXIT=0 KOALA_JIT=0 koala %s 2>&1 | filecheck %s
+// RUN: env KOALA_GC=cms KOALA_THREADS=4 KOALA_FAST_EXIT=0 KOALA_JIT_THRESHOLD=1 koala %s 2>&1 | filecheck %s
+// lit runs RUN pipelines with pipefail: a non-zero koala exit fails the test.
+//
+// CMS step 10C.4 D3: tasks outliving main keep collecting with CMS. Each
+// task first waits for main's task to end (deterministic, no timing), then
+// builds a reachable chain plus garbage and runs several CMS cycles; VERIFY
+// panics on a missed mark, so the intact sums are the check.
+
+import "std/co"
+import "std/gc"
+
+class Node {
+    var v int
+    var next Node?
+    func __init__(_v int) { v = _v; next = nil }
+}
+
+// bounded structural check: exactly `rounds` x 50 nodes, newest first, each
+// round pushed 0..49 (+ id), so node k from the head holds 49 - k % 50 + id;
+// the list must end right after the last expected node
+func chain_ok(h Node?, rounds int, id int) bool {
+    var o = h
+    var k = 0
+    while k < rounds * 50 {
+        if o == nil {
+            return false
+        }
+        if o.v != 49 - k % 50 + id {
+            return false
+        }
+        o = o.next
+        k = k + 1
+    }
+    return o == nil
+}
+
+func chain_sum(h Node?, limit int) int {
+    var s = 0
+    var o = h
+    var k = 0
+    while o != nil {
+        // bound inside the body: `o != nil && k < limit` does not narrow
+        // `o` yet (issue-163)
+        if k >= limit {
+            break
+        }
+        s = s + o.v // narrowed to Node by the loop condition
+        o = o.next
+        k = k + 1
+    }
+    return s
+}
+
+func outlive(m co.Task[any], id int) int {
+    m.get() // main has returned
+    if m.state() != co.State.DONE {
+        print("main not done")
+        return -1
+    }
+    var head Node? = nil
+    var want = 0
+    for r in range(0, 4) {
+        let before = gc.get_stats()["cms_cycles"].to_int()
+        for i in range(0, 50) {
+            let n = Node(i + id)
+            n.next = head
+            head = n
+            want = want + i + id
+            var g = Node(-1) // garbage
+            g.next = Node(-2)
+        }
+        gc.collect()
+        if gc.get_stats()["cms_cycles"].to_int() <= before {
+            print("cms missing")
+            return -1
+        }
+        if !chain_ok(head, r + 1, id) || chain_sum(head, 200) != want {
+            print("chain broken")
+            return -1
+        }
+    }
+    return chain_sum(head, 200)
+}
+
+func reporter(m co.Task[any], ts list[co.Task[int]]) {
+    m.get()
+    var ok = true
+    var id = 0
+    for t in ts {
+        // 200 nodes: 4 rounds x (0..49 + id)
+        let want = 4 * (1225 + 50 * id)
+        let r = t.get()
+        if r == nil || r! != want || t.state() != co.State.DONE {
+            ok = false
+        }
+        id = id + 1
+    }
+    if ok {
+        print("outlive cms ok")
+    } else {
+        print("outlive cms bad")
+    }
+}
+
+func main() {
+    let me = co.current()
+    var ts = list[co.Task[int]]()
+    for id in range(0, 3) {
+        ts.append(co.spawn[int](outlive, me, id))
+    }
+    co.spawn[any](reporter, me, ts)
+    print("main returns")
+}
+
+// CHECK: main returns
+// CHECK-NEXT: outlive cms ok
+// CHECK-NOT: Error
+// CHECK-NOT: panic

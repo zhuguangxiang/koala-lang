@@ -162,6 +162,9 @@ static TValue gcmod_get_stats(TValue *self, TValue *args, int nargs)
     gcmod_format_size(buf, sizeof(buf), stats.collected_size);
     ret = gcmod_dict_set(&dict, "collected_size", buf);
     if (is_error(&ret)) return ret;
+    snprintf(buf, sizeof(buf), "%zu", stats.cms_cycles);
+    ret = gcmod_dict_set(&dict, "cms_cycles", buf);
+    if (is_error(&ret)) return ret;
     return dict;
 }
 

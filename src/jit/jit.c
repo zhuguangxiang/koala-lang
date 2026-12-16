@@ -25,9 +25,10 @@
 #include "args.h"
 #include "jit/emit.h"
 #include "jit/printer.h"
+#include "modobj.h"
 #include "opcode_only.h"
 #include "safepoint.h"
-#include "abstract.h"
+#include "slotid.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -1351,15 +1352,20 @@ static void emit_get_field(JitCtx *j, int rd, int rs, int off)
     emit_mov_mem_reg(b, RBX, VAL_DISP(rd), RCX);
 }
 
+/* OP_SET_FIELD goes through kl_jit_set_field -> gc_wb_store (CMS v1 step 5),
+ * one helper call instead of two direct stores, so interpreter and JIT share
+ * the barrier. The op stays non-rc_aware: the translate loop flushes the
+ * register cache before the call and invalidates it after. No error path,
+ * like OP_MAKE_INTF. */
 static void emit_set_field(JitCtx *j, int rd, int rs, int off)
 {
     EmitBuf *b = &j->buf;
-    int fd = 16 + off * 16;
-    emit_mov_reg_mem(b, RAX, RBX, VAL_DISP(rd));
-    emit_mov_reg_mem(b, RDX, RBX, TAG_DISP(rs));
-    emit_mov_reg_mem(b, RCX, RBX, VAL_DISP(rs));
-    emit_mov_mem_reg(b, RAX, fd, RDX);
-    emit_mov_mem_reg(b, RAX, fd + 8, RCX);
+    emit_reg_addr(j, RDI, rd);
+    emit_reg_addr(j, RSI, rs);
+    emit_mov_reg_imm32(b, RDX, off);
+    emit_sub_rsp_imm32(b, 8);
+    emit_call_abs(j, (void *)kl_jit_set_field);
+    emit_add_rsp_imm32(b, 8);
 }
 
 static void emit_global_get(JitCtx *j, int rs, TValue *addr)

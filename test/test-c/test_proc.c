@@ -9,6 +9,8 @@
 
 #include "co/co.h"
 #include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <sched.h>
@@ -92,10 +94,12 @@ static void setup(void)
     gc_init();
     kl_p_init(1);
     kl_m_init();
+    gc_ready();
 }
 
 static void teardown(void)
 {
+    gc_quiesce();
     kl_p_abandon();
     gc_fini();
     kl_p_destroy();
@@ -461,14 +465,132 @@ static void test_threads(void)
     /* G first: a worker started with no G alive would leave at once */
     for (int i = 0; i < MT_G; i++) SPAWN(mt_worker, 0);
     kl_m_start(MT_THREADS);
+    gc_ready();
     kl_p_schedule();
     test_cond("threads: every G ran to the end", atomic_load(&mt_steps) == MT_G * MT_YIELDS);
     test_cond("threads: no G left", kl_g_nlive() == 0);
     int seen = 0;
     for (int i = 0; i < MT_THREADS; i++) seen += atomic_load(&mt_seen[i]);
     test_cond("threads: G were stolen by other M", seen > 1);
+    gc_quiesce(); /* before the stop-count rebalance, like koala_finalize */
+    test_cond("threads: quiesced before the workers are joined", gc_quiesced());
     kl_m_stop();
     test_cond("threads: the workers left", 1);
+    kl_p_abandon();
+    gc_fini();
+    kl_p_destroy();
+}
+
+/* ---------- 10C.4 D1.5: real workers, CMS cycles, then exit ---------- */
+
+#define CMS_G      16
+#define CMS_ROUNDS 3
+
+static _Atomic long cms_done;
+static _Atomic long cms_requests;
+static _Atomic int cms_ready; /* release after gc_ready: G may collect */
+static _Atomic long cms_by_m[MT_THREADS]; /* collections requested per M */
+static _Atomic unsigned cms_m_mask;      /* M that already requested one */
+static _Atomic long cms_extra;           /* requests of the spread phase */
+static _Atomic int cms_spread_timeout;   /* P3-1: a G hit the spin bound */
+
+#define CMS_SPREAD_SPINS 1000000 /* bound: a regression fails, never hangs */
+
+/* spread phase: G keep yielding until two distinct M each requested a real
+ * collection; a G collects only when its current M has not yet, so on exit
+ * the "more than one M" check holds by construction, not by timing */
+static void cms_spread(void)
+{
+    for (long spins = 0; spins < CMS_SPREAD_SPINS; spins++) {
+        if (__builtin_popcount(atomic_load(&cms_m_mask)) >= 2) return;
+        unsigned bit = 1u << kl_m_current()->id;
+        if (!(atomic_load(&cms_m_mask) & bit)) {
+            gc_alloc_bytes(4096);
+            gc_collect();
+            int id = kl_m_current()->id;
+            atomic_fetch_or(&cms_m_mask, 1u << id);
+            atomic_fetch_add(&cms_by_m[id], 1);
+            atomic_fetch_add(&cms_extra, 1);
+        }
+        kl_g_yield();
+        sched_yield();
+    }
+    /* the last iteration may have reached two M: only a real miss times out */
+    if (__builtin_popcount(atomic_load(&cms_m_mask)) < 2) atomic_store(&cms_spread_timeout, 1);
+}
+
+static void cms_worker(TValue *args, int nargs)
+{
+    (void)args;
+    (void)nargs;
+    /* a worker M may run this G before gc_ready: no collection until then */
+    while (!atomic_load_explicit(&cms_ready, memory_order_acquire)) {
+        kl_g_yield();
+        sched_yield();
+    }
+    cms_spread();
+    for (int i = 0; i < CMS_ROUNDS; i++) {
+        gc_alloc_bytes(4096); /* garbage */
+        gc_collect();
+        atomic_fetch_add(&cms_by_m[kl_m_current()->id], 1);
+        atomic_fetch_add(&cms_requests, 1);
+        kl_g_yield();
+        sched_yield();
+    }
+    atomic_fetch_add(&cms_done, 1);
+}
+
+/* G on every M request CMS cycles; the workers leave once no G is alive
+ * (counted stopped), quiesce precedes the kl_m_stop rebalance */
+static void test_threads_cms(void)
+{
+    const char *old = getenv("KOALA_GC");
+    char *saved = NULL;
+    if (old) saved = strdup(old);
+    setenv("KOALA_GC", "cms", 1);
+    gc_init();
+    if (saved) {
+        setenv("KOALA_GC", saved, 1);
+        free(saved);
+    } else {
+        unsetenv("KOALA_GC");
+    }
+    kl_p_init(MT_THREADS);
+    kl_m_init();
+    atomic_store(&cms_done, 0);
+    atomic_store(&cms_requests, 0);
+    atomic_store(&cms_ready, 0);
+    atomic_store(&cms_m_mask, 0);
+    atomic_store(&cms_extra, 0);
+    atomic_store(&cms_spread_timeout, 0);
+    for (int i = 0; i < MT_THREADS; i++) atomic_store(&cms_by_m[i], 0);
+    for (int i = 0; i < CMS_G; i++) SPAWN(cms_worker, 0);
+    kl_m_start(MT_THREADS);
+    gc_ready();
+    atomic_store_explicit(&cms_ready, 1, memory_order_release);
+    kl_p_schedule();
+    GCStats st;
+    gc_get_stats(&st);
+    test_cond("cms threads: every G finished", atomic_load(&cms_done) == CMS_G);
+    test_cond("cms threads: spread phase reached two M without timeout",
+              !atomic_load(&cms_spread_timeout) &&
+                  __builtin_popcount(atomic_load(&cms_m_mask)) >= 2);
+    test_cond("cms threads: every request returned",
+              atomic_load(&cms_requests) == CMS_G * CMS_ROUNDS);
+    long total = CMS_G * CMS_ROUNDS + atomic_load(&cms_extra);
+    test_cond("cms threads: CMS cycles ran, merged at most one per request",
+              st.cms_cycles > 0 && (long)st.cms_cycles <= total);
+    test_cond("cms threads: no unexpected fallback",
+              st.buffer_fallbacks == 0 && st.pressure_fallbacks == 0);
+    int nm = 0;
+    for (int i = 0; i < MT_THREADS; i++) {
+        if (atomic_load(&cms_by_m[i]) > 0) nm++;
+    }
+    test_cond("cms threads: collections requested from more than one M", nm > 1);
+    test_cond("cms threads: no G left", kl_g_nlive() == 0);
+    gc_quiesce();
+    test_cond("cms threads: quiesced before the workers are joined", gc_quiesced());
+    kl_m_stop();
     kl_p_abandon();
     gc_fini();
     kl_p_destroy();
@@ -508,9 +630,11 @@ static void test_waiters_mt(void)
         for (int w = 0; w < WT_WAITERS; w++) SPAWN(wt_waiter, r);
     }
     kl_m_start(MT_THREADS);
+    gc_ready();
     kl_p_schedule();
     test_cond("waiters: every waiter woke after its target ended",
               atomic_load(&wt_woken) == WT_ROUNDS * WT_WAITERS && kl_g_nlive() == 0);
+    gc_quiesce();
     kl_m_stop();
     kl_p_abandon();
     gc_fini();
@@ -543,6 +667,7 @@ int main(void)
     test_first_g();
     test_procs();
     test_threads();
+    test_threads_cms();
     test_waiters_mt();
     test_report();
     return __failed_tests ? 1 : 0;

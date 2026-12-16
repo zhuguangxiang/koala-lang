@@ -4,10 +4,11 @@
  */
 
 #include <math.h>
+#include "abstract.h"
+#include "gc.h"
 #include "jit/jit.h"
 #include "opcode_only.h"
 #include "safepoint.h"
-#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -242,6 +243,17 @@ static CallFrame *_new_frame(KoalaState *ks, CodeObject *code)
     }
 
     cf->nlocals = code->cs.nlocals;
+
+    /* issue 164: the GC scans [stack_base, stack_top + max_call_args of the
+     * innermost frame). Slots this frame brings into that range may hold stale
+     * references of returned frames whose objects are already swept: nil them
+     * (TAG_NIL == 0). Slots below the old bound are kept: the caller's
+     * in-place arguments live there. */
+    TValue *old_end = ks->stack_top;
+    if (ks->cf && ks->cf->code) old_end += ks->cf->code->cs.max_call_args;
+    TValue *new_end = ks->stack_top + code->cs.nlocals + code->cs.max_call_args;
+    ASSERT(new_end <= ks->stack_limit);
+    if (new_end > old_end) memset(old_end, 0, sizeof(TValue) * (new_end - old_end));
 
     cf->tailcalls = 0;
     cf->locals = ks->stack_top;
@@ -492,6 +504,17 @@ void kl_jit_make_intf(TValue *dst, TValue *src, int idx)
     TValue v = *src;
     v.itab = vector_get_ptr(&tp->itables, idx);
     *dst = v;
+}
+
+/* OP_SET_FIELD: the same store the interpreter performs, through the write
+ * barrier (CMS v1 step 5). to_obj yields the payload for both ref and intf;
+ * no safepoint between the store and the barrier record. */
+void kl_jit_set_field(TValue *obj, TValue *val, int off)
+{
+    Object *o = to_obj(obj);
+    InstObject *inst = (InstObject *)o;
+    ASSERT(off >= 0 && off < NR_FIELDS(inst));
+    gc_wb_store(&inst->fields[off], *val);
 }
 
 /* OP_DYNAMIC_CAST: box *src into the trait named by the pool string `name_str`.

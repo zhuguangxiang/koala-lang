@@ -295,6 +295,7 @@ static int run_with_max(const char *max, int size)
         freopen("/dev/null", "w", stdout);
         setenv("KOALA_GC_MAX", max, 1);
         gc_init();
+        gc_ready();
         /* the fork inherited the parent's mcache; its spans are not part of
          * the fresh heap gc_init just built */
         gc_mcache_init(&procs[0].mc, 0);
@@ -331,6 +332,7 @@ static int run_trigger(void)
         freopen("/dev/null", "w", stdout);
         setenv("KOALA_GC_MAX", "16M", 1);
         gc_init();
+        gc_ready();
         /* the fork inherited the parent's mcache; reset it, see run_with_max */
         gc_mcache_init(&procs[0].mc, 0);
         clear_roots();
@@ -351,6 +353,89 @@ static void test_trigger(void)
 {
     test_cond("trigger: allocation collects at the trigger, under the limit",
               exited_ok(run_trigger()));
+}
+
+/* ---------- gc.ready: the startup gate ---------- */
+
+/* Before gc_ready, allocation over the trigger must not collect: the scheduler
+ * mutators are not all started, so a stop-the-world could not finish. The large,
+ * perm and small paths all stay under a 64MB limit (trigger 8MB). */
+static int run_ready_off_trigger(void)
+{
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        freopen("/dev/null", "w", stdout);
+        setenv("KOALA_GC_MAX", "64M", 1);
+        gc_init();
+        /* no gc_ready: still in the startup window */
+        gc_mcache_init(&procs[0].mc, 0);
+        clear_roots();
+        for (int i = 0; i < 12000; i++) gc_alloc_bytes(1024);
+        for (int i = 0; i < 1000; i++) gc_alloc_perm(1024, 0);
+        for (int i = 0; i < 200000; i++) gc_alloc(64);
+        GCStats stats;
+        gc_get_stats(&stats);
+        int code = 1;
+        if (stats.collections == 0) code = 0;
+        _exit(code);
+    }
+    int status;
+    waitpid(pid, &status, 0);
+    return status;
+}
+
+/* Before gc_ready, the max_size check still applies: an allocation over the
+ * limit panics at once instead of collecting (or hanging). */
+static int run_ready_off_max(void)
+{
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        freopen("/dev/null", "w", stdout);
+        setenv("KOALA_GC_MAX", "4K", 1);
+        gc_init();
+        gc_mcache_init(&procs[0].mc, 0);
+        gc_alloc_bytes(8192);
+        _exit(0);
+    }
+    int status;
+    waitpid(pid, &status, 0);
+    return status;
+}
+
+/* After gc_ready, the same allocation over the trigger collects normally. */
+static int run_ready_on_trigger(void)
+{
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        freopen("/dev/null", "w", stdout);
+        setenv("KOALA_GC_MAX", "64M", 1);
+        gc_init();
+        gc_ready();
+        gc_mcache_init(&procs[0].mc, 0);
+        clear_roots();
+        for (int i = 0; i < 12000; i++) gc_alloc_bytes(1024);
+        GCStats stats;
+        gc_get_stats(&stats);
+        int code = 1;
+        if (stats.collections >= 1) code = 0;
+        _exit(code);
+    }
+    int status;
+    waitpid(pid, &status, 0);
+    return status;
+}
+
+static void test_ready(void)
+{
+    test_cond("ready: before gc_ready, over-trigger allocation does not collect",
+              exited_ok(run_ready_off_trigger()));
+    test_cond("ready: before gc_ready, over-max allocation panics",
+              aborted(run_ready_off_max()));
+    test_cond("ready: after gc_ready, over-trigger allocation collects",
+              exited_ok(run_ready_on_trigger()));
 }
 
 static void test_fini(void)
@@ -393,8 +478,9 @@ static void test_thread(void)
 
 static void *collector(void *arg)
 {
-    (void)arg;
+    proc_id = (int)(intptr_t)arg;
     for (int i = 0; i < NROUNDS; i++) gc_collect();
+    kl_enter_safepoint(); /* remain counted until every collector is joined */
     return NULL;
 }
 
@@ -465,13 +551,17 @@ static void test_concurrent(void)
     GCStats before;
     gc_get_stats(&before);
     pthread_t th[NCOLLECTORS];
-    for (int i = 0; i < NCOLLECTORS; i++) pthread_create(&th[i], NULL, collector, NULL);
+    nmutators = NCOLLECTORS; /* joining main is not a participant */
+    for (int i = 0; i < NCOLLECTORS; i++)
+        pthread_create(&th[i], NULL, collector, (void *)(intptr_t)i);
     for (int i = 0; i < NCOLLECTORS; i++) pthread_join(th[i], NULL);
+    for (int i = 0; i < NCOLLECTORS; i++) kl_leave_safepoint();
+    nmutators = 1;
     GCStats after;
     gc_get_stats(&after);
     size_t runs = after.collections - before.collections;
     test_cond("concurrent: every caller returns", runs > 0);
-    test_cond("concurrent: requests are merged", runs <= NCOLLECTORS * NROUNDS);
+    test_cond("concurrent: requests are merged", runs < NCOLLECTORS * NROUNDS);
 }
 
 /* ---------- safepoints: other threads stop at their polls ---------- */
@@ -485,6 +575,7 @@ static int frozen_ok;
 static void *worker(void *arg)
 {
     int id = (int)(intptr_t)arg;
+    proc_id = 1 + id; /* P0 is the collecting caller */
     while (!atomic_load(&stop_workers)) {
         atomic_fetch_add(&counters[id], 1);
         kl_safepoint_poll();
@@ -556,6 +647,7 @@ static atomic_int blocker_state; /* 1 blocked, 2 returned */
 static void *blocker(void *arg)
 {
     (void)arg;
+    proc_id = 1; /* P0 is the collecting caller */
     kl_enter_safepoint();
     atomic_store(&blocker_state, 1);
     /* a blocking system call, as in time.sleep or a read */
@@ -600,10 +692,13 @@ static void test_mt_alloc(void)
     pthread_t th[NWORKERS];
     for (int i = 0; i < NWORKERS; i++) pthread_create(&th[i], NULL, allocator, (void *)(intptr_t)i);
     for (int i = 0; i < NWORKERS; i++) pthread_join(th[i], NULL);
-    /* the allocators stay stopped: collect while they are still counted, so
-     * every P's mcache is flushed, then release their safepoints */
+    /* the allocators stay stopped. This thread adopts P0 (its allocator is
+     * joined): P0's stop registration ends, then a collect registers it again
+     * as the waiter, so the stop set stays exactly one per P (no double
+     * count); every P's mcache is flushed, then the rest are released */
+    kl_leave_safepoint();
     collect();
-    for (int i = 0; i < NWORKERS; i++) kl_leave_safepoint();
+    for (int i = 1; i < NWORKERS; i++) kl_leave_safepoint();
     nmutators = 1;
     test_cond("mt: concurrent alloc and collect leave no block behind", gc_used() == base);
 }
@@ -628,10 +723,76 @@ static void test_other_fault(void)
               WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
 }
 
+/* interface tables for the write-barrier reference-identification test */
+static TypeObject wb_val_type = { .name = "WbVal", .flags = TP_FLAGS_VALUE };
+static IntfTable wb_ref_itab;
+static IntfTable wb_val_itab;
+
+static void test_write_store(void)
+{
+    /* barrier is off in GC_FULL: the APIs are plain stores. These fake
+     * pointers are identity only, never dereferenced, and no collection runs */
+    Object *a = (Object *)0x1000;
+    Object *b = (Object *)0x2000;
+
+    TValue slot = nil_value;
+    gc_wb_store(&slot, obj_value(a));
+    test_cond("wb: gc_wb_store stores a single slot", is_ref(&slot) && slot.obj == a);
+
+    TValue src[3] = { obj_value(a), nil_value, obj_value(b) };
+    TValue dst[3] = { nil_value, nil_value, nil_value };
+    gc_wb_copy(dst, src, 3);
+    test_cond("wb: gc_wb_copy copies non-overlapping",
+              dst[0].obj == a && is_nil(&dst[1]) && dst[2].obj == b);
+
+    TValue buf[4] = { obj_value(a), obj_value(b), obj_value(a), nil_value };
+    gc_wb_move(buf + 1, buf, 3); /* overlapping shift right */
+    test_cond("wb: gc_wb_move shifts right with overlap",
+              buf[1].obj == a && buf[2].obj == b && buf[3].obj == a);
+
+    TValue buf2[4] = { obj_value(a), obj_value(b), obj_value(a), obj_value(b) };
+    gc_wb_move(buf2, buf2 + 1, 3); /* overlapping shift left */
+    test_cond("wb: gc_wb_move shifts left with overlap",
+              buf2[0].obj == b && buf2[1].obj == a && buf2[2].obj == b);
+
+    /* zero-length copy and move are no-ops, even on NULL ranges */
+    gc_wb_copy(NULL, NULL, 0);
+    gc_wb_move(NULL, NULL, 0);
+    test_cond("wb: zero-length copy and move are no-ops", 1);
+
+    void *p = NULL;
+    gc_wb_store_ptr(&p, a);
+    test_cond("wb: gc_wb_store_ptr stores a block pointer", p == a);
+    gc_wb_store_ptr(&p, b);
+    test_cond("wb: gc_wb_store_ptr swaps the block pointer", p == b);
+}
+
+static void test_write_refs(void)
+{
+    wb_ref_itab.tp = &node_type;   /* reference type */
+    wb_val_itab.tp = &wb_val_type; /* value type */
+
+    clear_roots();
+    Node *target = new_node();
+    TValue *vals = gc_alloc_values(3);
+    vals[0] = intf_value(&wb_ref_itab, target);       /* interface-wrapped reference */
+    vals[1] = intf_value(&wb_val_itab, (Object *)42); /* interface-wrapped integer */
+    vals[2] = nil_value;
+    Holder *h = new_holder(vals);
+    stack[0] = obj_value(h);
+    collect();
+    test_cond("wb: interface-wrapped reference is traced", nr_freed == 0);
+
+    clear_roots();
+    collect();
+    test_cond("wb: interface-wrapped reference freed with its root", nr_freed == 1);
+}
+
 int main(void)
 {
     gc_init();
     init_root();
+    gc_ready();
     test_object();
     test_cycle();
     test_values();
@@ -649,6 +810,9 @@ int main(void)
     test_other_fault();
     test_max();
     test_trigger();
+    test_ready();
+    test_write_store();
+    test_write_refs();
     test_fini();
     test_report();
     return 0;

@@ -57,6 +57,8 @@ static void co_set_call(KoalaState *ks, Object *fn, TValue *args, int nargs)
     t->fn = fn;
     if (nargs > 0) {
         t->args = malloc(nargs * sizeof(TValue));
+        /* same OOM policy as kl_g_spawn's region: a G cannot start without its args */
+        if (!t->args) panic("sched: out of memory for the args of a new G");
         memcpy(t->args, args, nargs * sizeof(TValue));
     }
     t->nargs = nargs;

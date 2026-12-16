@@ -4,13 +4,23 @@
 //   KOALA_JIT=0 koala test/test-bench/test_obj.kl ++ --test
 //   KOALA_JIT=1 koala test/test-bench/test_obj.kl ++ --test
 //
-// field_loop exercises get_field/set_field (inline); list_loop exercises
-// seq_get_imm (slot dispatch). The hot functions take object arguments, so the
-// JIT entry guard must accept references.
+// field_loop exercises get_field (inline) / set_field (a gc_wb_store helper
+// call since CMS v1 step 5); list_loop exercises seq_get_imm (slot dispatch).
+// The hot functions take object arguments, so the JIT entry guard must accept
+// references.
 //
-// Measured (release, mean of 5): field 72.6->13.5 ms (~5.4x, inline field access
-// is a big win); list 79.6->58.2 ms (~1.4x, seq_get is slot dispatch, so the gain
-// is modest like the num.* ops — devirtualization would help, Yowie/Bunyip).
+// Measured (release, mean of 5, before CMS v1 step 5): field 72.6->13.5 ms
+// (~5.4x, inline field access was a big win); list 79.6->58.2 ms (~1.4x,
+// seq_get is slot dispatch, so the gain is modest like the num.* ops —
+// devirtualization would help, Yowie/Bunyip).
+//
+// CMS v1 step 5 (set_field through the gc_wb_store helper, barrier OFF in
+// GC_FULL), release, mean of 3 alternating runs: bench_field JIT 17.3->29.0 ms
+// (~1.7x on this store-heavy microbench, ~+1.2 ns per set_field: one helper
+// call + phase load instead of two inline stores); interpreter ~74.7->77.4 ms
+// (within noise, dispatch dominates). bench_list JIT 75.3->64.7 ms in the same
+// sessions (it has no field stores; session-to-session variance, not attributed
+// to this change).
 
 import "std/ut"
 

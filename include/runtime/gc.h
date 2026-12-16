@@ -39,6 +39,20 @@ static inline void gc_mcache_init(MCache *mc, int id)
 void gc_init(void);
 void gc_fini(void);
 
+/* The runtime is ready to collect: every scheduler mutator is started. Before
+ * this is published, allocation is allowed but never triggers a collection
+ * (the mutators are not all started, so a stop-the-world could never finish).
+ */
+void gc_ready(void);
+
+/* Exit quiescence, a strict precondition (no drain): no pending request,
+ * cycle, unconsumed result, barrier record or GC queue may exist, else it
+ * panics; then the request door closes for good in this gc_init lifetime
+ * (gc_collect and gc_ready panic afterwards). Call before tearing down any
+ * runtime resource; normal and fast exit share it. Idempotent. */
+void gc_quiesce(void);
+int gc_quiesced(void);
+
 /* Stop the GC thread and safepoints, keep the heap intact (fast exit:
  * the OS reclaims the memory when the process leaves) */
 void gc_stop(void);
@@ -76,6 +90,21 @@ void gc_mark_value(TValue *val);
 /* mark call frames, VM stack and shadow stack of a G */
 void gc_mark_stack(KoalaState *ks);
 
+/* Write barrier (CMS v1): store first, then record the new reference while
+ * concurrent marking is active; in GC_FULL these are plain stores. */
+
+/* store one TValue slot */
+void gc_wb_store(TValue *slot, TValue val);
+
+/* copy n non-overlapping TValues from src to dst, then record dst's references */
+void gc_wb_copy(TValue *dst, const TValue *src, size_t n);
+
+/* move n TValues (overlap allowed), then record the destination references */
+void gc_wb_move(TValue *dst, const TValue *src, size_t n);
+
+/* store a raw GC block pointer (e.g. list->array); no TValue type check */
+void gc_wb_store_ptr(void **slot, void *val);
+
 /* Full collection by the GC thread: stops every mutator at its next safepoint,
  * the caller too, and returns the number of freed blocks
  */
@@ -109,6 +138,11 @@ typedef struct _GCStats {
     size_t collected;
     size_t collected_size;
     GCCycleStats last;
+    /* CMS fallback cycles, by reason (pressure takes precedence). */
+    size_t pressure_fallbacks;
+    size_t buffer_fallbacks;
+    /* CMS cycles that passed the mandatory VERIFY (0 in FULL mode) */
+    size_t cms_cycles;
 } GCStats;
 
 void gc_get_stats(GCStats *stats);

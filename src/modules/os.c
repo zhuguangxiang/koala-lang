@@ -648,15 +648,17 @@ static void wait_process(Process *proc)
     if (!proc->exited) {
         int status;
         pid_t res;
+        /* copy before entering: no koala object may be touched while stopped */
+        pid_t pid = proc->pid;
 
         /* retry when interrupted by a signal; off the heap while waiting */
         kl_enter_safepoint();
         do {
-            res = waitpid(proc->pid, &status, 0);
+            res = waitpid(pid, &status, 0);
         } while (res < 0 && errno == EINTR);
         kl_leave_safepoint();
 
-        if (res == proc->pid) {
+        if (res == pid) {
             proc->exited = 1;
             if (WIFEXITED(status)) {
                 proc->exit_status = WEXITSTATUS(status);

@@ -110,6 +110,8 @@ int kl_run_first_g(char *path, char *verb, int (*body)(Object *m))
     kl_g_spawn_main(kl_new_cfunc("main", first_main, NULL), NULL, 0);
     /* after the first G: a worker with no G alive would leave at once */
     kl_m_start(nthreads);
+    /* every mutator is started: a collection can now stop the whole world */
+    gc_ready();
     kl_p_schedule();
     return first.status;
 }
@@ -195,6 +197,11 @@ static int kl_fast_exit_enabled(void)
 
 void koala_finalize(void)
 {
+    /* GC at rest before any teardown (docs §3.1 exit window): static type
+     * cleanup, G release and the stop-count rebalance in kl_m_stop must
+     * never overlap a cycle. Shared by normal and fast exit. */
+    gc_quiesce();
+
     /* print jit stats before gc_fini closes the std streams */
     kl_jit_fini();
 

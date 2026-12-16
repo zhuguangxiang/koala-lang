@@ -49,6 +49,8 @@ extern "C" {
 #endif
 
 /* P: scheduling resources, held by one M */
+struct _WBBuffer; /* per-P write barrier buffer, private to the collector */
+struct _NewBlackBuffer; /* per-P new-black registration list, private to the collector */
 typedef struct _Processor {
     /* runnable G: the owner pushes at the bottom, the owner and thieves take
      * from the top (FIFO), no lock (Chase-Lev)
@@ -62,6 +64,19 @@ typedef struct _Processor {
     RegionPool regions;
     /* per-P GC span cache, written by the owner only */
     MCache mc;
+    /* per-P write barrier buffer (CMS v1), owner P writes; preallocated by
+     * gc_ready, NULL before that. Internal layout: src/runtime/gcwb.h */
+    struct _WBBuffer *wb;
+    /* per-P new-black registration list (CMS v1 §3.4), owner P writes; the
+     * struct is preallocated by gc_ready, its chunk list grows on demand during
+     * GC_CO_MARK. NULL before gc_ready. Internal layout: src/runtime/gcnb.h */
+    struct _NewBlackBuffer *nb;
+    /* One synchronous collection per P, guarded by gc.lock. Zero is idle;
+     * a completed ticket stays here until the owner consumes its result. */
+    struct {
+        uint64_t ticket;
+        size_t freed;
+    } gc_request;
     /* printed at exit with KOALA_CO_STATS */
     struct {
         uint64_t switches;

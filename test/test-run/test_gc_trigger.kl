@@ -13,5 +13,5 @@ print(total)
 let stats = gc.get_stats()
 print(stats)
 // CHECK: 600000
-// CHECK-NEXT: {collections: {{[1-9][0-9]*}}, collected: {{[1-9][0-9]*}}, collected_size: {{[0-9.]+[KMG]?B}}
+// CHECK-NEXT: {collections: {{[1-9][0-9]*}}, collected: {{[1-9][0-9]*}}, collected_size: {{[0-9.]+[KMG]?B}}, cms_cycles: 0}
 // {collections: 4, collected: 374420, collected_size: 31.4MB}

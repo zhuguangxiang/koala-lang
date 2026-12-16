@@ -625,7 +625,8 @@ TARGET(OP_SET_FIELD) {
     Object *obj = to_obj(regs + rd);
     InstObject *inst_obj = (InstObject *)obj;
     ASSERT(off < NR_FIELDS(inst_obj));
-    inst_obj->fields[off] = regs[rs];
+    /* CMS v1 step 5: store + barrier record, no safepoint in between */
+    gc_wb_store(&inst_obj->fields[off], regs[rs]);
     DISPATCH();
 }
 

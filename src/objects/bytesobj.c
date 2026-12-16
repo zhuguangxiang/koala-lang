@@ -6,12 +6,12 @@
 #define _GNU_SOURCE // memrchr
 #include "bytesobj.h"
 #include <string.h>
+#include "abstract.h"
 #include "buffer.h"
 #include "gc.h"
 #include "hashmap.h"
 #include "listobj.h"
 #include "shadowstack.h"
-#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -1167,7 +1167,9 @@ static void bytes_mark(Object *self)
 {
     BytesObject *bs = (BytesObject *)self;
     ASSERT(bs != empty_bytes);
-    ASSERT(bs->data);
+    /* data may still be NULL while kl_new_bytes / kl_bytes_from_data build the
+     * object (gc_alloc_bytes can collect); gc_mark ignores NULL
+     */
     gc_mark(bs->data);
 }
 
