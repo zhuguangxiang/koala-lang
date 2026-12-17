@@ -23,6 +23,14 @@ static inline void _incr_stack_top(KoalaState *ks)
 {
     int max_call_args = ks->cf->code->cs.max_call_args;
     ks->stack_top += max_call_args;
+    /* issue 158: the GC scan bound moves from old top + M to new top + M;
+     * [old top + M, new top + M) may hold stale references of returned
+     * frames whose objects are already swept: nil them (TAG_NIL == 0).
+     * Clamp to the stack end: the slot call itself never writes there. */
+    TValue *old_end = ks->stack_top;
+    TValue *new_end = ks->stack_top + max_call_args;
+    if (new_end > ks->stack_limit) new_end = ks->stack_limit;
+    if (new_end > old_end) memset(old_end, 0, sizeof(TValue) * (new_end - old_end));
 }
 
 static inline void _decr_stack_top(KoalaState *ks)

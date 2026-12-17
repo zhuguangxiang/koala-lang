@@ -36,7 +36,7 @@ typedef struct _Object {
     (ob)->_nfields = (nfields);
 
 /** Retrieve the TypeObject of any Koala object. */
-#define OB_TYPE(ob) ((ob)->_type)
+#define OB_TYPE(ob) (((Object *)(ob))->_type)
 
 /** Check whether an object is of a specific type. */
 #define IS_TYPE(ob, type) (OB_TYPE(ob) == type)
@@ -235,6 +235,9 @@ typedef TValue (*CallFunc)(TValue *self, TValue *args, int nargs);
 /* class declared with type parameters (a generic class); its open template and
  * every monomorphized instance share this one TypeObject */
 #define TP_FLAGS_GENERIC (1 << 4)
+/* every declared field is a scalar: instances hold no reference, so the
+ * collector can blacken them without scanning or queueing them */
+#define TP_FLAGS_NOSCAN (1 << 5)
 
 /**
  * Object memory layout:

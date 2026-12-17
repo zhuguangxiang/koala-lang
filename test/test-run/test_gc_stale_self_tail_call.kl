@@ -1,0 +1,65 @@
+// RUN: koala --no-inline %s | filecheck %s
+// RUN: env KOALA_JIT=0 koala --no-inline %s | filecheck %s
+//
+// --no-inline: rec() is otherwise inlined and no OP_TAIL_CALL is emitted.
+//
+// issue 158 follow-up, SELF tail call (OP_TAIL_CALL flg==0): the frame is
+// reused for the SAME code, so regs / nlocals / max_call_args / stack_top
+// and the GC scan bound are all unchanged: no stale slot can re-enter the
+// scan range, and no clearing is needed on the jump.
+//
+// Non-param locals ARE retained across the jump (delayed reclamation, not a
+// dangling reference): gc.collect() at the loop head runs BEFORE the list
+// registers are rewritten, so it must mark the retained lists of the previous
+// iteration safely; they are freed by a later collection once overwritten.
+//
+// 1. rec(n, acc) collects first, then builds 16 lists (one register each).
+// 2. return rec(n - 1, s) is a self tail call: the same frame loops.
+// 3. The caller collects between calls: the last iteration's lists are
+//    unreachable and freed; the next call rewrites the slots before any GC.
+
+import "std/gc"
+
+func rec(n int, acc int) int {
+    // collect first: the non-param slots still hold the previous lists
+    let g = gc.collect()
+    let a0 = [n, 0]
+    let a1 = [n, 1]
+    let a2 = [n, 2]
+    let a3 = [n, 3]
+    let a4 = [n, 4]
+    let a5 = [n, 5]
+    let a6 = [n, 6]
+    let a7 = [n, 7]
+    let a8 = [n, 8]
+    let a9 = [n, 9]
+    let a10 = [n, 10]
+    let a11 = [n, 11]
+    let a12 = [n, 12]
+    let a13 = [n, 13]
+    let a14 = [n, 14]
+    let a15 = [n, 15]
+    // keep every list live to the end: one register each
+    var s = acc + a0.len() + a1.len() + a2.len() + a3.len() + a4.len() +
+        a5.len() + a6.len() + a7.len() + a8.len() + a9.len() + a10.len() +
+        a11.len() + a12.len() + a13.len() + a14.len() + a15.len()
+    if g < 0 {
+        return -1
+    }
+    if n <= 0 {
+        return s
+    }
+    return rec(n - 1, s)
+}
+
+var total = 0
+var i = 0
+while i < 20 {
+    total = total + rec(10, 0)
+    gc.collect()
+    i = i + 1
+}
+print(total)
+print("self tail call ok")
+// CHECK: 7040
+// CHECK-NEXT: self tail call ok

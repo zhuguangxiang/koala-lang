@@ -495,6 +495,7 @@ static Object *_load_module(char *path)
         KlcConst *kls_kc = klc_get_const(klc, cls->name_index);
 
         TypeObject *tp = find_tp_from_native(m, kls_kc->sval);
+        int fresh_tp = (tp == NULL);
         if (!tp) {
             tp = kl_new_type(kls_kc->sval, TP_FLAGS_CLASS);
         }
@@ -505,12 +506,22 @@ static Object *_load_module(char *path)
         // ASSERT(tp->flags & TP_FLAGS_CLASS);
 
         KlcVar *var;
+        int noscan = 1;
+        int nreal = 0;
         vector_foreach(var, &cls->fields) {
             if (!var) continue;
+            nreal++;
             kc = klc_get_const(klc, var->name_index);
             Object *field = kl_new_field(kc->sval, 0, i__ - 1, (Object *)tp);
             kl_tp_add_field(tp, kc->sval, field);
+            /* mangled scalar letters only; 'u'(str) and 'o'(any) can hold a reference */
+            kc = klc_get_const(klc, var->type_index);
+            const char *ts = kc->sval;
+            if (!(ts[0] && !ts[1] && strchr("cCsSiIjJhfdbz", ts[0]))) noscan = 0;
         }
+
+        /* @native types keep references in C-side storage, so only fresh types qualify */
+        if (fresh_tp && nreal > 0 && noscan) tp->flags |= TP_FLAGS_NOSCAN;
 
         KlcFunc *meth;
         vector_foreach(meth, &cls->methods) {

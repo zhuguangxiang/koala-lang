@@ -1,0 +1,92 @@
+// RUN: koala --no-inline %s | filecheck %s
+// RUN: env KOALA_JIT=0 koala --no-inline %s | filecheck %s
+//
+// --no-inline: small() is otherwise inlined into the caller and no
+// OP_TAIL_CALL is emitted.
+//
+// issue 158, tail call path: OP_TAIL_CALL reuses the frame, so a tail call to
+// a larger function moves the GC scan bound up without _new_frame.
+//
+// 1. deep() keeps 16 lists alive in its registers, then returns: the slots
+//    keep the stale references, but drop out of the scan range.
+// 2. gc.collect() in the caller: the lists are unreachable and freed.
+// 3. small() has few registers (its frame clears only its own range) and
+//    tail-calls big(), which has more registers than deep() and collects
+//    BEFORE writing them: the reused frame brings the stale slots back.
+//
+// Without clearing on the tail call the GC marks a freed slot: Debug aborts
+// with `gc_mark: Assertion hdr->color != 0`.
+
+import "std/gc"
+
+func deep(k int) int {
+    let a0 = [k, 0]
+    let a1 = [k, 1]
+    let a2 = [k, 2]
+    let a3 = [k, 3]
+    let a4 = [k, 4]
+    let a5 = [k, 5]
+    let a6 = [k, 6]
+    let a7 = [k, 7]
+    let a8 = [k, 8]
+    let a9 = [k, 9]
+    let a10 = [k, 10]
+    let a11 = [k, 11]
+    let a12 = [k, 12]
+    let a13 = [k, 13]
+    let a14 = [k, 14]
+    let a15 = [k, 15]
+    // keep every list live to the end: one register each
+    return a0.len() + a1.len() + a2.len() + a3.len() + a4.len() + a5.len() +
+        a6.len() + a7.len() + a8.len() + a9.len() + a10.len() + a11.len() +
+        a12.len() + a13.len() + a14.len() + a15.len()
+}
+
+func big(k int) int {
+    // collect first: no register of the grown frame is written yet
+    let n = gc.collect()
+    let b0 = k + 0
+    let b1 = k + 1
+    let b2 = k + 2
+    let b3 = k + 3
+    let b4 = k + 4
+    let b5 = k + 5
+    let b6 = k + 6
+    let b7 = k + 7
+    let b8 = k + 8
+    let b9 = k + 9
+    let b10 = k + 10
+    let b11 = k + 11
+    let b12 = k + 12
+    let b13 = k + 13
+    let b14 = k + 14
+    let b15 = k + 15
+    let b16 = k + 16
+    let b17 = k + 17
+    let b18 = k + 18
+    let b19 = k + 19
+    var s = b0 + b1 + b2 + b3 + b4 + b5 + b6 + b7 + b8 + b9
+    s = s + b10 + b11 + b12 + b13 + b14 + b15 + b16 + b17 + b18 + b19
+    if n < 0 {
+        return -1
+    }
+    return s
+}
+
+func small(k int) int {
+    // a tail call: the frame of small() is reused for big()
+    return big(k)
+}
+
+var total = 0
+var i = 0
+while i < 20 {
+    total = total + deep(i)
+    gc.collect()
+    total = total + small(i)
+    i = i + 1
+}
+print(total)
+print("stale tail call ok")
+// CHECK: 8240
+// CHECK-NEXT: stale tail call ok

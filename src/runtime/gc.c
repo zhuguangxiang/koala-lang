@@ -16,9 +16,9 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include "co/co.h"
 #include "list.h"
 #include "log.h"
-#include "co/co.h"
 #include "safepoint.h"
 #include "shadowstack.h"
 #include "wsdeque.h"
@@ -293,6 +293,16 @@ static void *gc_alloc_block(int size, uint8_t kind, uint8_t age, List *list)
         log_fatal("gc: calloc %zu bytes failed", total);
         abort();
     }
+
+    /* large blocks come from libc, not the arenas, so they miss the arena's
+     * MADV_HUGEPAGE: a multi-MB values array would fault once per 4KB. madvise
+     * needs a page-aligned start, and calloc's payload sits past the chunk header.
+     */
+    if (total >= (2u << 20)) {
+        uintptr_t pg = (uintptr_t)lg & ~(uintptr_t)4095;
+        madvise((void *)pg, total + ((uintptr_t)lg - pg), MADV_HUGEPAGE);
+    }
+
     GCHeader *hdr = &lg->hdr;
     ASSERT(((uintptr_t)(hdr + 1) & 15) == 0);
     hdr->size = (uint32_t)size;
@@ -393,6 +403,12 @@ void gc_mark(void *ptr)
 
     if (hdr->kind == GC_KIND_BYTES) {
         /* no references, nothing to scan */
+        hdr->color = GC_COLOR_BLACK;
+        return;
+    }
+
+    if (hdr->kind == GC_KIND_OBJECT && (OB_TYPE(ptr)->flags & TP_FLAGS_NOSCAN)) {
+        /* scalar-only instance: blacken without queueing it for a scan */
         hdr->color = GC_COLOR_BLACK;
         return;
     }

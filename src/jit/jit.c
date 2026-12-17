@@ -25,9 +25,10 @@
 #include "args.h"
 #include "jit/emit.h"
 #include "jit/printer.h"
+#include "modobj.h"
 #include "opcode_only.h"
 #include "safepoint.h"
-#include "abstract.h"
+#include "slotid.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -1540,7 +1541,26 @@ static void emit_stack_slot(JitCtx *j, int n)
  *   rdi = args = RBX + nlocals*16
  *   rsi = out  = RBX + rd*16, or the scratch slot
  *   rdx = ks */
-static void emit_self_call(JitCtx *j, int rd, int nlocals, int max_call_args, int pc_abs)
+/* issue 158: nil the slots the new frame at rbx + nlocals brings into the GC
+ * scan range, kl_frame_clear_stale(rbx + nlocals, caller, callee), before the
+ * callee's entry safepoint. OP_CALL is not cache-aware: every cached register
+ * is already written back, so only scratch registers are clobbered. Reloads
+ * rax = ks afterwards for the frame setup that follows. */
+static void emit_frame_clear(JitCtx *j, int nlocals, CodeObject *caller, CodeObject *callee)
+{
+    EmitBuf *b = &j->buf;
+    emit_mov_reg_reg(b, RDI, RBX);
+    emit_alu_reg_imm32(b, ALU_ADD, RDI, nlocals * 16);
+    emit_mov_reg_imm64(b, RSI, (uint64_t)(uintptr_t)caller);
+    emit_mov_reg_imm64(b, RDX, (uint64_t)(uintptr_t)callee);
+    emit_sub_rsp_imm32(b, 8);
+    emit_call_abs(j, (void *)kl_frame_clear_stale);
+    emit_add_rsp_imm32(b, 8);
+    emit_mov_reg_mem(b, RAX, RBP, FRAME_KS);
+}
+
+static void emit_self_call(JitCtx *j, int rd, int nlocals, int max_call_args, CodeObject *code,
+                           int pc_abs)
 {
     EmitBuf *b = &j->buf;
     /* the new level: registers at rbx + nlocals, then its own call area */
@@ -1556,6 +1576,9 @@ static void emit_self_call(JitCtx *j, int rd, int nlocals, int max_call_args, in
     emit_jcc_rel32(b, CC_A, 0);
     emit_raise_at(j, JIT_RAISE_STACK_OVERFLOW, pc_abs);
     emit_patch_i32(b, ja + 2, (int32_t)(emit_pos(b) - (ja + 6)));
+
+    /* the levels share one frame: caller and callee are the same code */
+    emit_frame_clear(j, nlocals, code, code);
 
     emit_mov_reg_reg(b, RDI, RBX);
     emit_alu_reg_imm32(b, ALU_ADD, RDI, nlocals * 16);
@@ -1615,7 +1638,8 @@ static uint64_t jit_tag_ok_mask(void)
     return mask;
 }
 
-static void emit_direct_call(JitCtx *j, int rd, int nargs, int nlocals, CodeObject *co, int pc_abs)
+static void emit_direct_call(JitCtx *j, int rd, int nargs, int nlocals, CodeObject *caller,
+                             CodeObject *co, int pc_abs)
 {
     EmitBuf *b = &j->buf;
     int cn = co->cs.nlocals;
@@ -1652,6 +1676,9 @@ static void emit_direct_call(JitCtx *j, int rd, int nargs, int nlocals, CodeObje
     emit_jcc_rel32(b, CC_A, 0);
     emit_raise_at(j, JIT_RAISE_STACK_OVERFLOW, pc_abs);
     emit_patch_i32(b, ja + 2, (int32_t)(emit_pos(b) - (ja + 6)));
+
+    /* the slow path (kl_call_code) clears again in _new_frame: harmless */
+    emit_frame_clear(j, nlocals, caller, co);
 
     /* an empty frame cache is refilled out of line (deep recursion) */
     emit_mov_reg_mem(b, RCX, RAX, (int32_t)offsetof(KoalaState, cf_cache));
@@ -2369,7 +2396,7 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
                 return 2;
             }
             if (self_only) {
-                emit_self_call(j, rd, code->cs.nlocals, code->cs.max_call_args,
+                emit_self_call(j, rd, code->cs.nlocals, code->cs.max_call_args, code,
                                code->cs.start_pc + pc);
                 return 2;
             }
@@ -2378,7 +2405,7 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
             Object **entry_table = VECTOR_ITEMS(&m->funcs, Object *);
             Object *fn = entry_table[entry_index];
             if (IS_CODE(fn))
-                emit_direct_call(j, rd, nargs, code->cs.nlocals, (CodeObject *)fn,
+                emit_direct_call(j, rd, nargs, code->cs.nlocals, code, (CodeObject *)fn,
                                  code->cs.start_pc + pc);
             else
                 emit_helper_call(j, rd, nargs, code->cs.nlocals, fn, code->cs.start_pc + pc);

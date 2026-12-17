@@ -587,6 +587,11 @@ TARGET(OP_TAIL_CALL) {
 
     // reuse this frame: the arguments become the callee's first locals
     memmove(regs, args, sizeof(TValue) * imm);
+
+    // issue 158: a larger callee moves the scan bound up past the old frame
+    vm_clear_grown(regs + cf->nlocals + cf->code->cs.max_call_args,
+                   regs + callee_co->cs.nlocals + callee_co->cs.max_call_args);
+
     Object *old_module = cf->module;
     cf->code = callee_co;
     Object *owner = callee_co->owner;

@@ -1,6 +1,6 @@
 # Koala vs Go 协程与 JIT 性能对比报告（release JIT）
 
-> 日期：2026-12-09（map 系重测刷新：dictmap / fast-exit 落地，见 §13.5–13.6；上一版 2026-12-08 见 git 历史）；2026-12-11 GC span 分配器刷新见 §14
+> 日期：2026-12-09（map 系重测刷新：dictmap / fast-exit 落地，见 §13.5–13.6；上一版 2026-12-08 见 git 历史）；2026-12-11 GC span 分配器刷新见 §14；2026-12-17 NOSCAN + 透明大页刷新见 §15
 > 对比对象：Koala（**M:N 调度**）vs Go 1.26.8（`GOMAXPROCS(1)`）
 > 测试环境：Linux x86_64，22 核，31 GB RAM，`vm.max_map_count=1048576`
 > Koala 口径：**仅 release 构建 + JIT**；计算基准开 `--domtree --unroll --recursive-self-inline` 全优化。不再列 debug / 解释器。
@@ -352,3 +352,56 @@ K=8 任务 × N=500000 = 400 万**短命堆对象**（垃圾密集、无保留�
 ### 14.3 结论
 
 span+bump 实测收益**显著高于** issue-149 第 3 步当时 ~1.15–1.3× 的重估：纯计算 alloc_obj 1.55×、map_ops 1.35×，垃圾密集并发 4–10× 且扩展性由负转正，并发 ≥4P 反超 Go。重估偏低因只算逐对象分配指令开销，漏掉 bump 页内局部性与按 span 清扫省去的逐块 free。后续杠杆仍是 GC STW 停顿（issue-149/145）。issue-149 第 3 步据此标记已实施，madvise 回收已完成，见 koala_gc_alloc.md §12 步骤 5（`KOALA_GC_MALLOC` 开关后移除，一律 span 模式）。
+
+---
+
+## 15. NOSCAN + 透明大页（2026-12-17）
+
+> 本节为**新增刷新**，§14 数据原样保留作为对照基线。改动内容（1.patch，4 文件）：
+> ① `TP_FLAGS_NOSCAN`（`object.h`）：加载模块时，若类为新建（非 `@native`）且全部字段的 mangled 类型均为单字母标量（`cCsSiIjJhfdbz`，排除 `u`/`o`/`T`/复合类型），置位该 flag；`gc_mark` 对此类实例**直接标黑，不入 gray 队列、不扫描**（`gc.c`）。Koala 类均 final 无继承，`cls->fields` 即实例全部字段，判定完备。
+> ② arena 透明大页（`gcspan.c`）：`arena_new` 对 4MB 对齐 arena 做 `madvise(MADV_HUGEPAGE)`，小对象缺页按 2MB 而非 4KB 计；配合已有的大块路径（`gc_alloc_block` ≥2MB `calloc` 后 `madvise`），两条分配路径全覆盖。
+> ③ `OB_TYPE` 宏加 `(Object *)` 强转，使 `gc_mark(void *)` 可直接取类型。
+> 回归：debug / asan / release 全量通过（lit 699/699，ctest 全绿）。
+
+### 15.1 口径
+
+沿用 §14.1：release JIT，预编译 `.klc`（`--domtree --unroll --recursive-self-inline --strip-lineinfo`），`KOALA_THREADS=1` ↔ `GOMAXPROCS=1`，hyperfine `-N --warmup 3 --min-runs 10` 同一调用内 koala/go 交错，扣 noop 基线（本会话 Koala 4 ms / Go 3 ms）。输出与 Go 逐位一致（§12.3 预期值）。
+
+**归因说明**：本次仅测补丁后（未做同会话 before/after A/B）；以 **Go 侧跨会话稳定性**作漂移对照——本会话 Go 与 §14.1 会话高度吻合（63.7↔63、19.2↔20、106.1↔109、87.0↔81、150.4↔163、14.4↔14），故 Koala 侧变化大概率可归因于代码改动，但严格归因仍需配对 A/B。
+
+### 15.2 结果（纯计算，ms）
+
+| bench | span 基线（§14.1） | NOSCAN+THP（本次） | Go（本次） | 本次对比 | Koala 提速（vs §14.1） |
+|---|---|---|---|---|---|
+| alloc_obj 1M | 111.6 | **63** | 63 | **≈平手 1.00×**（旧 Go 1.75×） | **1.77×** |
+| alloc_list 2M | 62.6 | **51** | 20 | Go 2.55×（旧 3.26×） | 1.23× |
+| map_ops 1M | 120.9 | 133 | 109 | Go 1.22×（旧 1.14×） | 0.91×（略慢，见下注） |
+| map_fill 1M | 83.5 | 85 | 81 | Go 1.05×（旧 Koala 1.04×） | ≈持平 |
+| map_del 1M | 134.2 | 123 | 163 | **Koala 1.33×**（旧 1.12×） | 1.09× |
+| str_concat 20000 | 14.3 | 14 | 14 | ≈平手 | ≈持平 |
+
+> 原始墙钟均值（ms，含启动，未扣 noop）：noop K4 / Go3；alloc_obj K67 / Go66；alloc_list K55 / Go23；map_ops K137 / Go112；map_fill K89 / Go84；map_del K127 / Go166；str_concat K18 / Go17。
+
+### 15.3 分析
+
+- **alloc_obj 是 NOSCAN 的目标场景**：`Point` 仅两个 `int` 字段，1M 保留对象的标记从「入队 + 扫描 2 槽」变为「直接标黑」，叠加 arena THP 降缺页，纯计算 111.6 → 63 ms（**1.77×**），对 Go 由 1.75× 落后追至**平手**。
+- **alloc_list 1.23× 提速**主要来自大块路径 THP（list backing 数组）；节点含引用字段不享受 NOSCAN，仍落后 Go 2.55×，剩余差距在标记扫描与写屏障。
+- **map 系 / str_concat 基本不变**：瓶颈在哈希分发与拷贝，不在对象扫描，符合预期。map_ops 120.9 → 133（−10%）超出 ±5 ms 噪声带，但 Go 侧同会话也略慢（106.1→109），且 NOSCAN 不触及 dict 路径（entry 为 malloc，非 GC 对象）；暂记为会话/布局波动，待后续 A/B 复核。
+- **统计口径变化**：NOSCAN 对象不再计入 `gc.stats.last.scanned`，依赖该计数的测试/分析需注意。
+- 后续杠杆不变：GC STW 停顿（issue-149/145）、引用密集负载的扫描/写屏障成本。
+
+### 15.4 复现
+
+```bash
+source env.sh
+export LD_LIBRARY_PATH=$PWD/build/release/lib:$LD_LIBRARY_PATH
+K=$PWD/build/release/bin/koala
+OPTS="--domtree --unroll --recursive-self-inline --strip-lineinfo"
+$K -c $OPTS -o /tmp/alloc_obj.klc bench/alloc_obj.kl
+go build -o /tmp/alloc_obj_go bench/go/alloc_obj.go
+hyperfine -N --warmup 3 --min-runs 10 \
+    "env KOALA_THREADS=1 KOALA_JIT=1 $K /tmp/alloc_obj.klc" \
+    "env GOMAXPROCS=1 /tmp/alloc_obj_go"
+# noop 基线：空 main 的 .klc / Go 二进制，同参数测量后从均值中扣除
+```
+

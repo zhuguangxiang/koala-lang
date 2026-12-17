@@ -1,0 +1,79 @@
+// RUN: koala --no-inline %s | filecheck %s
+// RUN: env KOALA_JIT=0 koala --no-inline %s | filecheck %s
+//
+// issue 158, JIT direct self call: a function whose every call targets itself
+// is compiled self_only. emit_self_call stacks the levels on one CallFrame at
+// rbx + nlocals and bypasses _new_frame, so it clears the new level itself.
+//
+// 1. rec(D, x, y, false) descends D levels, each holding 16 lists in its
+//    registers, then returns: the slots keep the stale references.
+// 2. gc.collect() in the caller: the lists are unreachable and freed.
+// 3. rec(D, x, y, true) descends again; each level first compares x == y,
+//    whose __eq__ collects BEFORE the level writes its list registers, which
+//    still hold the freed lists of step 1.
+//
+// rec must stay self_only: no call other than rec itself (x == y is a slot
+// op, a[1] an item op). The default RUN exercises emit_self_call; the JIT=0
+// RUN checks the same result in the interpreter.
+
+import "std/gc"
+
+class Key {
+    var v int
+    func __init__(_v int) { v = _v }
+    func __eq__(other Key) bool {
+        // collect first: no register of this frame is written yet
+        let n = gc.collect()
+        if n < 0 {
+            return false
+        }
+        return v == other.v
+    }
+}
+
+func rec(n int, x Key, y Key, check bool) int {
+    var hit = 0
+    if check {
+        if x == y {
+            hit = 1
+        }
+    }
+    let a0 = (n, 0)
+    let a1 = (n, 1)
+    let a2 = (n, 2)
+    let a3 = (n, 3)
+    let a4 = (n, 4)
+    let a5 = (n, 5)
+    let a6 = (n, 6)
+    let a7 = (n, 7)
+    let a8 = (n, 8)
+    let a9 = (n, 9)
+    let a10 = (n, 10)
+    let a11 = (n, 11)
+    let a12 = (n, 12)
+    let a13 = (n, 13)
+    let a14 = (n, 14)
+    let a15 = (n, 15)
+    // keep every list live to the end: one register each
+    var s = hit + a0[1] + a1[1] + a2[1] + a3[1] + a4[1] + a5[1] + a6[1] + a7[1]
+    s = s + a8[1] + a9[1] + a10[1] + a11[1] + a12[1] + a13[1] + a14[1] + a15[1]
+    if n > 0 {
+        s = s + rec(n - 1, x, y, check)
+    }
+    return s
+}
+
+var total = 0
+var i = 0
+while i < 20 {
+    let x = Key(i)
+    let y = Key(i)
+    total = total + rec(10, x, y, false)
+    gc.collect()
+    total = total + rec(10, x, y, true)
+    i = i + 1
+}
+print(total)
+print("stale self call ok")
+// CHECK: 53020
+// CHECK-NEXT: stale self call ok

@@ -82,6 +82,12 @@ TValue kl_jit_tail_call(TValue *args, TValue *out, Object *fn, TValue *callee, i
 void kl_jit_tail_continue(TValue *out);
 KoalaState *kl_jit_refill_cf(KoalaState *ks);
 
+/* Nil the VM stack slots a new frame at `locals` brings into the GC scan
+ * range: [locals + caller max_call_args, locals + callee nlocals +
+ * max_call_args). caller NULL: the first frame of a G. Must run before the
+ * frame is visible to the GC (issue 158). Defined in eval.c. */
+void kl_frame_clear_stale(TValue *locals, CodeObject *caller, CodeObject *callee);
+
 /* A direct self call returned an error: record the calling level's frame at the
  * call site (pc), as the interpreter's error path does for each frame. */
 void kl_jit_self_error(uint32_t pc);

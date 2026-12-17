@@ -4,11 +4,11 @@
  */
 
 #include "listobj.h"
+#include "abstract.h"
 #include "buffer.h"
 #include "gc.h"
 #include "rangeobj.h"
 #include "shadowstack.h"
-#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -160,7 +160,7 @@ static TValue _list_count(TValue *self, TValue *args, int nargs)
 static TValue _list_append(TValue *self, TValue *args, int nargs)
 {
     ListObject *list = SELF_AS(list_type);
-    expand_capacity(list, 1);
+    if (list->end + 1 > list->capacity) expand_capacity(list, 1);
     // write_barrier(list, args[0]);
     list->array[list->end++] = args[0];
     return no_value;

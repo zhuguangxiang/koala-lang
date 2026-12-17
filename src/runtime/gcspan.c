@@ -3,11 +3,11 @@
  * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
  */
 
+#include "gcspan.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include "common.h"
-#include "gcspan.h"
 #include "log.h"
 
 #ifdef __cplusplus
@@ -64,8 +64,8 @@ _Static_assert(sizeof(GCArena) <= GC_SPAN_SIZE, "arena metas fit in one span");
 /* map a 4MB arena, 4MB aligned; the first span keeps the metas */
 static GCArena *arena_new(GCSpanHeap *h)
 {
-    void *raw = mmap(NULL, 2 * GC_ARENA_SIZE, PROT_READ | PROT_WRITE,
-                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    void *raw =
+        mmap(NULL, 2 * GC_ARENA_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (raw == MAP_FAILED) {
         log_fatal("gc: arena mmap failed.");
         abort();
@@ -74,8 +74,13 @@ static GCArena *arena_new(GCSpanHeap *h)
     /* trim both ends, or each arena would keep 4MB of address space extra */
     if (base != (uintptr_t)raw) munmap(raw, base - (uintptr_t)raw);
     uintptr_t end = (uintptr_t)raw + 2 * GC_ARENA_SIZE;
-    if (base + GC_ARENA_SIZE != end) munmap((void *)(base + GC_ARENA_SIZE),
-                                           end - base - GC_ARENA_SIZE);
+    if (base + GC_ARENA_SIZE != end)
+        munmap((void *)(base + GC_ARENA_SIZE), end - base - GC_ARENA_SIZE);
+
+    /* The arena is 4MB aligned, so it is already PMD-shaped: ask for transparent
+     * huge pages to keep the fault count proportional to 2MB, not 4KB.
+     */
+    madvise((void *)base, GC_ARENA_SIZE, MADV_HUGEPAGE);
 
     GCArena *arena = (GCArena *)base;
     memset(arena, 0, sizeof(*arena));

@@ -72,3 +72,8 @@
 ## 149. GC 无 per-P 本地分配：每次 calloc + 逐块 free，GCLocal 仅登记
 
 - [x] 第 3–5 步全部完成（2026-12-11）：span+bump（Step 4）+ empty span madvise 回收（`KOALA_GC_MALLOC` 开关曾实现后移除，一律 span 模式）；alloc_obj 纯计算 1.55×、垃圾密集并发 4–10×（≥4P 反超 Go）；debug/ASan lit 693/693、ctest 15/14 全绿 → [详情](done/issue-149.md)
+
+
+## 158. 新建调用帧残留旧引用被 GC 当作根：`gc_mark` 断言 `hdr->color != 0`
+
+- [x] 已修复：普通调用、尾调用、JIT 直接调用/自调用、`_incr_stack_top` 建帧时清理新进入扫描范围的槽；五个 `test_gc_stale_*` 用例（默认 JIT 与 JIT=0）；Debug/Release lit 698/698、CTest 16/16，ASAN lit 698/698、CTest 15/15；性能未测 → [详情](done/issue-158.md)

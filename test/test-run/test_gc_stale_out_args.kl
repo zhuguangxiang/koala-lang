@@ -1,0 +1,65 @@
+// RUN: koala --no-inline %s | filecheck %s
+// RUN: env KOALA_JIT=0 koala --no-inline %s | filecheck %s
+//
+// issue 158, callee out-arg area: the GC scans up to stack_top + max_call_args
+// of the innermost frame, so a new frame's out-arg area is scanned at entry.
+//
+// 1. deep() keeps 16 lists alive in its registers, then returns: the slots
+//    keep the stale references, but drop out of the scan range.
+// 2. gc.collect() in the caller: the lists are unreachable and freed.
+// 3. probe() has few locals but a large out-arg area (it calls a 6-argument
+//    function), and collects BEFORE writing any out-arg: its out-arg area
+//    lies over deep()'s stale registers.
+//
+// --no-inline: keep probe() and wide() as real calls.
+
+import "std/gc"
+
+func deep(k int) int {
+    let a0 = [k, 0]
+    let a1 = [k, 1]
+    let a2 = [k, 2]
+    let a3 = [k, 3]
+    let a4 = [k, 4]
+    let a5 = [k, 5]
+    let a6 = [k, 6]
+    let a7 = [k, 7]
+    let a8 = [k, 8]
+    let a9 = [k, 9]
+    let a10 = [k, 10]
+    let a11 = [k, 11]
+    let a12 = [k, 12]
+    let a13 = [k, 13]
+    let a14 = [k, 14]
+    let a15 = [k, 15]
+    // keep every list live to the end: one register each
+    return a0.len() + a1.len() + a2.len() + a3.len() + a4.len() + a5.len() +
+        a6.len() + a7.len() + a8.len() + a9.len() + a10.len() + a11.len() +
+        a12.len() + a13.len() + a14.len() + a15.len()
+}
+
+func wide(a int, b int, c int, d int, e int, f int) int {
+    return a + b + c + d + e + f
+}
+
+func probe(k int) int {
+    // collect first: the out-arg area of this frame is not written yet
+    let n = gc.collect()
+    if n < 0 {
+        return -1
+    }
+    return wide(k, k, k, k, k, k)
+}
+
+var total = 0
+var i = 0
+while i < 20 {
+    total = total + deep(i)
+    gc.collect()
+    total = total + probe(i)
+    i = i + 1
+}
+print(total)
+print("stale out args ok")
+// CHECK: 1780
+// CHECK-NEXT: stale out args ok

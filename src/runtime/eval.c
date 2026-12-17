@@ -37,6 +37,13 @@ static TValue kl_call_cfunc(Object *code, TValue *args, int nargs);
 /* JIT entry guard; defined with the other JIT runtime helpers at the end of file. */
 static inline int jit_params_ok(TValue *regs, int nargs);
 
+/* issue 158: nil [old_end, new_end), the slots a frame change brings into the
+ * GC scan range (TAG_NIL == 0). The caller has checked vm_frame_fits. */
+static inline void vm_clear_grown(TValue *old_end, TValue *new_end)
+{
+    if (new_end > old_end) memset(old_end, 0, sizeof(TValue) * (new_end - old_end));
+}
+
 static int vm_frame_fits(KoalaState *ks, TValue *base, CodeObject *code)
 {
     size_t available = (size_t)(ks->stack_limit - base);
@@ -220,6 +227,22 @@ done:
     return result;
 }
 
+/* issue 158: the GC scans [stack_base, stack_top + max_call_args of the
+ * innermost frame). A new frame at `locals` (the caller's out-arg area) moves
+ * that bound from locals + caller max_call_args to locals + callee nlocals +
+ * max_call_args. The slots it brings into the range may hold stale references
+ * of returned frames whose objects are already swept: nil them (TAG_NIL == 0).
+ * Slots below the old bound are kept: the caller's in-place arguments live
+ * there. caller is NULL for the first frame of a G. Called before the frame is
+ * visible to the GC; the JIT's inline frame setup calls it too. */
+void kl_frame_clear_stale(TValue *locals, CodeObject *caller, CodeObject *callee)
+{
+    TValue *old_end = locals;
+    if (caller) old_end += caller->cs.max_call_args;
+    TValue *new_end = locals + callee->cs.nlocals + callee->cs.max_call_args;
+    vm_clear_grown(old_end, new_end);
+}
+
 static CallFrame *_new_frame(KoalaState *ks, CodeObject *code)
 {
     CallFrame *cf;
@@ -242,6 +265,10 @@ static CallFrame *_new_frame(KoalaState *ks, CodeObject *code)
     }
 
     cf->nlocals = code->cs.nlocals;
+
+    CodeObject *caller = NULL;
+    if (ks->cf) caller = ks->cf->code;
+    kl_frame_clear_stale(ks->stack_top, caller, code);
 
     cf->tailcalls = 0;
     cf->locals = ks->stack_top;
@@ -420,6 +447,9 @@ TValue kl_jit_tail_call(TValue *args, TValue *out, Object *fn, TValue *callee, i
         goto error;
     }
     memmove(cf->locals, args, sizeof(TValue) * nargs);
+    /* issue 158: a larger callee moves the scan bound up past the old frame */
+    vm_clear_grown(cf->locals + cf->nlocals + cf->code->cs.max_call_args,
+                   cf->locals + co->cs.nlocals + co->cs.max_call_args);
     cf->code = co;
     Object *owner = co->owner;
     cf->module = IS_MODULE(owner) ? owner : ((TypeObject *)owner)->module;
