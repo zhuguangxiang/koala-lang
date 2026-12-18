@@ -399,6 +399,8 @@ typedef struct _StringObject {
     size_t nchars;
     /* every character is ASCII: a character index is a byte offset */
     int ascii;
+    /* cached hash code, 0 = not computed yet; a str is immutable so it never changes */
+    uint32_t hashcode;
     /* For a non-ASCII str, built when first needed: the byte offset of every 64th character, and
        the last character index looked up with its byte offset, so that a scan by index is O(1)
        per step. */

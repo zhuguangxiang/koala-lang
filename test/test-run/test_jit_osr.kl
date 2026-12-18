@@ -25,6 +25,18 @@ func isum(n int) int {
     return s
 }
 
+// bottom-condition loop: the back edge is taken before the exit test (loop/break)
+func bottom(n int) int {
+    var s = 0
+    var i = 0
+    loop {
+        s = s + i
+        i = i + 1
+        if i >= n { break }
+    }
+    return s
+}
+
 // nested loops: one stub per loop head (inner and outer back edge)
 func nsum(n int) int {
     var s = 0
@@ -135,6 +147,7 @@ func div_after(n int, z int) int {
 
 func main() {
     print(isum(1000))
+    print(bottom(1000))
     print(nsum(200))
     print(fsum(2000) == 502750.0)
     print(osr_tail(500))
@@ -147,6 +160,7 @@ func main() {
 }
 
 // CHECK: 1498500
+// CHECK-NEXT: 499500
 // CHECK-NEXT: 895500
 // CHECK-NEXT: true
 // CHECK-NEXT: 249500
@@ -160,6 +174,7 @@ func main() {
 // CHECK-NOT: not reached
 // every loop function actually OSR-enters (entry-time trace), self tail call included
 // TRACE-DAG: [jit] osr @isum pc=
+// TRACE-DAG: [jit] osr @bottom pc=
 // TRACE-DAG: [jit] osr @nsum pc=
 // TRACE-DAG: [jit] osr @fsum pc=
 // TRACE-DAG: [jit] osr @tc_callee pc=
@@ -170,8 +185,8 @@ func main() {
 // TRACE-DAG: [jit] osr @leaf_sum pc=
 // TRACE-DAG: [jit] osr @div_after pc=
 // the stubs are really entered by the interpreter frames (not just emitted):
-// 9 loops entered once (isum, nsum, fsum, osr_tail, tc_callee, tail_sum,
-// Box$acc, leaf_sum, div_after) and reentrant's 3 nested frames once each
-// STATS: [jit stats] osr entered 12
+// 10 loops entered once (isum, bottom, nsum, fsum, osr_tail, tc_callee,
+// tail_sum, Box$acc, leaf_sum, div_after) and reentrant's 3 nested frames once each
+// STATS: [jit stats] osr entered 13
 // KOALA_JIT_OSR=0: back edges neither count hotness nor enter a stub
 // OSROFF: [jit stats] osr entered 0

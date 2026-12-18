@@ -1,0 +1,39 @@
+// RUN: koala %s | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s | filecheck %s
+
+// str.hash() caches its result in StringObject.hashcode (0 = not computed yet).
+// A str is immutable, so repeated hashes agree, and a fresh equal string used as
+// a dict key must hash to the same value (the lookup hits the cached entry).
+// Covers perm literals (calloc) and runtime-built strs (zeroed span slot).
+
+func main() {
+    // repeated hash of one instance is stable (cached after the first call)
+    let s = "koala"
+    print(s.hash() == s.hash())
+
+    // equal literals, the empty str, a non-ASCII str, and a long str
+    print("hello".hash() == "hello".hash())
+    print("".hash() == "".hash())
+    print("汉字".hash() == "汉字".hash())
+    let long = "x" * 5000
+    print(long.hash() == long.hash())
+
+    // a fresh equal string (concatenation) hashes the same as the cached one
+    print(("ko" + "ala").hash() == s.hash())
+
+    // dict keys: insert, then look up by a distinct-but-equal string instance
+    var d dict[str, int] = {:}
+    d["alpha"] = 1
+    d["beta"] = 2
+    print(d["al" + "pha"])
+    print(d["be" + "ta"])
+}
+
+// CHECK: true
+// CHECK-NEXT: true
+// CHECK-NEXT: true
+// CHECK-NEXT: true
+// CHECK-NEXT: true
+// CHECK-NEXT: true
+// CHECK-NEXT: 1
+// CHECK-NEXT: 2

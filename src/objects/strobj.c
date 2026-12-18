@@ -323,7 +323,13 @@ static TValue _str_ge(TValue *self, TValue *args, int nargs)
 static TValue _str_hash(TValue *self, TValue *args, int nargs)
 {
     StringObject *str = SELF_AS(str_type);
-    return int64_value(mem_hash(STR_BUF(str), (int)STR_LEN(str)));
+
+    /* cache the hash: a str is immutable, and hashcode == 0 means "not computed".
+     * Store hash + 1 so a genuine 0 hash is not mistaken for uncomputed; the
+     * value round-trips through hashcode - 1 (mem_hash returns unsigned int).
+     */
+    if (!str->hashcode) str->hashcode = mem_hash(STR_BUF(str), (int)STR_LEN(str)) + 1;
+    return int64_value(str->hashcode - 1);
 }
 
 static TValue _str_add(TValue *self, TValue *args, int nargs)
