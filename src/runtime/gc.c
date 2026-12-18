@@ -91,6 +91,11 @@ _Static_assert(sizeof(GCLarge) == 32, "GCLarge must be 32 bytes");
 /* keep at least this many bytes of empty spans mapped before madvise */
 #define GC_EMPTY_KEEP_MIN ((size_t)4 << 20)
 
+/* growth of the trigger over the live bytes, KOALA_GC_PERCENT; 100 = 2x live */
+#define GC_DEFAULT_PERCENT 100
+/* upper bound of KOALA_GC_PERCENT, keeps live * percent far from overflow */
+#define GC_MAX_PERCENT 10000
+
 /* every global of the collector */
 typedef struct _GCHeap {
     /* phase of the running collection, GC_DONE outside a collection */
@@ -125,9 +130,11 @@ typedef struct _GCHeap {
     /* upper bound of the heap in bytes, KOALA_GC_MAX, 1G by default */
     size_t max_size;
     /* an allocation collects when the heap would exceed this many bytes;
-     * reset after each collection to twice the live bytes, at most max_size
+     * reset after each collection to live * (1 + percent/100), at most max_size
      */
     size_t trigger;
+    /* growth of the trigger over the live bytes, KOALA_GC_PERCENT */
+    size_t percent;
     /* normal blocks allocated since the last collection, perm/root excluded;
      * freed ones are accounted by the sweep clearing this
      */
@@ -140,18 +147,21 @@ typedef struct _GCHeap {
     /* callbacks on free and on collect, e.g. the gc module's debug output */
     GCHooks hooks;
 
-    /* the GC thread: the only thread that collects */
+    /* the GC thread: collects when there is more than one P */
     pthread_t thread;
-    /* guards stats, hooks, requests, done, quit and the conds below */
+    /* guards stats, hooks, requests, done, quit and the conds below; the
+     * single-P path runs without it: the caller is the only thread
+     */
     pthread_mutex_t lock;
     /* signaled when a collection is requested or quit is set */
     pthread_cond_t cond;
     /* broadcast when a collection ends, wakes gc_collect callers */
     pthread_cond_t done_cond;
 
-    /* collection tickets: requests counts gc_collect calls, done is the
-     * last ticket served; one collection serves every request made before it
-     * started
+    /* collection tickets, multi-P path only: requests counts gc_collect
+     * calls, done is the last ticket served; one collection serves every
+     * request made before it started. The single-P path never touches them,
+     * so the GC thread never mistakes an inline collection for its own work
      */
     uint64_t requests;
     uint64_t done;
@@ -181,6 +191,7 @@ static GCHeap gc = {
     .perm_list = LIST_INIT(gc.perm_list),
     .root_list = LIST_INIT(gc.root_list),
     .max_size = GC_DEFAULT_MAX_SIZE,
+    .percent = GC_DEFAULT_PERCENT,
 };
 
 static const char *gc_state_names[] = {
@@ -654,7 +665,10 @@ static size_t gc_min_trigger(void)
     return min;
 }
 
-static size_t gc_do_collect(void)
+/* one collection: on the GC thread with the world stopped (several P),
+ * or on the calling thread which is the whole world (single P)
+ */
+static size_t _do_collect(void)
 {
     ASSERT(gc.state == GC_DONE);
     memset(&gc.stats.last, 0, sizeof(gc.stats.last));
@@ -664,24 +678,40 @@ static size_t gc_do_collect(void)
     gc_flush_mcaches();
     gc_switch(GC_MARK_ROOTS);
 
+    /* roots, scan and sweep timed separately, see issue-164 step 1 */
+    double roots_ms = 0;
+    double scan_ms = 0;
+    double sweep_ms = 0;
+    double t;
+
     while (gc.state != GC_DONE) {
         switch (gc.state) {
             case GC_MARK_ROOTS:
+                t = gc_now_ms();
                 gc_mark_roots();
+                roots_ms = gc_now_ms() - t;
                 gc_switch(GC_MARK);
                 break;
             case GC_MARK:
+                t = gc_now_ms();
                 gc_scan();
+                scan_ms = gc_now_ms() - t;
                 gc_switch(GC_SWEEP);
                 break;
             case GC_SWEEP:
+                t = gc_now_ms();
                 gc_sweep();
+                sweep_ms = gc_now_ms() - t;
                 gc_switch(GC_DONE);
                 break;
             default:
                 UNREACHABLE();
         }
     }
+
+    gc.stats.last.roots_ms = roots_ms;
+    gc.stats.last.scan_ms = scan_ms;
+    gc.stats.last.sweep_ms = sweep_ms;
 
 #ifndef NDEBUG
     /* the sweep returned every span, no P holds one any more */
@@ -693,9 +723,12 @@ static size_t gc_do_collect(void)
 
     gc.count = 0;
 
-    /* trigger = max(min_trigger, 2 * (alive + old)), min_trigger grows with P */
+    /* trigger = max(min_trigger, live * (1 + percent/100)), min_trigger grows
+     * with P; live/100 first keeps the product far from overflow
+     */
     size_t min_trigger = gc_min_trigger();
-    size_t next = (gc.stats.last.alive_size + gc.stats.last.old_size) * 2;
+    size_t live = gc.stats.last.alive_size + gc.stats.last.old_size;
+    size_t next = live + live / 100 * gc.percent;
     if (next < min_trigger) next = min_trigger;
     gc.trigger = next < gc.max_size ? next : gc.max_size;
 
@@ -710,6 +743,12 @@ static size_t gc_do_collect(void)
     gc.stats.collections++;
     gc.stats.collected += gc.stats.last.freed;
     gc.stats.collected_size += gc.stats.last.freed_size;
+
+    /* accumulate the timings over all collections */
+    gc.stats.elapsed_ms += gc.stats.last.elapsed_ms;
+    gc.stats.roots_ms += roots_ms;
+    gc.stats.scan_ms += scan_ms;
+    gc.stats.sweep_ms += sweep_ms;
 
     if (gc.hooks.on_collect) gc.hooks.on_collect(&gc.stats);
     return gc.stats.last.freed;
@@ -864,7 +903,7 @@ static void *gc_thread_main(void *arg)
         /* one mutator per P, each stops at its next safepoint */
         gc_stop_world();
         gc_wait_stopped(kl_p_count());
-        gc_do_collect();
+        _do_collect();
         gc_start_world();
 
         pthread_mutex_lock(&gc.lock);
@@ -877,6 +916,17 @@ static void *gc_thread_main(void *arg)
 
 size_t gc_collect(void)
 {
+    /* one P: M is one per P, so the caller is the only mutator, the whole
+     * world; collect on this thread, no tickets and no stop-the-world
+     * handshake. The GC thread stays idle in this mode: only the multi-P
+     * path below bumps gc.requests, its wake predicate. Concurrent calls
+     * from threads without a P are not supported here, see gc.h
+     */
+    if (kl_p_count() == 1) {
+        _do_collect();
+        return gc.stats.last.freed;
+    }
+
     pthread_mutex_lock(&gc.lock);
     uint64_t ticket = ++gc.requests;
     pthread_cond_signal(&gc.cond);
@@ -977,6 +1027,20 @@ void gc_init(void)
     const char *max = getenv("KOALA_GC_MAX");
     gc.max_size = max ? gc_parse_size(max) : GC_DEFAULT_MAX_SIZE;
     log_debug("gc: max size %zu bytes", gc.max_size);
+
+    /* trigger growth over the live bytes: 100 (default) = 2x live, like GOGC */
+    gc.percent = GC_DEFAULT_PERCENT;
+    const char *pct = getenv("KOALA_GC_PERCENT");
+    if (pct) {
+        char *end;
+        errno = 0;
+        unsigned long long n = strtoull(pct, &end, 10);
+        if (errno || end == pct || *end || n > GC_MAX_PERCENT) {
+            panic("gc: invalid KOALA_GC_PERCENT '%s'", pct);
+        }
+        gc.percent = (size_t)n;
+    }
+    log_debug("gc: percent %zu", gc.percent);
 
     gc.nr_normal = 0;
     gc.nr_perm = 0;

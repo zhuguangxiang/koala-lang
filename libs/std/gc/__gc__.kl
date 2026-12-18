@@ -29,7 +29,9 @@ pub func collect() int {}
 pub func get_count() (int, int, int) {}
 
 /// Return the statistics accumulated over all collections:
-/// `collections`, `collected` blocks and `collected_size` in a readable unit.
+/// `collections`, `collected` blocks, `collected_size` in a readable unit,
+/// and the summed timings in milliseconds: `elapsed_ms`, `roots_ms`,
+/// `scan_ms`, `sweep_ms`.
 @native
 pub func get_stats() dict[str, str] {}
 

@@ -69,9 +69,11 @@ static void gcmod_on_collect(const GCStats *stats)
     gcmod_format_size(used, sizeof(used), gc_used());
     fprintf(stderr,
             "gc: collection #%zu: scanned %zu, freed %zu (%s), alive %zu (%s), "
-            "old %zu, perm %zu, used %s, %.3f ms\n",
+            "old %zu, perm %zu, used %s, %.3f ms (roots %.3f, scan %.3f, sweep %.3f), "
+            "total %.3f ms\n",
             stats->collections, last->scanned, last->freed, freed, last->alive, alive, last->old,
-            gc_perm_count(), used, last->elapsed_ms);
+            gc_perm_count(), used, last->elapsed_ms, last->roots_ms, last->scan_ms,
+            last->sweep_ms, stats->elapsed_ms);
 }
 
 void gc_set_debug(int flags)
@@ -161,6 +163,20 @@ static TValue gcmod_get_stats(TValue *self, TValue *args, int nargs)
     if (is_error(&ret)) return ret;
     gcmod_format_size(buf, sizeof(buf), stats.collected_size);
     ret = gcmod_dict_set(&dict, "collected_size", buf);
+    if (is_error(&ret)) return ret;
+
+    /* cumulative timings over all collections, milliseconds */
+    snprintf(buf, sizeof(buf), "%.3f", stats.elapsed_ms);
+    ret = gcmod_dict_set(&dict, "elapsed_ms", buf);
+    if (is_error(&ret)) return ret;
+    snprintf(buf, sizeof(buf), "%.3f", stats.roots_ms);
+    ret = gcmod_dict_set(&dict, "roots_ms", buf);
+    if (is_error(&ret)) return ret;
+    snprintf(buf, sizeof(buf), "%.3f", stats.scan_ms);
+    ret = gcmod_dict_set(&dict, "scan_ms", buf);
+    if (is_error(&ret)) return ret;
+    snprintf(buf, sizeof(buf), "%.3f", stats.sweep_ms);
+    ret = gcmod_dict_set(&dict, "sweep_ms", buf);
     if (is_error(&ret)) return ret;
     return dict;
 }

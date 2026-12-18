@@ -322,7 +322,18 @@ static void test_max(void)
     test_cond("max: zero panics", aborted(run_with_max("0", 1)));
 }
 
-/* 20MB of garbage under a 16MB limit: allocation collects at the 8MB trigger */
+/* the thread that ran the last collection, set by the on_collect hook */
+static pthread_t collect_thread;
+
+static void hook_thread(const GCStats *stats)
+{
+    (void)stats;
+    collect_thread = pthread_self();
+}
+
+/* 20MB of garbage under a 16MB limit: allocation collects at the trigger,
+ * on the allocating thread (single P, issue-164 C)
+ */
 static int run_trigger(void)
 {
     fflush(stdout);
@@ -334,12 +345,16 @@ static int run_trigger(void)
         /* the fork inherited the parent's mcache; reset it, see run_with_max */
         gc_mcache_init(&procs[0].mc, 0);
         clear_roots();
+        GCHooks hooks = { .on_collect = hook_thread };
+        gc_set_hooks(&hooks);
+        collect_thread = 0;
         for (int i = 0; i < 20000; i++) gc_alloc_bytes(1024);
         GCStats stats;
         gc_get_stats(&stats);
         /* _exit: see run_with_max, the leak checker must not rewrite the code */
         int code = 1;
-        if (stats.collections >= 1 && gc_used() < (16u << 20)) code = 0;
+        if (stats.collections >= 1 && gc_used() < (16u << 20) &&
+            pthread_equal(collect_thread, pthread_self())) code = 0;
         _exit(code);
     }
     int status;
@@ -349,7 +364,7 @@ static int run_trigger(void)
 
 static void test_trigger(void)
 {
-    test_cond("trigger: allocation collects at the trigger, under the limit",
+    test_cond("trigger: allocation collects on the calling thread, under the limit",
               exited_ok(run_trigger()));
 }
 
@@ -365,15 +380,10 @@ static void test_fini(void)
     test_cond("fini: no memory left", gc_used() == 0);
 }
 
-/* the collection runs on the GC thread, gc_collect waits for it */
-static pthread_t collect_thread;
-
-static void hook_thread(const GCStats *stats)
-{
-    (void)stats;
-    collect_thread = pthread_self();
-}
-
+/* with one P the collection runs on the calling thread (issue-164 C);
+ * with several P it runs on the GC thread, covered by test_concurrent
+ * and test_safepoint
+ */
 static void test_thread(void)
 {
     clear_roots();
@@ -382,19 +392,31 @@ static void test_thread(void)
     new_node();
     size_t freed = gc_collect();
     gc_set_hooks(NULL);
-    test_cond("thread: collection runs on the GC thread",
-              !pthread_equal(collect_thread, pthread_self()));
+    test_cond("thread: single-P collection runs on the calling thread",
+              pthread_equal(collect_thread, pthread_self()));
     test_cond("thread: gc_collect returns once it is done", freed == 1);
 }
 
-/* several threads collect at once: requests are merged, every caller returns */
+/* several mutators collect at once: requests are merged on the GC thread,
+ * every caller returns. One P per collector, as in the runtime (M is one
+ * per P); a single-P collection runs on the caller instead, see test_thread
+ */
 #define NCOLLECTORS 4
 #define NROUNDS     200
 
+static pthread_barrier_t done_barrier;
+
 static void *collector(void *arg)
 {
-    (void)arg;
+    proc_id = (int)(intptr_t)arg;
     for (int i = 0; i < NROUNDS; i++) gc_collect();
+
+    /* finished: stay stopped at the barrier until every collector is done,
+     * the GC thread waits for nmutators stopped and a finished one counts
+     */
+    kl_enter_safepoint();
+    pthread_barrier_wait(&done_barrier);
+    kl_leave_safepoint();
     return NULL;
 }
 
@@ -464,14 +486,25 @@ static void test_concurrent(void)
     clear_roots();
     GCStats before;
     gc_get_stats(&before);
+    nmutators = NCOLLECTORS;
+    pthread_barrier_init(&done_barrier, NULL, NCOLLECTORS);
     pthread_t th[NCOLLECTORS];
-    for (int i = 0; i < NCOLLECTORS; i++) pthread_create(&th[i], NULL, collector, NULL);
+    for (int i = 0; i < NCOLLECTORS; i++) {
+        pthread_create(&th[i], NULL, collector, (void *)(intptr_t)i);
+    }
     for (int i = 0; i < NCOLLECTORS; i++) pthread_join(th[i], NULL);
+    pthread_barrier_destroy(&done_barrier);
+    nmutators = 1;
     GCStats after;
     gc_get_stats(&after);
     size_t runs = after.collections - before.collections;
     test_cond("concurrent: every caller returns", runs > 0);
-    test_cond("concurrent: requests are merged", runs <= NCOLLECTORS * NROUNDS);
+
+    /* merging is guaranteed, not just likely: the first collection needs
+     * all NCOLLECTORS stopped, and a collector stops only after taking its
+     * ticket, so at least one collection serves several tickets at once
+     */
+    test_cond("concurrent: requests are merged", runs < NCOLLECTORS * NROUNDS);
 }
 
 /* ---------- safepoints: other threads stop at their polls ---------- */

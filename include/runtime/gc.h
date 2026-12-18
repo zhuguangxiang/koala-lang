@@ -35,7 +35,10 @@ static inline void gc_mcache_init(MCache *mc, int id)
     memset(mc, 0, sizeof(*mc));
 }
 
-/* max memory is KOALA_GC_MAX (e.g. 512M, 2G), 1G by default; exceeding it panics */
+/* max memory is KOALA_GC_MAX (e.g. 512M, 2G), 1G by default; exceeding it panics.
+ * The next trigger is live * (1 + KOALA_GC_PERCENT/100), percent 100 by default
+ * (2x live, like GOGC), 0..10000
+ */
 void gc_init(void);
 void gc_fini(void);
 
@@ -76,8 +79,11 @@ void gc_mark_value(TValue *val);
 /* mark call frames, VM stack and shadow stack of a G */
 void gc_mark_stack(KoalaState *ks);
 
-/* Full collection by the GC thread: stops every mutator at its next safepoint,
- * the caller too, and returns the number of freed blocks
+/* Full collection, returns the number of freed blocks. With one P the caller
+ * is the only mutator (M is one per P) and collects on its own thread; this
+ * mode does not support concurrent calls from threads without a P. Otherwise
+ * the GC thread collects, stopping every mutator at its next safepoint, the
+ * caller too
  */
 size_t gc_collect(void);
 
@@ -101,6 +107,10 @@ typedef struct _GCCycleStats {
     size_t old;
     size_t old_size;
     double elapsed_ms;
+    /* phases split out of elapsed_ms: mark roots, scan, sweep */
+    double roots_ms;
+    double scan_ms;
+    double sweep_ms;
 } GCCycleStats;
 
 /* accumulated over all collections, and the last one */
@@ -108,6 +118,11 @@ typedef struct _GCStats {
     size_t collections;
     size_t collected;
     size_t collected_size;
+    /* sums of the per-cycle timings over all collections */
+    double elapsed_ms;
+    double roots_ms;
+    double scan_ms;
+    double sweep_ms;
     GCCycleStats last;
 } GCStats;
 
@@ -118,7 +133,11 @@ void gc_get_stats(GCStats *stats);
 #define GC_KIND_VALUES 2 /* TValue array, each value is marked */
 #define GC_KIND_BYTES  3 /* byte array, no references */
 
-/* observers, called by the collector; NULL members are skipped */
+/* observers, called by the collector; NULL members are skipped. They run
+ * on the collecting thread (the caller with one P, the GC thread otherwise)
+ * and must not allocate GC memory: an allocation past the trigger would
+ * collect recursively from inside the hook
+ */
 typedef struct _GCHooks {
     /* a block is about to be freed by a collection */
     void (*on_free)(void *ptr, int kind, size_t size);
