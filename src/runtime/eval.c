@@ -4,10 +4,10 @@
  */
 
 #include <math.h>
+#include "abstract.h"
 #include "jit/jit.h"
 #include "opcode_only.h"
 #include "safepoint.h"
-#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -61,8 +61,11 @@ static pthread_mutex_t jit_lock = PTHREAD_MUTEX_INITIALIZER;
 static inline void jit_count_call(CodeObject *co)
 {
     if (__atomic_load_n(&co->jit_tried, __ATOMIC_ACQUIRE)) return;
+
     if (__atomic_add_fetch(&co->jit_hotness, 1, __ATOMIC_RELAXED) < kl_jit_threshold()) return;
+
     pthread_mutex_lock(&jit_lock);
+
     /* another thread may have compiled it meanwhile */
     if (!co->jit_tried) {
         JitEntry *e = kl_jit_compile(co);
@@ -70,7 +73,53 @@ static inline void jit_count_call(CodeObject *co)
         __atomic_store_n(&co->jit, e, __ATOMIC_RELEASE);
         __atomic_store_n(&co->jit_tried, 1, __ATOMIC_RELEASE);
     }
+
     pthread_mutex_unlock(&jit_lock);
+}
+
+/* A taken backward jump (or self tail call) in the interpreter (DESIGN §17): a
+ * hotness event with the same counter and threshold as a call, so the edge that
+ * reaches the threshold compiles the code and enters it right away. Returns the
+ * OSR stub for the absolute pc when the code is compiled and has one. The frame
+ * is already linked (ks->cf == cf) and memory holds the full register state, so
+ * the stub can take over with no state conversion. The parameter registers are
+ * checked like a call entry (jit_params_ok): a frame kept in the interpreter for
+ * a bad argument tag does not enter native code at a back edge either.
+ * KOALA_JIT_OSR=0 skips the whole back-edge path: the edge neither counts toward
+ * hotness nor enters a stub.
+ */
+static inline JitFunc jit_try_osr(CallFrame *cf, uint32_t pc)
+{
+    if (!kl_jit_osr_enabled()) return NULL;
+
+    CodeObject *co = cf->code;
+    jit_count_call(co);
+
+    JitEntry *e = __atomic_load_n(&co->jit, __ATOMIC_ACQUIRE);
+    if (!e || !e->osr_n) return NULL;
+
+    /* parameter registers: the declared params plus a method's implicit self */
+    int nparams = co->cs.nargs;
+    if (co->flags & CODE_FLAG_METH) nparams++;
+    if (nparams > cf->nlocals) nparams = cf->nlocals;
+    if (!jit_params_ok(cf->locals, nparams)) return NULL;
+
+    return kl_jit_osr_find(e, pc);
+}
+
+/* OSR: run the rest of the frame natively from the back-edge stub. There is no
+ * deopt: once native, always native for this frame. The stub polls and publishes
+ * ks->stack_top itself (as kl_call_code's native call does); helpers record
+ * cf->pc and the traceback entry before returning TAG_ERROR, so the caller only
+ * returns *out.
+ */
+static inline void jit_osr_enter(KoalaState *ks, CallFrame *cf, JitFunc stub, TValue *out,
+                                 uint32_t pc)
+{
+    kl_jit_osr_entered(cf->code, pc);
+    stub(cf->locals, out, ks);
+    ks->stack_top = cf->locals + cf->nlocals;
+    if (out->tag == JIT_TAG_TAILCALL) kl_jit_tail_continue(out);
 }
 
 TValue do_print(TValue *args, int nargs);
@@ -137,11 +186,16 @@ TValue do_print(TValue *args, int nargs);
 
 #endif
 
-/* a backward jump is a loop back edge: a safepoint */
+/* a backward jump is a loop back edge: a safepoint, and (once the code is hot)
+ * an OSR entry into native code at the loop head pc now points to (DESIGN §17)
+ */
 #define JUMP_TO(off) \
     do { \
         pc += (off); \
-        if ((off) < 0) kl_safepoint_poll(); \
+        if ((off) < 0) { \
+            kl_safepoint_poll(); \
+            if (jit_on && (osr_stub = jit_try_osr(cf, (uint32_t)(pc - codes)))) goto osr_entry; \
+        } \
     } while (0)
 
 // clang-format off
@@ -178,6 +232,8 @@ local_tailcall:
 #endif
 
     TValue result = nil_value;
+    JitFunc osr_stub = NULL;             /* OSR stub entered from a loop back edge */
+    const int jit_on = kl_jit_enabled(); /* gates OSR dispatch on back edges */
     register uint32_t inst;
     register OpCode op;
     register int rd, rs, rt, imm, idx, off;
@@ -219,8 +275,16 @@ error:
     /* log traceback info */
     trace_here(cf);
     result = error_value;
+    goto done;
 
-/* finish the loop as we have an error. */
+/* OSR: the frame entered native code at a back edge and ran to the end. A
+ * JIT_TAG_TAILCALL request was continued by jit_osr_enter; an error was
+ * already traced by the helper that raised it.
+ */
+osr_entry:
+    jit_osr_enter(ks, cf, osr_stub, &result, (uint32_t)(pc - codes));
+
+/* leave the frame: an interpreter error, or OSR ran the frame to its end. */
 done:
     /* pop frame */
     ks->cf = cf->back;

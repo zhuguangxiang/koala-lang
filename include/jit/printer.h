@@ -27,10 +27,11 @@ extern "C" {
  *   code     - emitted machine code buffer
  *   code_len - total emitted bytes
  *   err_off  - native offset of the error epilogue (end of the body)
+ *   osr_off  - native offset of the OSR stubs (end of the error epilogue)
  */
 void jit_print_code(const char *name, const uint32_t *insns, int n,
                     const size_t *pc_map, const uint8_t *code, size_t code_len,
-                    size_t err_off, FILE *fp);
+                    size_t err_off, size_t osr_off, FILE *fp);
 
 /*
  * One-line bail/skip report for a function that was NOT compiled.

@@ -1,0 +1,89 @@
+// RUN: koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT_THRESHOLD=1 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT_THRESHOLD=1 KOALA_JIT_CHECK_CACHE=1 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT_THRESHOLD=1 KOALA_JIT_WB=wt koala %s ++ --no-inline 2>&1 | filecheck %s
+// Constant power-of-two divisors are strength-reduced to shifts / masks in the
+// JIT (emit_div_rrimm). Results must match the interpreter bit-for-bit:
+// truncation toward zero, INT64_MIN exactness, unsigned wrap. Non-power-of-two
+// and negative divisors keep idiv and are checked here too.
+
+func sdiv2(x int) int { return x / 2 }
+func smod2(x int) int { return x % 2 }
+func sdiv8(x int) int { return x / 8 }
+func smod8(x int) int { return x % 8 }
+func sdiv128(x int) int { return x / 128 }
+func smod128(x int) int { return x % 128 }
+func sdiv1(x int) int { return x / 1 }
+func smod1(x int) int { return x % 1 }
+func sdiv3(x int) int { return x / 3 }
+func smod3(x int) int { return x % 3 }
+func sdivn2(x int) int { return x / -2 }
+func smodn2(x int) int { return x % -2 }
+func udiv2(x uint) uint { return x / 2 }
+func umod2(x uint) uint { return x % 2 }
+func udiv128(x uint) uint { return x / 128 }
+func umod128(x uint) uint { return x % 128 }
+func umod1(x uint) uint { return x % 1 }
+
+func main() {
+    let min = -9223372036854775807 - 1
+    let max = 9223372036854775807
+    let umax = 18446744073709551615
+    let ubig = 9223372036854775808
+
+    print(sdiv2(7), sdiv2(-7))
+    print(sdiv2(min), sdiv2(max))
+    print(smod2(7), smod2(-7))
+    print(smod2(min), smod2(max))
+
+    print(sdiv8(7), sdiv8(-7))
+    print(sdiv8(100), sdiv8(-100))
+    print(smod8(7), smod8(-7))
+    print(smod8(100), smod8(-100))
+
+    print(sdiv128(1000), sdiv128(-1000))
+    print(sdiv128(min), smod128(min))
+    print(smod128(1000), smod128(-1000))
+
+    print(sdiv1(7), sdiv1(-7))
+    print(sdiv1(min), smod1(min))
+    print(smod1(7), smod1(-7))
+
+    print(sdiv3(7), sdiv3(-7))
+    print(smod3(7), smod3(-7))
+    print(sdivn2(7), sdivn2(-7))
+    print(smodn2(7), smodn2(-7))
+
+    print(udiv2(7), udiv2(umax))
+    print(udiv2(ubig), umod2(umax))
+    print(umod2(7), umod2(ubig))
+    print(udiv128(1000), udiv128(umax))
+    print(umod128(1000), umod128(umax))
+    print(umod1(7), umod1(umax))
+}
+
+// CHECK: 3 -3
+// CHECK-NEXT: -4611686018427387904 4611686018427387903
+// CHECK-NEXT: 1 -1
+// CHECK-NEXT: 0 1
+// CHECK-NEXT: 0 0
+// CHECK-NEXT: 12 -12
+// CHECK-NEXT: 7 -7
+// CHECK-NEXT: 4 -4
+// CHECK-NEXT: 7 -7
+// CHECK-NEXT: -72057594037927936 0
+// CHECK-NEXT: 104 -104
+// CHECK-NEXT: 7 -7
+// CHECK-NEXT: -9223372036854775808 0
+// CHECK-NEXT: 0 0
+// CHECK-NEXT: 2 -2
+// CHECK-NEXT: 1 -1
+// CHECK-NEXT: -3 3
+// CHECK-NEXT: 1 -1
+// CHECK-NEXT: 3 9223372036854775807
+// CHECK-NEXT: 4611686018427387904 1
+// CHECK-NEXT: 1 0
+// CHECK-NEXT: 7 144115188075855871
+// CHECK-NEXT: 104 127
+// CHECK-NEXT: 0 0

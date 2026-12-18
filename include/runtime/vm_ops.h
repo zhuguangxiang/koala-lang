@@ -531,6 +531,7 @@ TARGET(OP_TAIL_CALL) {
     if (flg == 0) {
         // self: the arguments are already in the parameters
         pc = codes + code->cs.start_pc;
+        if (jit_on && (osr_stub = jit_try_osr(cf, (uint32_t)code->cs.start_pc))) goto osr_entry;
         goto main_loop;
     }
 

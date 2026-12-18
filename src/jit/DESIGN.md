@@ -54,7 +54,7 @@ koala/wombat 是真实动物，Drop Bear/Yowie/Bunyip 是传说神兽——JIT �
 - 闭包捕获以外的高级特性（接口/寄存器调用、方法、非自调用尾调用已在阶段 1
   支持，见 §5.3）。
 - 对象 / 字符串等非数值运算（int64/uint64/窄整型/float64/bool 已覆盖，见 §5.4、§5.5）。
-- 跨 GC 点的寄存器分配、去优化（deopt）与 OSR（写回寄存器缓存见 §15）。
+- 跨 GC 点的寄存器分配与去优化（deopt）（写回寄存器缓存见 §15，OSR 见 §17）。
 - 跨函数内联、类型特化推测。
 
 遇到上述任何情况，JIT **在编译期整体放弃**（bail-out），该函数永久走解释器，
@@ -191,7 +191,7 @@ ret
 | `OP_LOAD_INT_IMM` | rd = imm，tag=ti | `mov [rd.tag],ti; mov [rd.val],imm` |
 | `OP_INT_ADD/SUB/AND/OR/XOR`(+`_IMM`) | rd = rs OP rt/imm | `mov rax,[rs.val]; <alu> rax,[rt.val]/imm; mov [rd.val],rax` |
 | `OP_INT_MUL`(+`_IMM`) | rd = rs * rt/imm | `imul rax,[rt.val]` 或 `imul rax,rcx` |
-| `OP_INT_DIV/MOD`(+`_IMM`) | rd = rs / 或 % rt/imm（有符号） | `rcx=[rt.val]`；`rcx==0` → `kl_jit_raise_at(DIV_ZERO)` + 错误尾声；`rcx==-1` → 商 `neg rax`（INT64_MIN 回绕）、余 0（`idiv` 会 #DE）；否则 `cqo; idiv rcx`。`_IMM` 形式 imm 为 0/-1 时 bail（isel 不会产生） |
+| `OP_INT_DIV/MOD`(+`_IMM`) | rd = rs / 或 % rt/imm（有符号） | `rcx=[rt.val]`；`rcx==0` → `kl_jit_raise_at(DIV_ZERO)` + 错误尾声；`rcx==-1` → 商 `neg rax`（INT64_MIN 回绕）、余 0（`idiv` 会 #DE）；否则 `cqo; idiv rcx`。`_IMM` 形式 imm 为 0/-1 时 bail（isel 不会产生）；**正的 2 的幂常量强度削减**（§15.8 idiv 主导基准的优化）：unsigned 商 `shr`、余 `and (d-1)`；signed 商 `(x + ((x>>63) & (d-1))) >> k`（bias 向零取整）、余 `x - ((x+bias) & -d)`，bias 不溢出、INT64_MIN 精确；负常量与非 2 的幂仍走 `idiv`/`div`。见 `test_jit_div_imm_pow2.kl` |
 | `OP_INT_SHL_IMM/SHR_IMM` | rd = rs << / >> imm | `shl/sar rax,imm8`（SHR 用算术右移，与 int64 `>>` 一致） |
 | `OP_INT_NEG/NOT` | rd = -rs / ~rs | `neg/not rax`；NEG 恒写 INT64，NOT 源 tag 为 UINT64 时写 UINT64、否则 INT64（同解释器） |
 | `OP_INT_EQ/NE/LT/LE/GT/GE`(+`_IMM`) | rd = (rs CC rt/imm) → bool | `cmp; setcc al; movzx rax,al; mov [rd.val],rax; tag=BOOL` |
@@ -486,15 +486,17 @@ if (co->jit && jit_params_ok(cf->locals, nargs)) {
   取其 module），翻译中遇到任何非白名单 opcode 立即 `failed=1` 放弃。阶段 1 后
   `test/test-run` + `bench` 的 4474 个函数全部可编译（`KOALA_JIT_STATS`，§11）。
 - 阈值默认 1（首次调用即编译并在该次调用启用），可用环境变量调整。
-- 没有 OSR 时阈值只能是 1：只调用一次、里面跑热循环的函数（`main`）只有在第一次调用
-  时编译才能用上 JIT。计划中的 OSR 与回边计数见 §17。
+- 回边（被采纳的后向跳转）与自尾调用同样计入热度，解释器帧在回边处通过 OSR 进入原生
+  代码（§17），因此提高阈值不会丢掉「只调用一次、里面跑热循环」的函数（`main`）。
+  默认值仍为 1，改默认值需 bench 扫描（§17.5）。
 
 ## 8. 内存管理（W^X）
 
 阶段 3 起代码放在共享的分块代码区（§16）：函数按 16 字节对齐顺序分配进 chunk，
 写入时只把涉及的页翻成 RW，`memcpy` 后翻回 RX，任何时刻没有页同时可写可执行。
-`JitEntry` 的 `mem`/`mem_size` 记录代码在 arena 中的起点与长度；代码进程级存续、
-不回收，`kl_jit_free` 只释放 `JitEntry`（与 v1 一样，`CodeObject` 不会被卸载）。
+`JitEntry.fn` 是代码在 arena 中的起点，`osr[]` 记录各 OSR 桩相对 `fn` 的偏移（§17）；
+代码进程级存续、不回收，`kl_jit_free` 只释放 `JitEntry`（含柔性数组 `osr[]`；与 v1 一样，
+`CodeObject` 不会被卸载）。
 
 ## 9. 正确性保证
 
@@ -561,7 +563,8 @@ opcode**，仅 3 个例外：
 | 变量 | 作用 | 默认 |
 | --- | --- | --- |
 | `KOALA_JIT=0` | 关闭 JIT（全部走解释器），等同 `koala --no-jit` | 开启 |
-| `KOALA_JIT_THRESHOLD=<n>` | 热度阈值，调用 n 次后编译 | 1 |
+| `KOALA_JIT_THRESHOLD=<n>` | 热度阈值，调用 / 被采纳的后向跳转 / 自尾调用合计达到 n 次后编译（§17） | 1 |
+| `KOALA_JIT_OSR=0` | 关闭回边整条路径（回边不计热度、不进桩；调用入口热度不受影响，§17） | 开启 |
 | `KOALA_JIT_TRACE=1` | 开启 trace（见下）：编译成功打印 IR 风格 dump，编译失败/跳过打印 bail 原因 | 关闭 |
 | `KOALA_JIT_STATS=1` | 进程退出时打印 `[jit stats] compiled N, not compiled M` 及按原因（`op NAME`、`op call flg=N` 等）排序的 bail 计数，以及 `[jit stats] code B bytes, P pages, C chunks`（§16） | 关闭 |
 | `KOALA_JIT_REGCACHE=0` | 关闭寄存器缓存，回到 v1 逐条读写内存（§15.0） | 开启 |
@@ -1145,7 +1148,9 @@ JIT→JIT 直调看到的帧，都是在调用点或出口写回之后的帧。
   全 clean，所以汇合后 pc 0 入口全 clean，每次 `jmp pc0` 前都要写回全部 dirty slot，和写穿等价。
 - **fib / ack / tak**：调用密集，调用点前要全部写回，和写穿等价。
 - **`idiv` 主导的基准**（test_arith / test_uint_arith / test_logic_chain）：`idiv` 要 15–40
-  周期，省掉的 store 占比很小。
+  周期，省掉的 store 占比很小。正的 2 的幂常量除数已在 `emit_div_rrimm` 强度削减为
+  移位 / 掩码（§5.2），同会话 JIT 内 A/B（常量除数 vs 寄存器除数）：test_arith
+  498 → 251 ms、test_logic_chain 455 → 234 ms（≈2×）；非 2 的幂与负常量仍走 `idiv`。
 
 ### 15.9 实现记录（`src/jit/jit.c`）
 
@@ -1291,9 +1296,11 @@ chunk）。全量 lit 在 `KOALA_JIT_CODE_CHUNK=4096 KOALA_JIT_THRESHOLD=1` 下�
 变异（全部使测试失败）：不翻回 RX、只翻最后一页、起点向下对齐（覆盖前一个函数的错误
 尾声）、`used` 不前进、不换新 chunk、超大函数不独占 chunk、页上界向下取整。
 
-## 17. 计划：OSR（栈上替换）与回边计数
+## 17. 阶段 3：OSR（栈上替换）与回边计数
 
-> 状态：**设计稿，待实现**。目标是把编译阈值从 1 提高，同时不丢掉热循环。
+> 状态：**已实现**（`include/jit/jit.h`、`src/jit/jit.c`、`src/runtime/eval.c`、
+> `include/runtime/vm_ops.h`，测试 `test/test-run/test_jit_osr.kl`）。目标是能把编译阈值
+> 从 1 提高而不丢掉热循环；默认阈值仍为 1，扫描阈值是后续 bench 工作（§17.5）。
 
 ### 17.1 问题：没有 OSR，阈值只能是 1
 
@@ -1313,42 +1320,49 @@ chunk）。全量 lit 在 `KOALA_JIT_CODE_CHUNK=4096 KOALA_JIT_THRESHOLD=1` 下�
 
 ### 17.2 方案：热度 = 调用 + 回边；回边处 OSR 进入原生代码
 
-**热度计数**（`CodeObject.jit_hotness`，单个计数器）：
+**热度计数**（`CodeObject.jit_hotness`，单个计数器，复用 `jit_count_call` / `jit_tried` /
+阈值 / `co->jit`）：
 
-- 每次调用 +1（`kl_call_code`，现状）。
-- 解释器每次**向后跳转**（`off < 0`，所有跳转类指令：`jmp`、融合比较跳转、
-  `jmp_true/false`、`jmp_ref_*_null`）+1。改成统一的 `JUMP(off)` 宏，宏内
-  `if (off < 0) { 计数; 若已编译则尝试 OSR }`，只在被采纳的后向跳转上多一次比较。
-- 解释器的**自尾调用**（`local_tailcall`）也算一次回边，目标 pc 0。
-- 达到阈值（`KOALA_JIT_THRESHOLD`，默认值实现后实测再定，候选 100–1000）就编译，
-  `jit_tried` 闩锁不变。
+- 每次调用 +1（`kl_call_code`）。
+- 解释器每次**被采纳的后向跳转**（`off < 0`）在 poll 之后 +1：所有跳转类指令共用
+  `JUMP_TO(off)` 宏（`eval.c`），31 个调用点不改。
+- 解释器的**自尾调用**（`OP_TAIL_CALL flg=0`）同样 +1，回边目标 pc 0。
+- 计数达到阈值（`KOALA_JIT_THRESHOLD`）就编译（`jit_tried` 闩锁不变）；达到阈值的那一次
+  事件在编译返回后**立即**查桩表，命中就直接进入原生代码，不必等下一次事件。
 
-**OSR 入口**：编译时为每个**回边目标**（第 0 遍已收集的 `backs`）在函数末尾额外发一段桩：
-
-```
-osr_T:  序言（与正常入口相同：push rbp/rbx，保存 out/ks，rbx = regs）
-        按 rc_in[T].valid 从内存装载寄存器缓存副本（§15，与入口预装同一函数）
-        jmp pc_map[T]
-```
-
-`JitEntry` 新增 `osr[] = {pc, 桩偏移}` 表，按 pc 排序，二分查找。
-目标为 pc 0（自尾调用）时直接用正常入口 `fn`。
-
-**解释器侧**（`_eval_frame`，帧此时已链接 `ks->cf = cf`）：
+**OSR 入口**：编译时为每个**回边目标**（第 0 遍已收集的 `j.backs`）在函数末尾发一段桩
+（§17.4）。入口是两处，都由帧级 `jit_on = kl_jit_enabled()` 门控（`KOALA_JIT=0` 时只剩
+一次寄存器内分支，不碰热度计数）：
 
 ```c
-/* 后向跳转之后，pc 指向循环头 T */
-if (co->jit && (stub = jit_osr_lookup(co->jit, T)) && jit_params_ok(regs, nparams)) {
-    stub(regs, &result, ks);
-    ks->stack_top = cf->locals + cf->nlocals;   /* 同 kl_call_code */
-    if (result.tag == JIT_TAG_TAILCALL) kl_jit_tail_continue(&result);
-    goto done;      /* 不走 error:，原生代码已经记过 traceback */
-}
+/* JUMP_TO 的后向跳转：pc 已指向循环头 T */
+if (jit_on && (osr_stub = jit_try_osr(cf, (uint32_t)(pc - codes)))) goto osr_entry;
+
+/* OP_TAIL_CALL flg=0（自尾调用）：先把 pc 置到循环头，命中进桩、未命中回 main_loop */
+pc = codes + code->cs.start_pc;
+if (jit_on && (osr_stub = jit_try_osr(cf, (uint32_t)code->cs.start_pc))) goto osr_entry;
+goto main_loop;
+```
+
+两条路径各自恰好 poll 一次：命中时桩自带 poll（§17.4），未命中时 `main_loop` 入口 poll。
+且都在 `goto osr_entry` 前把 `pc` 置到目标，故 `osr_entry` 处 `pc - codes` 统一就是目标 pc。
+
+**OSR 执行**（`osr_entry:`，在 `done:` 之前；`error:` 显式 `goto done`，不能落进来）：
+
+```c
+osr_entry:
+    jit_osr_enter(ks, cf, osr_stub, &result, (uint32_t)(pc - codes));
+    /* stub(cf->locals, &result, ks); ks->stack_top = cf->locals + cf->nlocals;
+       若 result.tag == JIT_TAG_TAILCALL 则 kl_jit_tail_continue(&result) */
+done:
+    ks->cf = cf->back;
+    return result;
 ```
 
 原生代码一直跑到函数返回，把结果写到 `result`，解释器直接以这个结果结束本帧，和
-`OP_RET` 的效果一样。**没有反向切换（deopt）**：一旦进入原生代码，就不会再回到这一帧
-的解释器。
+`OP_RET` 的效果一样。**不走 `error:`**：原生代码里的 helper 已经记过 `cf->pc` 与 traceback，
+再走一次会重复记录。**没有反向切换（deopt）**：一旦进入原生代码，就不会再回到这一帧的
+解释器。
 
 ### 17.3 为什么在 v1 里 OSR 很简单（不变量保持）
 
@@ -1367,31 +1381,72 @@ if (co->jit && (stub = jit_osr_lookup(co->jit, T)) && jit_params_ok(regs, nparam
 
 所以 OSR 不需要状态转换表、stack map 或 deopt，GC 枚举也不受影响（帧和 VM 栈不变）。
 
-### 17.4 预期收益
+### 17.4 实现（`jit.c` / `eval.c`）
+
+- **`JitEntry`**（`jit.h`）：`{ JitFunc fn; size_t osr_n; JitOsr osr[]; }`，`JitOsr` 是
+  `{ uint32_t pc, off; }` 柔性数组，`JitEntry` 与表一次 `calloc`；`mem` 删除（与 `fn` 相同），
+  `mem_size` 换成 `osr_n`。`CallFrame`、`CodeObject`、`JitCtx` 不变（没有需要失效的缓存）。
+- **`JitOsr.pc` 是绝对 pc**（`code->cs.start_pc + 相对`），与解释器的 `pc - codes` 直接可比；
+  `off` 是相对 `fn` 的偏移。`kl_jit_osr_find(e, pc)` 二分查找，返回 `(char *)e->fn + off`，
+  偏移布局的知识留在 `jit.c`。
+- **桩**（`emit_osr_stubs`，跟在错误尾声之后）：把 `j.backs`（(target, source) 对，偶数项是
+  目标）就地压缩出去重目标、按 pc 插入排序；每个目标发
+  `prologue → emit_poll → rc_emit_osr_load(j, t) → jmp pc_map[t]`。跳转用
+  `emit_jmp_rel32` + 现有 fixup 回填循环，不用 `emit_jump`（它会带 rc_edge / flush / poll
+  副作用，而桩不是回边）。pc 0 的自尾调用目标同样有桩，不需要特判。
+- **pass 0 收集解耦**：回边记录改由独立的 `j.collect_backs` 开关（`emit_jump` 里
+  `target_pc <= cur_pc` 时记 (target, source) 对），第 0 遍恒置 1、之后清 0；操作数投票仍由
+  `j.rc_collect = jit_regcache()` 控制。这样关缓存（`KOALA_JIT_REGCACHE=0`）时 `j.backs`
+  依然完整、桩表不空（OSR 不静默失效），而投票只在开缓存时收集（`rc_select` 用 backs 算循环深度）。
+- **`rc_emit_osr_load(j, t)`**（把寄存器缓存装成 `rc_in[t]`，即 t 的编译期入口状态）：清 `rc_valid`/`rc_dirty`，复制 `rc_in[t].tag`，只对
+  `rc_in[t].valid & RC_ALL` 的 slot 调 `rc_get`（只发 `mov`/`movsd` 装载，不做自检）。
+- **实参守卫**：`jit_try_osr` 在查桩之前对参数寄存器做 `jit_params_ok`（与调用入口同一个
+  检查）。参数个数 = `cs.nargs`（声明的参数个数，不含方法的隐式 self）+ 方法标志带来的
+  self，并钳到 `cf->nlocals`。这样因为实参 tag 异常而被挡在解释器里的帧，在回边上同样不会
+  进入原生代码。⚠️ 目前只有方法在加载时设置 `cs.nargs`（`load_module.c` 的 class 循环），
+  自由函数恒为 0，所以自由函数的守卫实际检查 0 个槽；给自由函数补赋值的方案已撤回，见
+  `issues/issue-159.md`。其余寄存器由同一份字节码写入，静态类型与编译期一致，不需要逐个检查。
+- **trace / stats**：`kl_jit_osr_entered(code, pc)` 在 `jit_osr_enter` 进桩前调用，
+  `KOALA_JIT_TRACE=1` 打印**实际进入**的 `[jit] osr @f pc=T`（T 是绝对 pc），
+  `KOALA_JIT_STATS=1` 原子累加并在退出时打印 `[jit stats] osr entered N`；两者都关时无开销。
+  桩的偏移/反汇编由 printer 的 `osr_off` 段给出（`jit_print_code` 在错误尾声后单独 dump
+  `;; osr entry stubs:`），不再在编译期逐桩打印。`KOALA_JIT_OSR=0` 时回边整条路径关闭：
+  `jit_try_osr` 在计数前就返回 NULL，回边不计热度、不进桩（调用入口热度不受影响）。
+
+### 17.5 阈值与收益
 
 - loop-sum / test_float_arith 在阈值 100 下仍是 ~58ms（循环 100 次后 OSR 进入）。
 - 短程序：只编译真正热的函数，test_int_mix 16.8 → ~14.8ms，代码页更少。
 - fib / tak / ack 这类调用密集的程序：前 N 次调用走解释器，之后一样，差别可以忽略。
-- 解释器（`KOALA_JIT=0`）的开销：每个被采纳的后向跳转多一次比较、计数加一，预计 <1%，
-  实现后用 `KOALA_JIT=0` 的 bench 验证。
+- 解释器（`KOALA_JIT=0`）的开销：入口由帧级 `jit_on` 门控，JIT 关闭时每个被采纳的后向跳转
+  只剩一次寄存器内分支，不再调用 `jit_try_osr`、不碰热度计数。（早期无条件版本曾实测 A/B：
+  loop-sum +0.9%、test_float_arith +1.1%、fib 0%；门控把这部分开销进一步降为一次分支。）
+- **默认阈值仍为 1**：现有 lit RUN 与 §17.1 的数据都按阈值 1 校准；提高默认值（候选 100–1000）
+  是后续 bench 扫描（一个常量，`jit.c` 的 `kl_jit_threshold` 默认值）再定的独立改动。
 
-### 17.5 测试与证明义务
+### 17.6 测试与证明义务
 
-- `test/test-run/test_jit_osr.kl`，在默认阈值下运行，并与 `KOALA_JIT=0`、阈值 1 对比
-  输出：`main` 中的 int / float 循环（寄存器缓存副本在循环头有效）、嵌套循环（先从
-  内层头进入）、`while` 条件在底部的循环（后向条件跳转）、OSR 之后循环中抛错（traceback
-  只记一次、与解释器一致）、自尾调用函数只调用一次、OSR 之后发生尾调用（`TAILCALL`）。
-- trace 新增 `[jit] osr @f pc=T`，测试断言确实发生了 OSR；`KOALA_JIT_STATS` 增加
-  OSR 次数。
-- 全量 lit 在 `KOALA_JIT_CHECK_CACHE=1` + 默认阈值下跑：桩少装一个副本会当场 `ud2`。
-- 变异：桩不装副本、跳到错误的 `pc_map`、OSR 后不复位 `stack_top`、出错后走 `error:`
-  （重复 traceback）、不处理 `TAILCALL`、回边不计数（性能测试 / trace 断言失败）。
-- 测试里已有的 `KOALA_JIT_THRESHOLD=1` RUN 保留原义（首次调用即编译）。
+`test/test-run/test_jit_osr.kl`，十一条 RUN：默认 JIT、`KOALA_JIT=0`、阈值 100、阈值 100 +
+`KOALA_JIT_CHECK_CACHE=1`、阈值 100 + `KOALA_JIT_WB=wt`、阈值 100 + `KOALA_JIT_REGCACHE=0`、
+阈值 1 + 自检、阈值 100 + `KOALA_JIT_OSR=0`、阈值 100 + `KOALA_JIT_TRACE=1`（前缀 `TRACE`）、
+阈值 100 + `KOALA_JIT_STATS=1`（前缀 `STATS`，断言桩被解释器帧真正进入）、阈值 100 +
+`KOALA_JIT_OSR=0 KOALA_JIT_STATS=1`（前缀 `OSROFF`），前八条输出完全一致。
+覆盖：
 
-### 17.6 落地步骤
+- 单循环（阈值 100 时第 100 条回边编译并进入它的桩）、嵌套循环（两个循环头各一个桩）；
+- int + float 局部量跨回边（GPR + XMM 预装）；
+- OSR 之后帧内发生尾调用（`jit_osr_enter` 处理 `JIT_TAG_TAILCALL`，被调用方可能已编译
+  也可能未编译）；
+- 自尾调用函数只调用一次（`OP_TAIL_CALL flg=0` 边计数并 OSR 到 pc 0）；
+- 外层解释器帧在递归调用编译该函数之后才 OSR（旧帧进入新编译的桩表）；
+- 无循环函数（`osr_n == 0`）、方法（owner 解析为模块，同样编译出桩，`Box$acc`）；
+- OSR 之后在循环之后抛错（"division by zero"，traceback 只有一条，与解释器一致）；
+- `TRACE` 断言每个循环函数都**实际 OSR 进入**（entry-time `[jit] osr @f pc=` 行，含 `Box$acc`
+  与 `tail_sum`）；`OSROFF` 断言 `KOALA_JIT_OSR=0` 时 `osr entered 0`（回边不计热度、不进桩）。
 
-1. `JitEntry.osr` 表 + 桩发射（复用 `rc_emit_preload`，增加按 `rc_in[T]` 装载的版本）。
-2. `vm_ops.h` 跳转统一用 `JUMP(off)`；`_eval_frame` 中加入回边计数与 OSR 分派；自尾调用
-   计一次回边。
-3. trace / stats / 测试 / 变异；用 bench 与短程序扫描阈值，决定默认值，更新 §7、§11、§13。
+验证：`./test-debug.sh`、`./test-release.sh`、`./test-asan.sh` 全量（lit 700/700，ctest 全过），
+以及 `KOALA_JIT_CHECK_CACHE=1` 的 lit 全量（700/700，桩少装一个副本会当场 `ud2`）；gdb 断点
+确认 OSR 命中与 `jit_osr_enter → kl_jit_tail_continue` 路径；解释器开销见 §17.5 的 A/B 实测。
+未做：变异测试（桩不装副本、跳错 `pc_map`、不复位 `stack_top`、出错后走 `error:` 重复
+traceback、不处理 `TAILCALL`、回边不计数、去掉实参守卫）。
 

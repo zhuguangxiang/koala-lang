@@ -1,0 +1,177 @@
+// RUN: koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT_THRESHOLD=100 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT_THRESHOLD=100 KOALA_JIT_CHECK_CACHE=1 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT_THRESHOLD=100 KOALA_JIT_WB=wt koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT_THRESHOLD=100 KOALA_JIT_REGCACHE=0 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT_THRESHOLD=1 KOALA_JIT_CHECK_CACHE=1 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT_THRESHOLD=100 KOALA_JIT_TRACE=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=TRACE
+// RUN: env KOALA_JIT_THRESHOLD=100 KOALA_JIT_STATS=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=STATS
+// RUN: env KOALA_JIT_THRESHOLD=100 KOALA_JIT_OSR=0 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT_THRESHOLD=100 KOALA_JIT_OSR=0 KOALA_JIT_STATS=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=OSROFF
+// OSR (DESIGN §17): an interpreted frame enters compiled code at a loop back
+// edge. With KOALA_JIT_THRESHOLD=100 the function is compiled by the 100th back
+// edge and that same edge enters its OSR stub; every function below must print
+// exactly what the interpreter prints.
+
+// plain loop: compiled mid-loop, the rest of the loop runs natively
+func isum(n int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        s = s + i * 3
+        i = i + 1
+    }
+    return s
+}
+
+// nested loops: one stub per loop head (inner and outer back edge)
+func nsum(n int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        var j = 0
+        while j < 10 {
+            s = s + i * j
+            j = j + 1
+        }
+        i = i + 1
+    }
+    return s
+}
+
+// int and float locals carried across the back edge (GPR + XMM preload)
+func fsum(n int) float64 {
+    var s = 0.0
+    var x = 1.5
+    var i = 0
+    while i < n {
+        s = s + x
+        x = x + 0.25
+        i = i + 1
+    }
+    return s
+}
+
+// OSR, then a tail call out of the frame: jit_osr_enter must continue it
+func tc_callee(a int, b int) int {
+    var s = b
+    var i = 0
+    while i < a {
+        s = s + i
+        i = i + 1
+    }
+    return s
+}
+
+func osr_tail(n int) int {
+    var i = 0
+    var s = 0
+    while i < n {
+        s = s + i
+        i = i + 1
+    }
+    return tc_callee(n, s)
+}
+
+// self tail call: its edge is an OSR entry at pc 0
+func tail_sum(n int, acc int) int {
+    if n == 0 { return acc }
+    return tail_sum(n - 1, acc + n)
+}
+
+// an old interpreted frame OSRs after the recursive call compiled the function:
+// the outer frame sits in its loop while the inner frames count the hotness
+func reentrant(n int) int {
+    var s = 0
+    var i = 0
+    while i < 60 {
+        s = s + i
+        if i == 30 && n > 0 { s = s + reentrant(n - 1) }
+        i = i + 1
+    }
+    return s
+}
+
+// no loop at all: no OSR stub, plain calls into the compiled entry
+func leaf(x int) int { return x + 1 }
+
+func leaf_sum(n int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        s = s + leaf(i)
+        i = i + 1
+    }
+    return s
+}
+
+// a method with a loop: its owner is the type's module, so it is compiled and
+// gets its own stub like a free function
+class Box {
+    var v int
+    func __init__(_v int) { v = _v }
+    func acc(n int) int {
+        var s = 0
+        var i = 0
+        while i < n {
+            s = s + i + v
+            i = i + 1
+        }
+        return s
+    }
+}
+
+// an error raised in native code after OSR: traced once, at the right line
+func div_after(n int, z int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        s = s + i
+        i = i + 1
+    }
+    return s / z
+}
+
+func main() {
+    print(isum(1000))
+    print(nsum(200))
+    print(fsum(2000) == 502750.0)
+    print(osr_tail(500))
+    print(tail_sum(500, 0))
+    print(reentrant(2))
+    print(Box(7).acc(1000))
+    print(leaf_sum(200))
+    print(div_after(200, 0))
+    print("not reached")
+}
+
+// CHECK: 1498500
+// CHECK-NEXT: 895500
+// CHECK-NEXT: true
+// CHECK-NEXT: 249500
+// CHECK-NEXT: 125250
+// CHECK-NEXT: 5310
+// CHECK-NEXT: 506500
+// CHECK-NEXT: 20100
+// CHECK: Traceback (most recent call last):
+// CHECK-NEXT:   File "{{.*}}test_jit_osr.kl", line {{[0-9]+}}, in div_after
+// CHECK: Error: division by zero
+// CHECK-NOT: not reached
+// every loop function actually OSR-enters (entry-time trace), self tail call included
+// TRACE-DAG: [jit] osr @isum pc=
+// TRACE-DAG: [jit] osr @nsum pc=
+// TRACE-DAG: [jit] osr @fsum pc=
+// TRACE-DAG: [jit] osr @tc_callee pc=
+// TRACE-DAG: [jit] osr @osr_tail pc=
+// TRACE-DAG: [jit] osr @tail_sum pc=
+// TRACE-DAG: [jit] osr @reentrant pc=
+// TRACE-DAG: [jit] osr @Box$acc pc=
+// TRACE-DAG: [jit] osr @leaf_sum pc=
+// TRACE-DAG: [jit] osr @div_after pc=
+// the stubs are really entered by the interpreter frames (not just emitted):
+// 9 loops entered once (isum, nsum, fsum, osr_tail, tc_callee, tail_sum,
+// Box$acc, leaf_sum, div_after) and reentrant's 3 nested frames once each
+// STATS: [jit stats] osr entered 12
+// KOALA_JIT_OSR=0: back edges neither count hotness nor enter a stub
+// OSROFF: [jit stats] osr entered 0

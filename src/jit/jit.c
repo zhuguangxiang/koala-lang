@@ -130,7 +130,8 @@ typedef struct _JitCtx {
     uint8_t *rc_pred;   /* per pc: some edge reaches it (this pass) */
     uint8_t *rc_jt;     /* per pc: jump target (pass 0) */
     uint8_t *rc_jt_new; /* per pc: jump target (this pass) */
-    int rc_collect;     /* pass 0: record operand votes and back edges */
+    int rc_collect;     /* pass 0: record operand votes (needs the cache) */
+    int collect_backs;  /* pass 0: record back edges (OSR targets, DESIGN §17) */
     RcVote *votes;
     int nvotes, cap_votes;
     int *backs; /* pairs (target, source) of backward jumps */
@@ -162,6 +163,7 @@ typedef struct _StatEntry {
 
 static struct {
     int compiled;
+    int osr_entered;   /* OSR stub entries taken by the interpreter */
     size_t code_bytes; /* emitted machine code, excluding alignment padding */
     size_t pages;      /* pages the code occupies (committed RX pages) */
     int chunks;        /* arena chunks mapped */
@@ -190,6 +192,7 @@ static void jit_stats_print(void)
     for (int i = 0; i < jit_stats_data.nkeys; i++) bailed += jit_stats_data.keys[i].count;
     qsort(jit_stats_data.keys, jit_stats_data.nkeys, sizeof(StatEntry), stat_cmp);
     fprintf(stderr, "[jit stats] compiled %d, not compiled %d\n", jit_stats_data.compiled, bailed);
+    fprintf(stderr, "[jit stats] osr entered %d\n", jit_stats_data.osr_entered);
     fprintf(stderr, "[jit stats] code %zu bytes, %zu pages, %d chunks\n", jit_stats_data.code_bytes,
             jit_stats_data.pages, jit_stats_data.chunks);
     for (int i = 0; i < jit_stats_data.nkeys; i++) {
@@ -206,6 +209,22 @@ static int jit_stats_used;
 
 /* stats are printed by kl_jit_fini only if a compile or bail was counted */
 static void jit_stats_init(void) { jit_stats_used = 1; }
+
+/* KOALA_JIT_STATS / KOALA_JIT_TRACE: an OSR entry, called right before the stub
+ * runs. Counts the entry and traces the actual entry pc (not the stub table).
+ */
+void kl_jit_osr_entered(CodeObject *code, uint32_t pc)
+{
+    if (jit_stats()) {
+        jit_stats_init();
+        __atomic_fetch_add(&jit_stats_data.osr_entered, 1, __ATOMIC_RELAXED);
+    }
+    if (jit_trace()) {
+        const char *name = code->cs.name;
+        if (!name) name = "?";
+        fprintf(stderr, "[jit] osr @%s pc=%u\n", name, pc);
+    }
+}
 
 void kl_jit_fini(void)
 {
@@ -324,6 +343,19 @@ uint32_t kl_jit_threshold(void)
         cached = n < 1 ? 1 : n;
     }
     return (uint32_t)cached;
+}
+
+/* KOALA_JIT_OSR=0 disables the whole back-edge path: back edges neither count
+ * toward hotness nor enter a stub (call-entry hotness is unaffected).
+ */
+int kl_jit_osr_enabled(void)
+{
+    static int cached = -1;
+    if (cached < 0) {
+        const char *v = getenv("KOALA_JIT_OSR");
+        cached = !(v && v[0] == '0');
+    }
+    return cached;
 }
 
 /* ---- frame setup ---- */
@@ -747,6 +779,26 @@ static void rc_emit_preload(JitCtx *j)
     for (int s = 0; s < j->rc_n; s++) rc_get(j, s);
 }
 
+/* OSR entry at back-edge target t: make the register cache equal t's compiled
+ * entry state (rc_in[t]) by loading the copies it holds valid from memory. The
+ * interpreter's register file is the truth, so nothing is dirty; the tags t
+ * was compiled against are static (rc_in[t].tag), so only the payloads are
+ * loaded (DESIGN §17.4).
+ */
+static void rc_emit_osr_preload(JitCtx *j, int t)
+{
+    RcState *in = &j->rc_in[t];
+    uint32_t want = in->valid & RC_ALL(j);
+
+    j->rc_valid = 0; /* clear first: rc_get emits a load only for an invalid slot */
+    j->rc_dirty = 0;
+
+    memcpy(j->rc_tag, in->tag, sizeof(j->rc_tag));
+
+    for (int s = 0; s < j->rc_n; s++)
+        if (want & (1u << s)) rc_get(j, s);
+}
+
 /* ---- safepoint poll ---- */
 
 /* Safepoint at function entry and loop back edges: publish ks->stack_top,
@@ -765,6 +817,26 @@ static void emit_poll(JitCtx *j)
 
 /* ---- jump emission with fixups ---- */
 
+/* Record a fixup for the rel32 jump that was just emitted: patch_off is the
+ * buffer offset of its 4-byte displacement, target_pc the absolute bytecode pc
+ * (or JIT_ERR_TARGET) it jumps to.
+ */
+static void emit_fixup(JitCtx *j, int target_pc)
+{
+    /* an instruction may emit several jumps (error / stack-overflow exits) */
+    if (j->nfixups == j->cap_fixups) {
+        if (j->cap_fixups)
+            j->cap_fixups *= 2;
+        else
+            j->cap_fixups = 16;
+        j->fixups = realloc(j->fixups, j->cap_fixups * sizeof(Fixup));
+    }
+
+    j->fixups[j->nfixups].patch_off = emit_pos(&j->buf) - 4;
+    j->fixups[j->nfixups].target_pc = target_pc;
+    j->nfixups++;
+}
+
 /* cc < 0 => unconditional JMP. target_pc is an absolute bytecode pc. */
 static void emit_jump(JitCtx *j, int cc, int target_pc)
 {
@@ -776,18 +848,11 @@ static void emit_jump(JitCtx *j, int cc, int target_pc)
         emit_jmp_rel32(b, 0);
     else
         emit_jcc_rel32(b, cc, 0);
-    /* an instruction may emit several jumps (error / stack-overflow exits) */
-    if (j->nfixups == j->cap_fixups) {
-        j->cap_fixups = j->cap_fixups ? j->cap_fixups * 2 : 16;
-        j->fixups = realloc(j->fixups, j->cap_fixups * sizeof(Fixup));
-    }
-    j->fixups[j->nfixups].patch_off = emit_pos(b) - 4;
-    j->fixups[j->nfixups].target_pc = target_pc;
-    j->nfixups++;
+    emit_fixup(j, target_pc);
     if (local) {
         rc_edge(j, target_pc);
         j->rc_jt_new[target_pc] = 1;
-        if (j->rc_collect && target_pc <= j->cur_pc) {
+        if (j->collect_backs && target_pc <= j->cur_pc) {
             j->backs = grow(j->backs, &j->cap_backs, j->nbacks + 2, sizeof(int));
             j->backs[j->nbacks++] = target_pc;
             j->backs[j->nbacks++] = j->cur_pc;
@@ -893,6 +958,52 @@ static void emit_div_rrimm(JitCtx *j, int rd, int rs, int32_t imm, int is_mod, i
 {
     EmitBuf *b = &j->buf;
     rc_load_gpr(j, RAX, rs, 0);
+
+    /* Positive power-of-two divisors: shifts / masks instead of idiv / div
+     * (DESIGN §15.8, the idiv-dominated arithmetic benchmarks). The IMM field
+     * is 8 bits, so imm is 1..255 here (0 / -1 bail to the register form in
+     * translate_insn).
+     *   unsigned: q = x >> k,  r = x & (d - 1)
+     *   signed:   q = (x + ((x >> 63) & (d - 1))) >> k   (bias rounds toward 0)
+     *             r = x - ((x + bias) & -d)
+     * The bias is 0 for x >= 0 and at most d - 1 for x < 0, so x + bias cannot
+     * overflow and INT64_MIN stays exact. Negative divisors keep idiv. */
+    if (imm > 0 && (imm & (imm - 1)) == 0) {
+        int k = __builtin_ctz((unsigned)imm);
+        int res = RAX;
+        int32_t tag = TAG_INT64;
+        if (is_unsigned) tag = TAG_UINT64;
+
+        if (is_unsigned) {
+            if (is_mod)
+                emit_alu_reg_imm32(b, ALU_AND, RAX, imm - 1);
+            else if (k > 0)
+                emit_shr_reg_imm8(b, RAX, (uint8_t)k);
+        } else if (imm == 1) {
+            if (is_mod) emit_alu_reg_reg(b, ALU_XOR, RAX, RAX);
+            /* div by 1: rax already holds x */
+        } else if (is_mod) {
+            /* rcx = x; rax = (x + bias) & -d; rcx -= rax */
+            emit_mov_reg_reg(b, RCX, RAX);
+            emit_mov_reg_reg(b, RDX, RAX);
+            emit_sar_reg_imm8(b, RDX, 63);
+            emit_alu_reg_imm32(b, ALU_AND, RDX, imm - 1);
+            emit_alu_reg_reg(b, ALU_ADD, RDX, RAX);
+            emit_alu_reg_imm32(b, ALU_AND, RAX, -imm);
+            emit_alu_reg_reg(b, ALU_SUB, RAX, RCX);
+            res = RCX;
+        } else {
+            /* rax = (x + ((x >> 63) & (d - 1))) >> k */
+            emit_mov_reg_reg(b, RDX, RAX);
+            emit_sar_reg_imm8(b, RDX, 63);
+            emit_alu_reg_imm32(b, ALU_AND, RDX, imm - 1);
+            emit_alu_reg_reg(b, ALU_ADD, RDX, RAX);
+            emit_sar_reg_imm8(b, RAX, (uint8_t)k);
+        }
+        rc_store(j, rd, res, 0, 0, tag);
+        return;
+    }
+
     emit_mov_reg_imm32(b, RCX, imm);
     if (is_unsigned) {
         emit_alu_reg_reg(b, ALU_XOR, RDX, RDX);
@@ -1345,20 +1456,33 @@ static void emit_get_field(JitCtx *j, int rd, int rs, int off)
 {
     EmitBuf *b = &j->buf;
     int fd = 16 + off * 16;
-    emit_mov_reg_mem(b, RAX, RBX, VAL_DISP(rs));
+    /* the object pointer is rs's payload: a promoted copy (loop-invariant
+     * object) stays in its register, otherwise load it from the frame
+     */
+    rc_load_gpr(j, RAX, rs, 0);
     emit_mov_reg_mem(b, RDX, RAX, fd);
     emit_mov_reg_mem(b, RCX, RAX, fd + 8);
+    /* the field tag is dynamic: write tag + payload through, then keep rd's
+     * payload copy valid and clean (memory is current), like OP_MOVE
+     */
     emit_mov_mem_reg(b, RBX, TAG_DISP(rd), RDX);
     emit_mov_mem_reg(b, RBX, VAL_DISP(rd), RCX);
+    rc_def(j, rd, RCX, 0, -1);
 }
 
 static void emit_set_field(JitCtx *j, int rd, int rs, int off)
 {
     EmitBuf *b = &j->buf;
     int fd = 16 + off * 16;
-    emit_mov_reg_mem(b, RAX, RBX, VAL_DISP(rd));
-    emit_mov_reg_mem(b, RDX, RBX, TAG_DISP(rs));
-    emit_mov_reg_mem(b, RCX, RBX, VAL_DISP(rs));
+    /* the object pointer is rd's payload (cache-aware) */
+    rc_load_gpr(j, RAX, rd, 0);
+    /* the value's tag: a dirty copy carries its pending tag, else read memory */
+    int32_t tag = rc_dirty_tag(j, rs);
+    if (tag >= 0)
+        emit_mov_reg_imm32(b, RDX, tag);
+    else
+        emit_mov_reg_mem(b, RDX, RBX, TAG_DISP(rs));
+    rc_load_gpr(j, RCX, rs, -1);
     emit_mov_mem_reg(b, RAX, fd, RDX);
     emit_mov_mem_reg(b, RAX, fd + 8, RCX);
 }
@@ -1371,14 +1495,19 @@ static void emit_global_get(JitCtx *j, int rs, TValue *addr)
     emit_mov_reg_mem(b, RCX, RAX, 8);
     emit_mov_mem_reg(b, RBX, TAG_DISP(rs), RDX);
     emit_mov_mem_reg(b, RBX, VAL_DISP(rs), RCX);
+    rc_def(j, rs, RCX, 0, -1);
 }
 
 static void emit_global_set(JitCtx *j, int rs, TValue *addr)
 {
     EmitBuf *b = &j->buf;
     emit_mov_reg_imm64(b, RAX, (uint64_t)(uintptr_t)addr);
-    emit_mov_reg_mem(b, RDX, RBX, TAG_DISP(rs));
-    emit_mov_reg_mem(b, RCX, RBX, VAL_DISP(rs));
+    int32_t tag = rc_dirty_tag(j, rs);
+    if (tag >= 0)
+        emit_mov_reg_imm32(b, RDX, tag);
+    else
+        emit_mov_reg_mem(b, RDX, RBX, TAG_DISP(rs));
+    rc_load_gpr(j, RCX, rs, -1);
     emit_mov_mem_reg(b, RAX, 0, RDX);
     emit_mov_mem_reg(b, RAX, 8, RCX);
 }
@@ -1387,11 +1516,14 @@ static void emit_global_set(JitCtx *j, int rs, TValue *addr)
 static void emit_ref_null(JitCtx *j, int rd, int rs, int cc)
 {
     EmitBuf *b = &j->buf;
-    emit_mov_reg_mem(b, RAX, RBX, TAG_DISP(rs));
+    int32_t tag = rc_dirty_tag(j, rs);
+    if (tag >= 0)
+        emit_mov_reg_imm32(b, RAX, tag);
+    else
+        emit_mov_reg_mem(b, RAX, RBX, TAG_DISP(rs));
     emit_alu_reg_imm32(b, ALU_CMP, RAX, TAG_NIL);
     emit_setcc_reg(b, cc, RAX);
-    emit_mov_mem_reg(b, RBX, VAL_DISP(rd), RAX);
-    emit_store_tag(j, rd, TAG_BOOL);
+    rc_store(j, rd, RAX, 0, 0, TAG_BOOL);
 }
 
 static void emit_jmp_ref_null(JitCtx *j, int rs, int cc, int target)
@@ -1541,14 +1673,35 @@ static void emit_stack_slot(JitCtx *j, int n)
  *   rdi = args = RBX + nlocals*16
  *   rsi = out  = RBX + rd*16, or the scratch slot
  *   rdx = ks */
-/* issue 158: nil the slots the new frame at rbx + nlocals brings into the GC
- * scan range, kl_frame_clear_stale(rbx + nlocals, caller, callee), before the
- * callee's entry safepoint. OP_CALL is not cache-aware: every cached register
- * is already written back, so only scratch registers are clobbered. Reloads
- * rax = ks afterwards for the frame setup that follows. */
+/* issue 158 / issue 160: nil the slots the new frame at rbx + nlocals brings
+ * into the GC scan range, before the callee's entry safepoint. The range is
+ * compile-time constant: [locals + caller max_call_args, locals + callee
+ * nlocals + callee max_call_args), i.e. `count` slots starting at
+ * rbx + (nlocals + caller max_call_args) * 16.
+ * Small ranges are cleared inline with tag stores instead of a call to
+ * kl_frame_clear_stale (which dominated recursive benchmarks: ~30% of ack /
+ * tak instructions). Zeroing the tag suffices: gc_mark_value dereferences a
+ * slot only when is_ref / is_intf say reference, both read the tag first,
+ * and TAG_NIL == 0. OP_CALL is not cache-aware: every cached register is
+ * already written back, so rcx is free scratch; rax = ks is preserved for
+ * the frame setup that follows. Larger ranges keep the helper call (memset
+ * wins there, and the inline stores would bloat every call site).
+ */
+#define FRAME_CLEAR_INLINE_MAX 32
+
 static void emit_frame_clear(JitCtx *j, int nlocals, CodeObject *caller, CodeObject *callee)
 {
     EmitBuf *b = &j->buf;
+    int count = callee->cs.nlocals + callee->cs.max_call_args - caller->cs.max_call_args;
+    if (count <= 0) return; /* nothing new enters the scan range */
+
+    int32_t disp = (nlocals + caller->cs.max_call_args) * 16;
+    if (count <= FRAME_CLEAR_INLINE_MAX) {
+        emit_alu_reg_reg(b, ALU_XOR, RCX, RCX);
+        for (int i = 0; i < count; i++) emit_mov_mem_reg(b, RBX, disp + i * 16, RCX);
+        return;
+    }
+
     emit_mov_reg_reg(b, RDI, RBX);
     emit_alu_reg_imm32(b, ALU_ADD, RDI, nlocals * 16);
     emit_mov_reg_imm64(b, RSI, (uint64_t)(uintptr_t)caller);
@@ -2488,27 +2641,50 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
             /* regs[rd] = { itab->parents[idx], regs[rs].obj } */
             rd = I_VAL(insn, 16, 8);
             rs = I_VAL(insn, 8, 8);
-            emit_mov_reg_mem(b, RAX, RBX, TAG_DISP(rs));
+            {
+                int32_t tag = rc_dirty_tag(j, rs);
+                if (tag >= 0)
+                    emit_mov_reg_imm32(b, RAX, tag);
+                else
+                    emit_mov_reg_mem(b, RAX, RBX, TAG_DISP(rs));
+            }
             emit_mov_reg_mem(b, RAX, RAX, (int32_t)offsetof(IntfTable, parents));
             emit_mov_reg_mem(b, RAX, RAX, I_VAL(insn, 0, 8) * 8);
-            emit_mov_reg_mem(b, RDX, RBX, VAL_DISP(rs));
+            rc_load_gpr(j, RDX, rs, -1);
             emit_mov_mem_reg(b, RBX, TAG_DISP(rd), RAX);
             emit_mov_mem_reg(b, RBX, VAL_DISP(rd), RDX);
+            rc_def(j, rd, RDX, 0, -1);
             break;
 
         case OP_NIL_CHECK: {
             rd = I_VAL(insn, 12, 12);
             rs = I_VAL(insn, 0, 12);
-            emit_alu_mem_imm32(b, ALU_CMP, RBX, TAG_DISP(rs), TAG_NIL);
+            /* fetch rs's tag before the raise path (one cache state per op,
+             * like emit_div_rrr): a dirty copy carries its pending tag
+             */
+            int32_t tag = rc_dirty_tag(j, rs);
+            if (tag >= 0) {
+                emit_mov_reg_imm32(b, RAX, tag);
+                emit_alu_reg_imm32(b, ALU_CMP, RAX, TAG_NIL);
+            } else {
+                emit_alu_mem_imm32(b, ALU_CMP, RBX, TAG_DISP(rs), TAG_NIL);
+            }
             size_t jne = emit_pos(b);
             emit_jcc_rel32(b, CC_NE, 0);
             emit_raise_at(j, JIT_RAISE_NIL_UNWRAP, code->cs.start_pc + pc);
             emit_patch_i32(b, jne + 2, (int32_t)(emit_pos(b) - (jne + 6)));
             if (rd != rs) {
-                emit_mov_reg_mem(b, RAX, RBX, TAG_DISP(rs));
-                emit_mov_reg_mem(b, RDX, RBX, VAL_DISP(rs));
-                emit_mov_mem_reg(b, RBX, TAG_DISP(rd), RAX);
-                emit_mov_mem_reg(b, RBX, VAL_DISP(rd), RDX);
+                /* copy rs -> rd, like OP_MOVE (rs's state is unchanged here) */
+                if (tag >= 0) {
+                    rc_load_gpr(j, RDX, rs, -1);
+                    rc_store(j, rd, RDX, 0, -1, tag);
+                } else {
+                    emit_mov_reg_mem(b, RAX, RBX, TAG_DISP(rs));
+                    rc_load_gpr(j, RDX, rs, -1);
+                    emit_mov_mem_reg(b, RBX, TAG_DISP(rd), RAX);
+                    emit_mov_mem_reg(b, RBX, VAL_DISP(rd), RDX);
+                    rc_def(j, rd, RDX, 0, -1);
+                }
             }
             break;
         }
@@ -2779,6 +2955,14 @@ static int rc_aware(OpCode op, uint32_t insn)
 {
     switch (op) {
         case OP_MOVE:
+        case OP_GET_FIELD:
+        case OP_SET_FIELD:
+        case OP_GLOBAL_GET:
+        case OP_GLOBAL_SET:
+        case OP_REF_EQ_NULL:
+        case OP_REF_NE_NULL:
+        case OP_UPCAST_INTF:
+        case OP_NIL_CHECK:
         case OP_LOAD_INT_IMM:
         case OP_LOAD_UINT_IMM:
         case OP_LOADK:
@@ -2971,6 +3155,71 @@ static void rc_print(JitCtx *j, const char *name, int passes)
     fprintf(stderr, " (%d passes)\n", passes);
 }
 
+/* OSR entry stubs (DESIGN §17.4): one per unique loop back-edge target. j.backs
+ * (pairs (target, source) recorded by pass 0, dead after rc_select) is compacted
+ * in place to the distinct targets, sorted by pc, then one stub is emitted per
+ * target: prologue -> poll -> rc_emit_osr_preload(j, t) -> jmp pc_map[t]. The stub
+ * runs the rest of the frame natively, so it mirrors the function entry.
+ * Returns a malloc'd, pc-sorted table of {absolute pc, stub offset} (NULL when
+ * the function has no backward jump), *n_osr_p is the entry count.
+ */
+static JitOsr *emit_osr_stubs(JitCtx *j, int start_pc, int *n_osr_p)
+{
+    int n_osr = 0;
+
+    /* distinct targets: the even entries of backs are the targets */
+    for (int i = 0; i < j->nbacks; i += 2) {
+        int t = j->backs[i];
+        int dup = 0;
+        for (int k = 0; k < n_osr; k++)
+            if (j->backs[k] == t) {
+                dup = 1;
+                break;
+            }
+        if (!dup) j->backs[n_osr++] = t;
+    }
+
+    *n_osr_p = 0;
+    if (n_osr == 0) return NULL;
+
+    /* insertion sort by pc: the table is looked up by binary search */
+    for (int i = 1; i < n_osr; i++) {
+        int t = j->backs[i];
+        int k = i - 1;
+        while (k >= 0 && j->backs[k] > t) {
+            j->backs[k + 1] = j->backs[k];
+            k--;
+        }
+        j->backs[k + 1] = t;
+    }
+
+    JitOsr *osr = calloc((size_t)n_osr, sizeof(JitOsr));
+
+    /* one stub per target, in pc order */
+    for (int i = 0; i < n_osr; i++) {
+        int t = j->backs[i];
+
+        /* table entry: the target's absolute pc and the stub offset from fn */
+        osr[i].pc = (uint32_t)(start_pc + t);
+        osr[i].off = (uint32_t)emit_pos(&j->buf);
+
+        /* same entry state as a normal call: prologue, safepoint poll (it
+         * publishes ks->stack_top), then the register-cache copies
+         */
+        emit_prologue(j);
+        emit_poll(j);
+        rc_emit_osr_preload(j, t);
+
+        /* jump to the target's compiled position: not a back edge, so no
+         * flush/poll/edge side effects (emit_jump would emit them)
+         */
+        emit_jmp_rel32(&j->buf, 0);
+        emit_fixup(j, t);
+    }
+    *n_osr_p = n_osr;
+    return osr;
+}
+
 JitEntry *kl_jit_compile(CodeObject *code)
 {
     if (!kl_jit_enabled()) return NULL;
@@ -3028,12 +3277,21 @@ JitEntry *kl_jit_compile(CodeObject *code)
     j.self_only = self_only;
     j.nlocals = code->cs.nlocals;
 
-    /* Pass 0: no cache; collects jump targets, back edges and operand votes. */
+    /* Pass 0: no cache; collects jump targets and operand votes. Back edges are
+     * always collected (they are the OSR targets, §17), even without the cache.
+     */
     j.rc_collect = jit_regcache();
+    j.collect_backs = 1;
     jit_emit_body(&j, m, code, insns, n, self_only);
     j.rc_collect = 0;
+    j.collect_backs = 0;
 
     JitEntry *entry = NULL;
+
+    /* OSR stub table: built after the body, freed at done */
+    JitOsr *osr = NULL;
+    int n_osr = 0;
+
     if (j.failed) {
         jit_bail(name, j.fail_pc, j.fail_insn, "unsupported opcode", 0);
         goto done;
@@ -3099,6 +3357,12 @@ JitEntry *kl_jit_compile(CodeObject *code)
     emit_mov_mem_imm32(&j.buf, RCX, 8, -1);
     emit_epilogue(&j);
 
+    /* OSR entry stubs: one per unique loop back-edge target, each ending in a
+     * jump to the target's compiled position (patched by the loop below).
+     */
+    size_t osr_off = emit_pos(&j.buf);
+    osr = emit_osr_stubs(&j, start, &n_osr);
+
     /* Patch jump displacements now that every pc has a native offset. */
     for (int i = 0; i < j.nfixups; i++) {
         int t = j.fixups[i].target_pc;
@@ -3123,10 +3387,10 @@ JitEntry *kl_jit_compile(CodeObject *code)
         goto done;
     }
 
-    entry = calloc(1, sizeof(JitEntry));
-    entry->fn = (void (*)(TValue *, TValue *, struct _KoalaState *))mem;
-    entry->mem = mem;
-    entry->mem_size = sz;
+    entry = calloc(1, sizeof(JitEntry) + (size_t)n_osr * sizeof(JitOsr));
+    entry->fn = (JitFunc)mem;
+    entry->osr_n = (size_t)n_osr;
+    if (n_osr) memcpy(entry->osr, osr, (size_t)n_osr * sizeof(JitOsr));
 
     if (jit_stats()) {
         jit_stats_init();
@@ -3134,9 +3398,10 @@ JitEntry *kl_jit_compile(CodeObject *code)
     }
     if (jit_trace() && j.rc_n) rc_print(&j, name, rc_passes);
     if (jit_trace())
-        jit_print_code(name, insns, n, j.pc_map, j.buf.data, j.buf.len, err_off, stderr);
+        jit_print_code(name, insns, n, j.pc_map, j.buf.data, j.buf.len, err_off, osr_off, stderr);
 
 done:
+    free(osr);
     free(j.pc_map);
     free(j.fixups);
     free(j.rc_in);
@@ -3155,6 +3420,25 @@ void kl_jit_free(JitEntry *e)
     if (!e) return;
     /* The code stays in the arena (never reclaimed). */
     free(e);
+}
+
+/* The OSR stub for an absolute bytecode pc, or NULL: binary search over the
+ * pc-sorted table (DESIGN §17.4).
+ */
+JitFunc kl_jit_osr_find(JitEntry *e, uint32_t pc)
+{
+    size_t lo = 0;
+    size_t hi = e->osr_n;
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        uint32_t mpc = e->osr[mid].pc;
+        if (mpc == pc) return (JitFunc)((char *)e->fn + e->osr[mid].off);
+        if (mpc < pc)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return NULL;
 }
 
 #ifdef __cplusplus

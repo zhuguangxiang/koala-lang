@@ -1,0 +1,27 @@
+// Field-dense loop: a field read-modify-write per iteration on two interdependent
+// fields, so GET_FIELD/SET_FIELD stay in the hot loop (not hoistable). Exercises
+// P5 register-cache awareness: the object pointer and the scalar accumulator
+// should stay in machine registers across the back edge instead of being flushed
+// and reloaded around every field access.
+
+class Cell {
+    var a int
+    var b int
+    func __init__(x int) { a = x; b = x }
+}
+
+func rw_loop(c Cell, n int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        c.a = c.a + 1
+        c.b = c.b + c.a
+        s = s + c.a
+        i = i + 1
+    }
+    return s + c.b
+}
+
+func main() {
+    print(rw_loop(Cell(0), 100000000))
+}

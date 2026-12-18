@@ -219,7 +219,8 @@ static void print_native_range(FILE *fp, const uint8_t *code, size_t from, size_
 }
 
 void jit_print_code(const char *name, const uint32_t *insns, int n, const size_t *pc_map,
-                    const uint8_t *code, size_t code_len, size_t err_off, FILE *fp)
+                    const uint8_t *code, size_t code_len, size_t err_off, size_t osr_off,
+                    FILE *fp)
 {
     if (!name) name = "?";
     if (n <= 0) return;
@@ -269,7 +270,12 @@ void jit_print_code(const char *name, const uint32_t *insns, int n, const size_t
     }
 
     fprintf(fp, "  ;; error epilogue:\n");
-    print_native_range(fp, code, err_off, code_len, pc_map, n, err_off);
+    print_native_range(fp, code, err_off, osr_off, pc_map, n, err_off);
+
+    if (osr_off < code_len) {
+        fprintf(fp, "  ;; osr entry stubs:\n");
+        print_native_range(fp, code, osr_off, code_len, pc_map, n, err_off);
+    }
 
     fprintf(fp, "[jit] }\n");
     free(leaders);
