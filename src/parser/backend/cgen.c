@@ -1360,6 +1360,12 @@ static void fill_mach_insn(KlMachInsn *mi, KlrInsn *insn, KlMachModule *m)
         loc->line = insn->loc.loc.line;
         loc->col = insn->loc.loc.col;
         loc->inlined_at = insn->loc.inlined_at;
+        /* -1 marks "no pc yet": patch_pc fills it for every emitted insn. An
+         * insn removed after this point (e.g. a coalesced move) leaves its loc
+         * at -1; write_klc drops such orphans so they cannot corrupt the
+         * pc-sorted lineinfo table the debugger binary-searches.
+         */
+        loc->pc = -1;
         vector_push_back(&m->locs, &loc);
         mi->loc = loc;
         // printf("Call source location: %s:%d:%d\n", insn->loc.filename, loc->line, loc->col);

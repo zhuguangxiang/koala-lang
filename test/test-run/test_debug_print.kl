@@ -7,21 +7,21 @@
 // the debug name table, r<i> reads a raw slot, and a global by name; a name
 // in neither table was eliminated by opt and is reported as such. frame,
 // up and down select the frame that l/p/b inspect. Printing an object runs
-// its to_str koala method under a reentrancy guard; a to_str that raises
-// is reported and the exception cleared so the program still finishes.
+// its fmt koala method (the same Printable protocol as print) under a
+// reentrancy guard; a fmt that raises is reported and the exception cleared
+// so the program still finishes.
 
 var g int = 10
 
-class Box : ToString {
+class Box {
     var v int
     func __init__(v int) { self.v = v }
-    func to_str() str { return "Box(" + self.v.to_str() + ")" }
+    func fmt(f Formatter) { f.write_fmt("Box({})", self.v) }
 }
 
-class Bad : ToString {
-    func to_str() str {
+class Bad {
+    func fmt(f Formatter) {
         panic("bad str")
-        return ""
     }
 }
 
@@ -37,7 +37,7 @@ func helper(x int) int {
 func main() {
     let a = helper(3)
     let o = Box(a)
-    print(o.to_str())
+    print(o)
 }
 
 // globals are visible by name; r0 of main is the not-yet-assigned `a`
@@ -58,8 +58,8 @@ func main() {
 // LOCAL: no local or global named 'nope' (optimized away?)
 // LOCAL: Box(5)
 
-// p o runs Box.to_str (koala code) without stopping inside it; p g_bad reports
-// the panic raised by Bad.to_str and clears it, so `c` still finishes
+// p o runs Box.fmt (koala code) without stopping inside it; p g_bad reports
+// the panic raised by Bad.fmt and clears it, so `c` still finishes
 // OBJ: breakpoint 1 at {{.*}}test_debug_print.kl:40 in main()
 // OBJ: > {{.*}}test_debug_print.kl(40)main()
 // OBJ: Box(5)

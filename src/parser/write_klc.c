@@ -468,6 +468,7 @@ static void write_inline_sites(KlMachModule *m, KlcFile *klc)
     // a site for each lineinfo, the runtime finds it the same way
     vector_foreach(loc, &m->locs) {
         if (!loc) continue;
+        if (loc->pc < 0) continue;
         klc_add_inline_pc(klc, loc->pc, add_inline_site(klc, loc->inlined_at));
     }
 }
@@ -599,6 +600,9 @@ static void write_rt_data(KlMachModule *m, KlcFile *klc, HashMap *stbl)
         KlMachLoc *loc;
         vector_foreach(loc, &m->locs) {
             if (!loc) continue;
+            /* an orphan loc (insn removed after cgen, pc never assigned) would
+             * break the pc-sorted order find_lineinfo binary-searches */
+            if (loc->pc < 0) continue;
             klc_add_lineinfo(klc, loc->pc, loc->line, loc->col, loc->filename);
         }
     }

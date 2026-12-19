@@ -47,7 +47,7 @@ typedef struct _DebugContext {
     int state;
 
     /*
-     * Reentrancy guard (step 6): 'p' evaluates koala code (a to_str method),
+     * Reentrancy guard (step 6): 'p' evaluates koala code (a fmt method),
      * which re-enters the interpreter and the dispatch hook. Only the
      * evaluating thread fast-returns (issue 169): the stopped G already holds
      * lock, and if the evaluated code yields, another G may run on the same
@@ -774,20 +774,22 @@ static int dbg_all_digits(const char *s)
 }
 
 /*
- * Print one value through its SLOT_STR (the same protocol as str(x)).
- * The call may run koala code (a user to_str) and allocate, so:
+ * Print one value through its SLOT_FMT (the same Printable protocol as
+ * print(x), so any printable object can be inspected). The call may run
+ * koala code (a user fmt) and allocate, so:
  * - calibrate ks->stack_top to the stopped frame's register end: the GC
  *   scans [stack_base, stack_top + max_call_args) and the evaluation frame
  *   lands in the out-arg area above it;
  * - set the reentrancy guard so the dispatch hook ignores the evaluation.
  * The value itself stays rooted: it lives in cf->locals (below stack_top)
- * or in a module's values array (a permanent GC root). No koala allocation
- * happens between the slot call returning and the printf, so the result str
- * needs no shadowstack root either.
+ * or in a module's values array (a permanent GC root). The formatter is
+ * malloc'ed, not a GC object (kl_new_formatter), so it needs no root. No
+ * koala allocation happens between kl_fmt_result and the printf, so the
+ * result str needs no shadowstack root either.
  */
 static void dbg_print_value(KoalaState *ks, CallFrame *cf, TValue *val)
 {
-    /* nil has no to_str; print it directly (an unassigned local reads nil) */
+    /* nil prints directly, no formatter needed (an unassigned local reads nil) */
     if (is_nil(val)) {
         printf("nil\n");
         return;
@@ -796,14 +798,17 @@ static void dbg_print_value(KoalaState *ks, CallFrame *cf, TValue *val)
     TValue *saved_top = ks->stack_top;
     ks->stack_top = cf->locals + cf->nlocals;
 
+    Formatter *fmt = kl_new_formatter(64);
+    TValue args[] = { *val, obj_value(fmt) };
+
     dbg.eval_tid = pthread_self();
     dbg.in_eval = 1;
-    TValue s = kl_call_slot(val, 1, SLOT_STR);
+    TValue ret = kl_call_slot(args, 2, SLOT_FMT);
     dbg.in_eval = 0;
 
     ks->stack_top = saved_top;
 
-    if (is_error(&s)) {
+    if (is_error(&ret)) {
         /*
          * the evaluation raised: report and clear, the program must be able
          * to continue as if nothing happened
@@ -816,16 +821,13 @@ static void dbg_print_value(KoalaState *ks, CallFrame *cf, TValue *val)
             printf("error: evaluation failed\n");
         }
         kl_free_exc(exc);
+        kl_free_formatter(fmt);
         return;
     }
 
-    Object *so = to_obj(&s);
-    if (!IS_STR(so)) {
-        printf("<to_str returned a non-str>\n");
-        return;
-    }
-
+    Object *so = kl_fmt_result(fmt);
     printf("%.*s\n", (int)STR_LEN(so), STR_BUF(so));
+    kl_free_formatter(fmt);
 }
 
 /*
@@ -889,7 +891,7 @@ static void dbg_cmd_p(KoalaState *ks, CallFrame *cf, const char *arg)
 /*
  * the (kldb) command loop; returns on 'c' (continue) or a step command
  * (s/n/finish, arming a per-G request), exits the process on 'q'.
- * Most commands are pure C; 'p' evaluates koala code (to_str) under the
+ * Most commands are pure C; 'p' evaluates koala code (fmt) under the
  * reentrancy guard with a calibrated stack_top (see dbg_print_value).
  */
 static void dbg_cmd_loop(KoalaState *ks, CallFrame *cf)

@@ -12,7 +12,7 @@
 //   stack and locals (worker is a bottom frame: main is parked in get).
 // - n steps worker while other Gs are alive: the per-G step request lands
 //   on worker's own next line, never in another G.
-// - p gate runs Gate.to_str, which spawns chatter from inside the evaluation
+// - p gate runs Gate.fmt, which spawns chatter from inside the evaluation
 //   and then burns time in a non-yielding loop. chatter must stay frozen
 //   until c (issue 169: Gs arriving at the hook during 'p' evaluation block
 //   too), so B-LINE comes after GATE-OPEN and 42, and before sum (main polls
@@ -23,13 +23,13 @@ import "std/co"
 var sink = 0
 var done = false
 
-class Gate : ToString {
-    func to_str() str {
+class Gate {
+    func fmt(f Formatter) {
         co.spawn[any](chatter)
         for i in range(0, 200000) {
             sink += i
         }
-        return "GATE-OPEN"
+        f.write_str("GATE-OPEN")
     }
 }
 

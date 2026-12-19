@@ -391,7 +391,9 @@ static void emit_ir_lambda(ParserState *ps, Expr *exp)
             KlrBuilder bldr;
             klr_builder_end(&bldr, scope->bb);
             KlrValue *ret_insn = klr_build_ret_void(&bldr);
-            klr_set_loc(ret_insn, ps->filename, lambda->body->loc);
+            if (debug_info_enabled()) {
+                klr_set_loc(ret_insn, ps->filename, lambda->body->loc);
+            }
         } else {
             build_return(ps, lambda->body->ir_val, lambda->body->loc);
         }
@@ -2989,8 +2991,11 @@ static void build_return(ParserState *ps, KlrValue *exp_val, Loc loc)
 
     KlrValue *ret_insn = klr_build_ret(&bldr, ret_ir_val);
 
-    // the return line is a stop point for the debugger and a traceback entry
-    klr_set_loc(ret_insn, ps->filename, loc);
+    // the return line is a debugger stop point, emitted only under -g; without
+    // it the lineinfo keeps the source-expression density used by tracebacks
+    if (debug_info_enabled()) {
+        klr_set_loc(ret_insn, ps->filename, loc);
+    }
 }
 
 /* A call of std/builtin's panic() or unreachable(): it never returns. */
@@ -3231,7 +3236,9 @@ static void emit_ir_return(ParserState *ps, Stmt *stmt)
         KlrBuilder bldr;
         klr_builder_end(&bldr, ps->scope->bb);
         KlrValue *ret_insn = klr_build_ret_void(&bldr);
-        klr_set_loc(ret_insn, ps->filename, stmt->loc);
+        if (debug_info_enabled()) {
+            klr_set_loc(ret_insn, ps->filename, stmt->loc);
+        }
         return;
     }
 
@@ -4101,6 +4108,26 @@ static void build_loop_range_cond(KlrBuilder *bldr, KlrValue *range_cur,
 }
 
 /*
+ * The loop-cond / loop-cond-incr blocks are synthesized control flow with no
+ * source expression of their own, so their instructions carry no loc. Without
+ * one the debugger's pc->line lookup (largest lineinfo pc <= current pc) maps
+ * the back-edge target to a stale line before the loop, producing a phantom
+ * backward stop on every iteration. Tag them with the `for` statement's line so
+ * each iteration stops at the loop header, as a source-level debugger should.
+ */
+static void set_loop_ctrl_loc(ParserState *ps, KlrBasicBlock *bb, Loc loc)
+{
+    // debug-only (-g): without it the lineinfo keeps the source-expression
+    // density used by exception tracebacks, not debugger stop points
+    if (!debug_info_enabled()) return;
+
+    KlrInsn *insn;
+    insn_foreach(insn, bb) {
+        klr_set_loc((KlrValue *)insn, ps->filename, loc);
+    }
+}
+
+/*
 header:                    ;; initialize（range or iterator）
     %state = new(...)
     jmp cond
@@ -4293,6 +4320,8 @@ static void emit_ir_for_stmt(ParserState *ps, Stmt *stmt)
         UNREACHABLE();
     }
 
+    set_loop_ctrl_loc(ps, loop_cond, stmt->loc);
+
     exit_scope(ps);
 
     // loop-body
@@ -4369,6 +4398,8 @@ static void emit_ir_for_stmt(ParserState *ps, Stmt *stmt)
     } else {
         UNREACHABLE();
     }
+
+    set_loop_ctrl_loc(ps, loop_cond_incr, stmt->loc);
 
     exit_scope(ps); // exit loop body block
 
