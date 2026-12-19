@@ -157,6 +157,8 @@ int kl_mo_is_local_func(Object *_m, Object *fn);
 void kl_init_module_stbl(void);
 void kl_fini_module_stbl(void);
 Object *kl_find_module(char *path);
+/* visit every loaded module; the visitor returns non-zero to stop early */
+void kl_foreach_module(int (*visit)(Object *, void *), void *ud);
 Object *kl_load_module(char *path);
 /* non-zero when a 'link' library failed to load: the launcher must not run the module */
 int kl_has_load_error(void);

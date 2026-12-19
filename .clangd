@@ -1,6 +1,8 @@
 CompileFlags:
   Add: [-ferror-limit=0]
 
+---
+
 If:
   PathMatch: [
     include/runtime/vm_ops.h,
@@ -10,9 +12,6 @@ If:
     include/parser/literal_as_expected.h,
     include/runtime/slotcalls.h,
   ]
-
-Index:
-  Background: Skip
 
 Diagnostics:
   Suppress: ["*"]

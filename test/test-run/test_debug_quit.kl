@@ -1,0 +1,10 @@
+// RUN: printf 'q\n' | koala --debug %s | filecheck %s
+
+func main() {
+    print("never")
+}
+
+// 'q' quits before the first statement runs: the program prints nothing
+// CHECK: > {{.*}}test_debug_quit.kl(4)main()
+// CHECK: (kldb)
+// CHECK-NOT: never

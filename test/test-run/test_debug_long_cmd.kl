@@ -1,0 +1,14 @@
+// RUN: printf 'p xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\np g\nc\n' | koala --debug %s | filecheck %s
+
+var g int = 10
+
+func main() {
+    let a = g + 1
+    print(a)
+}
+
+// An overlong command line (> 255 chars) is dropped whole: its tail must not
+// be parsed as further commands, and the next command still works.
+// CHECK: command too long
+// CHECK: 10
+// CHECK: 11

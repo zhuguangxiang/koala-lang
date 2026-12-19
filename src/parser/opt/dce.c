@@ -12,7 +12,8 @@ extern "C" {
 #endif
 
 /* Operators without side effects: on numbers / bool / str, and on optionals (`x != nil`). On any
- * other type (bytes / list / user class) an operator is a method call, which may have side effects */
+ * other type (bytes / list / user class) an operator is a method call, which may have side effects
+ */
 static int is_value_insn(KlrInsn *insn)
 {
     for (int i = 0; i < insn->num_opers; i++) {
@@ -42,6 +43,20 @@ static int has_side_effect(KlrInsn *insn)
         case OP_FMT:
             return 1;
 
+        case OP_BINARY_EQ:
+        case OP_BINARY_NE: {
+            /* Comparing two class literals compares type-object singletons by
+             * pointer identity. It never dispatches to a user-defined operator,
+             * so it is pure even for a user class: a dead one can be erased.
+             */
+            KlrValue *lhs = insn_oper_value(insn, 0);
+            KlrValue *rhs = insn_oper_value(insn, 1);
+            if ((lhs->kind == KLR_VALUE_KLASS || lhs->kind == KLR_VALUE_EXT_KLASS) &&
+                (rhs->kind == KLR_VALUE_KLASS || rhs->kind == KLR_VALUE_EXT_KLASS))
+                return 0;
+            return !is_value_insn(insn);
+        }
+
         case OP_BINARY_ADD:
         case OP_BINARY_SUB:
         case OP_BINARY_MUL:
@@ -52,8 +67,6 @@ static int has_side_effect(KlrInsn *insn)
         case OP_BINARY_XOR:
         case OP_BINARY_SHL:
         case OP_BINARY_SHR:
-        case OP_BINARY_EQ:
-        case OP_BINARY_NE:
         case OP_BINARY_LT:
         case OP_BINARY_LE:
         case OP_BINARY_GT:

@@ -1,0 +1,88 @@
+// RUN: koala %s | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s | filecheck %s
+// RUN: koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ --no-inline 2>&1 | filecheck %s
+
+// Regression for issue 166: a class literal used directly as a `==` / `!=` operand is a
+// symbol constant (KLASS / EXT_KLASS) in the IR. klr_build_cmp accepts it for EQ/NE and
+// isel materializes it (load_type) before the compare. Ordering comparisons on `type`
+// stay rejected by the semantic check (type inherits Equatable, not Comparable).
+// Two class literals are folded to a bool constant by const_copy_prop (do_fold), so
+// `T == T` / `T1 == T2` need no load_type at all.
+
+class Box {
+    func get() int { return 1 }
+}
+
+// float64 -> float64 (no widening): a float32 -> float64 helper would keep the narrow
+// runtime tag under --no-inline (issue 165), making typeof profile-dependent.
+func f(n float64) float64 {
+    return n
+}
+
+func main() {
+    // the original repro: typeof(call result) == external class literal
+    print(typeof(f(3.14)) == float64)
+    // CHECK: true
+    print(typeof(f(3.14)) != float64)
+    // CHECK-NEXT: false
+
+    // typeof literal vs class literal, both operand directions
+    print(typeof(10) == int)
+    // CHECK-NEXT: true
+    print(int == typeof(10))
+    // CHECK-NEXT: true
+    print(typeof(10) != str)
+    // CHECK-NEXT: true
+    print(str != typeof(10))
+    // CHECK-NEXT: true
+
+    // negative matches
+    print(typeof(10) == str)
+    // CHECK-NEXT: false
+    print(typeof("x") == int)
+    // CHECK-NEXT: false
+    print(typeof("x") == str)
+    // CHECK-NEXT: true
+
+    // two class literals (both operands materialized)
+    print(int == int)
+    // CHECK-NEXT: true
+    print(int == str)
+    // CHECK-NEXT: false
+    print(int != str)
+    // CHECK-NEXT: true
+
+    // compile-time fold of class-literal equality (const_copy_prop do_fold): the same
+    // class symbol folds to true (==) / false (!=), distinct classes to false / true.
+    // The compare becomes a bool constant, so no load_type is emitted at all.
+    print(float64 == float64)
+    // CHECK-NEXT: true
+    print(float64 != float64)
+    // CHECK-NEXT: false
+    print(float64 == int)
+    // CHECK-NEXT: false
+    print(float64 != int)
+    // CHECK-NEXT: true
+    print(Box == Box)
+    // CHECK-NEXT: true
+    print(Box != Box)
+    // CHECK-NEXT: false
+    print(Box == int)
+    // CHECK-NEXT: false
+
+    // local class literal (KLASS, not EXT_KLASS)
+    let b = Box()
+    print(typeof(b) == Box)
+    // CHECK-NEXT: true
+    print(Box == typeof(b))
+    // CHECK-NEXT: true
+    print(typeof(b) != Box)
+    // CHECK-NEXT: false
+
+    // register-register comparison (the pre-existing path) still works
+    let t type = typeof(10)
+    let u type = int
+    print(t == u)
+    // CHECK-NEXT: true
+}

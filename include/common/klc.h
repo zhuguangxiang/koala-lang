@@ -27,7 +27,8 @@ extern "C" {
 #define ITEM_ENUM        11
 #define ITEM_INLINE_SITE 12
 #define ITEM_INLINE_PC   13
-#define ITEM_MAX         14
+#define ITEM_LOCAL_NAME  14
+#define ITEM_MAX         15
 
 typedef struct _KlcFile {
     char *path;
@@ -338,6 +339,22 @@ typedef struct _KlcInlinePc {
 uint32_t klc_add_inline_site(KlcFile *klc, char *func_name, char *filename, uint32_t line,
                              uint32_t parent);
 void klc_add_inline_pc(KlcFile *klc, uint32_t pc, uint32_t site);
+
+/*
+ * A named local of a function, for the debugger of the debug profile (-g):
+ * the name -> slot mapping is stable because simple RA never reuses registers
+ */
+typedef struct _KlcLocalName {
+    // 0-based function index, same convention as KlcFunc.code_index
+    // (klc_get_code takes the raw vector index: code_index + 1)
+    uint16_t code_index;
+    // ITEM_CONST(name)
+    uint16_t name_index;
+    // register slot of the local
+    uint16_t slot;
+} KlcLocalName;
+
+void klc_add_local_name(KlcFile *klc, uint16_t code_index, char *name, uint16_t slot);
 
 #ifdef __cplusplus
 }

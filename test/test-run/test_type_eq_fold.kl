@@ -1,0 +1,24 @@
+// RUN: koala --dump=lir %s | filecheck %s
+// RUN: koala --dump=lir %s ++ --no-inline | filecheck %s
+// Class-literal `==` / `!=` is folded to a bool constant by const_copy_prop (do_fold);
+// the dead compare must then be removed by DCE so isel emits no load_type / num.eq /
+// num.ne in @main (issue 166). Covers external classes (EXT_KLASS) and a local class
+// (KLASS): a type-object identity compare is pure and never calls a user operator.
+
+class Box {}
+
+func main() {
+    print(float64 == float64)
+    print(float64 != float64)
+    print(float64 == int)
+    print(float64 != int)
+    print(Box == Box)
+    print(Box != Box)
+    print(Box == int)
+}
+
+// CHECK-LABEL: --- IR Dump After isel [@main] ---
+// CHECK-NOT: load_type
+// CHECK-NOT: num.eq
+// CHECK-NOT: num.ne
+// CHECK: ret void

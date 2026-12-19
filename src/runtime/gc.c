@@ -457,7 +457,7 @@ void gc_mark_stack(KoalaState *ks)
     }
 
     TValue *end = ks->stack_top;
-    if (ks->cf && ks->cf->code) end += ks->cf->code->cs.max_call_args;
+    if (ks->cf && ks->cf->code) end += ks->cf->code->max_call_args;
     for (TValue *v = ks->stack_base; v < end; v++) {
         gc_mark_value(v);
     }

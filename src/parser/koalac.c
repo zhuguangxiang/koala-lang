@@ -32,12 +32,14 @@ static void usage(void)
         "\nUsage: koalac [<options>] <package>|<file.kl>\n\n"
         "options:\n"
         "  -o <file>            Place the output into <file>.\n"
+        "  -g                   Generate debug information.\n"
         "  --irgen              Enable IR generation stage.\n"
         "  --ssa                Enable SSA construction stage.\n"
         "  --inline             Inline small functions of the current module.\n"
         "  --domtree            Build the dominator tree.\n"
         "  --unroll             Unroll small counted loops (needs --opt and --domtree).\n"
-        "  --recursive-self-inline  Inline direct self-recursive calls (needs --opt).\n"
+        "  --recursive-self-inline\n"
+        "                       Inline direct self-recursive calls (needs --opt).\n"
         "  --opt                Enable optimization passes (default).\n"
         "  --isel               Enable instruction selection stage.\n"
         "  --lsra               Enable linear scan register allocator.\n"
@@ -61,9 +63,11 @@ static void usage(void)
         "                           vreg      - dump virtual register info\n"
         "                           code      - codegen output\n"
         "                           itable    - dump interface table\n"
+        "                           locals    - dump local name table (debug profile)\n"
         "                           all       - dump all stages\n"
         "  --package-name       Specify the package name.\n"
-        "  --display-name=<name> Name of a single source file in errors and line info.\n"
+        "  --display-name=<name>\n"
+        "                       Name of a single source file in errors and line info.\n"
         "  --strip-lineinfo     Strip line information from the output.\n"
         "  -v, --version        Print koalac version.\n"
         "  -h, --help           Print this message.\n"
@@ -148,6 +152,8 @@ static DumpFlags parse_dump_flags(const char *s)
             flags |= DUMP_CODE;
         else if (str_equal(tok, "itable"))
             flags |= DUMP_ITABLE;
+        else if (str_equal(tok, "locals"))
+            flags |= DUMP_LOCALS;
         else if (str_equal(tok, "all"))
             flags |= DUMP_ALL;
 
@@ -203,7 +209,7 @@ static void parse_command(int argc, char *argv[])
     int opt_id;
     int long_index;
 
-    while ((opt_id = getopt_long(argc, argv, "o:vh", options, &long_index)) != -1) {
+    while ((opt_id = getopt_long(argc, argv, "o:vhg", options, &long_index)) != -1) {
         switch (opt_id) {
             case 1:
                 cmd_opt.enable_genir = 1;
@@ -301,6 +307,21 @@ static void parse_command(int argc, char *argv[])
 
             case 20:
                 display_name = optarg;
+                break;
+
+            /*
+             * -g: write debug information (local name table). The name -> slot
+             * mapping must be stable, so simple RA (no register reuse) is
+             * implied; --simple-ra is not exposed on the command line.
+             */
+            case 'g':
+                cmd_opt.enable_genir = 1;
+                if (cmd_opt.enable_ssa == 0) {
+                    cmd_opt.enable_opt = 1;
+                }
+                cmd_opt.enable_isel = 1;
+                cmd_opt.enable_simple_ra = 1;
+                cmd_opt.enable_debug_info = 1;
                 break;
 
             case 'o': {
@@ -646,7 +667,22 @@ static int compile(ParserModule *pm)
         kl_do_isel(m);
     }
 
-    if (lsra_enabled()) {
+    /* the debug profile prefers simple RA: no register reuse, stable local slots */
+    if (simple_ra_enabled()) {
+        void kl_do_simple_ra(KlrModule * m);
+
+        int errors = 0;
+        if (m) {
+            errors = m->errors;
+        }
+
+        kl_do_simple_ra(m);
+
+        if (m && m->errors > errors) {
+            errno = -1;
+            return -1;
+        }
+    } else if (lsra_enabled()) {
         int errors = m ? m->errors : 0;
         kl_do_lsra(m);
         if (m && m->errors > errors) {

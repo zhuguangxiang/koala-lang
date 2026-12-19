@@ -348,7 +348,7 @@ static KlrValue *_build_opt_obj_intf_upcast(ParserState *ps, KlrValue *obj, Type
 }
 
 static void emit_ir_visit_expr(ParserState *ps, Expr *exp);
-static void build_return(ParserState *ps, KlrValue *exp_val);
+static void build_return(ParserState *ps, KlrValue *exp_val, Loc loc);
 
 static void emit_ir_lambda(ParserState *ps, Expr *exp)
 {
@@ -390,9 +390,10 @@ static void emit_ir_lambda(ParserState *ps, Expr *exp)
         if (type_is_no_type(func->ret)) {
             KlrBuilder bldr;
             klr_builder_end(&bldr, scope->bb);
-            klr_build_ret_void(&bldr);
+            KlrValue *ret_insn = klr_build_ret_void(&bldr);
+            klr_set_loc(ret_insn, ps->filename, lambda->body->loc);
         } else {
-            build_return(ps, lambda->body->ir_val);
+            build_return(ps, lambda->body->ir_val, lambda->body->loc);
         }
     }
     if (dump_no_opt_ir_enabled()) {
@@ -2958,7 +2959,7 @@ static void emit_ir_fields(ParserState *ps, ParserScope *scope, Vector *fields)
     }
 }
 
-static void build_return(ParserState *ps, KlrValue *exp_val)
+static void build_return(ParserState *ps, KlrValue *exp_val, Loc loc)
 {
     FuncSymbol *fn_sym = get_current_function(ps);
     TypeSpec *ret_ts = klr_lower_type(fn_sym->ret);
@@ -2986,7 +2987,10 @@ static void build_return(ParserState *ps, KlrValue *exp_val)
         }
     }
 
-    klr_build_ret(&bldr, ret_ir_val);
+    KlrValue *ret_insn = klr_build_ret(&bldr, ret_ir_val);
+
+    // the return line is a stop point for the debugger and a traceback entry
+    klr_set_loc(ret_insn, ps->filename, loc);
 }
 
 /* A call of std/builtin's panic() or unreachable(): it never returns. */
@@ -3091,7 +3095,7 @@ static void emit_ir_func_decl(ParserState *ps, Stmt *stmt)
         emit_ir_stmt(ps, s);
         Expr *exp = ((ExprStmt *)s)->exp;
         if (exp && !type_is_no_type(exp->ts) && exp->ir_val) {
-            build_return(ps, exp->ir_val);
+            build_return(ps, exp->ir_val, exp->loc);
         }
         need_emit_body = 0;
     }
@@ -3226,7 +3230,8 @@ static void emit_ir_return(ParserState *ps, Stmt *stmt)
         build_with_exits(ps, NULL);
         KlrBuilder bldr;
         klr_builder_end(&bldr, ps->scope->bb);
-        klr_build_ret_void(&bldr);
+        KlrValue *ret_insn = klr_build_ret_void(&bldr);
+        klr_set_loc(ret_insn, ps->filename, stmt->loc);
         return;
     }
 
@@ -3241,11 +3246,11 @@ static void emit_ir_return(ParserState *ps, Stmt *stmt)
         KlrValue *tmp = klr_build_local(&bldr, exp->ts, "with.ret");
         klr_build_move(&bldr, tmp, exp->ir_val);
         build_with_exits(ps, NULL);
-        build_return(ps, tmp);
+        build_return(ps, tmp, stmt->loc);
         return;
     }
 
-    build_return(ps, exp->ir_val);
+    build_return(ps, exp->ir_val, stmt->loc);
 
     // add a dead block after return to avoid generating code after return
     // ps->scope->bb = klr_append_block(CURRENT_FUNC, "dead.code");

@@ -242,6 +242,14 @@ static void print_load_func_insn(KlrInsn *insn, FILE *fp)
     print_operand(&insn->opers[1], fp);
 }
 
+static void print_load_type_insn(KlrInsn *insn, FILE *fp)
+{
+    fprintf(fp, "%s ", op_name(insn->code));
+    print_operand(&insn->opers[0], fp);
+    fprintf(fp, ", ");
+    print_operand(&insn->opers[1], fp);
+}
+
 static void print_move_true_insn(KlrInsn *insn, FILE *fp)
 {
     fprintf(fp, "move_true ");
@@ -677,6 +685,10 @@ void klr_print_insn(KlrInsn *insn, FILE *fp)
 
         case OP_LOAD_FUNC:
             print_load_func_insn(insn, fp);
+            break;
+
+        case OP_LOAD_TYPE:
+            print_load_type_insn(insn, fp);
             break;
 
         case OP_MOVE_TRUE:

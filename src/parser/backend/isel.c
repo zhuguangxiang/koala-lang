@@ -297,7 +297,13 @@ static KlrValue *lower_type_value(KlrInsn *at, KlrValue *val)
 {
     KlrBuilder bldr;
     klr_builder_before(&bldr, at);
-    KlrValue *local = klr_build_local(&bldr, val->ts, "");
+    /* A class symbol's ->ts is the class itself (its instance type), not the metatype.
+     * The materialized value is a `type` value, so the local must carry the metatype:
+     * as operand 0 of a compare, the class's own ts (e.g. int) would pick an int rule
+     * and emit OP_INT_EQ on a TypeObject. Mirrors lower_function_value using the proto
+     * rather than the function's return type.
+     */
+    KlrValue *local = klr_build_local(&bldr, type_type_spec(), "");
     klr_build_load_type(&bldr, local, val);
     return local;
 }
@@ -477,6 +483,18 @@ static KlrValue *lower_push_const(KlrConst *c, KlrInsn *insn, OpCode op)
 static inline int allow_fixedslot(KlrInsn *insn)
 {
     if (insn->use_count != 1) return 0;
+
+    /*
+     * Debug profile: a named local must keep its dedicated register so the
+     * debugger can read it by name (issue 168). Pinning it to a call slot
+     * would drop it from the name table and let later calls clobber it;
+     * fall through to the anonymous-copy path instead.
+     */
+    if (simple_ra_enabled() && klr_is_local((KlrValue *)insn)) {
+        char *name = ((KlrValue *)insn)->name;
+        if (name && name[0]) return 0;
+    }
+
     // if (insn->code >= OP_NUM_ADD && insn->code <= OP_NUM_GE) {
     //     return 0;
     // }

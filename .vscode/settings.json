@@ -187,10 +187,8 @@
     "editor.cursorSurroundingLines": 0,
     "cmake.setBuildTypeOnMultiConfig": true,
     "editor.accessibilityPageSize": 15,
-    "C_Cpp.errorSquiggles": "disabled",
     "dateTime.use24HourClock": false,
     "dateTime.showAMPM": true,
-    "C_Cpp.default.compilerPath": "/usr/bin/gcc",
     // "editor.fontWeight": "100",
     "cmake.configureOnEdit": false,
     "cmake.configureArgs": [

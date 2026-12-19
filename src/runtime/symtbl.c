@@ -57,6 +57,21 @@ Object *stbl_find_obj(HashMap *map, char *name)
     return found ? found->obj : NULL;
 }
 
+/*
+ * visit every object of the table in insertion order; the visitor returns
+ * non-zero to stop the walk early
+ */
+void stbl_foreach_obj(HashMap *map, int (*visit)(Object *, void *), void *ud)
+{
+    HashMapIter it;
+    hashmap_iter_init(map, &it, 0, 1);
+
+    while (hashmap_iter_next(&it)) {
+        SymbolEntry *e = hashmap_iter_entry(&it);
+        if (visit(e->obj, ud)) return;
+    }
+}
+
 static void __stbl_entry_free__(void *ptr, void *arg) { free(ptr); }
 
 void stbl_init(HashMap *map) { hashmap_init(map, __stbl_equal__); }

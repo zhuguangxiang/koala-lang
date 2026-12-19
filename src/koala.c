@@ -15,6 +15,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "args.h"
+#include "debug.h"
 #include "koalapath.h"
 #include "str.h"
 
@@ -73,9 +74,21 @@ static int compile(const char *input, const char *display_name, const char *outp
 
     argv[n++] = "koalac";
     argv[n++] = "--cgen";
-    argv[n++] = "--fusion";
-    argv[n++] = "--tail-call";
+
+    /*
+     * Debug profile: no fusion/tail-call so frames stay 1:1 with source
+     * calls and stepping semantics are clean (see docs/koala_debug.md).
+     */
+    if (!opt->debug) {
+        argv[n++] = "--fusion";
+        argv[n++] = "--tail-call";
+    }
+
     argv[n++] = "--write-klc";
+
+    if (opt->debug) {
+        argv[n++] = "-g";
+    }
 
     if (opt->enable_ssa) {
         argv[n++] = "--ssa";
@@ -93,7 +106,7 @@ static int compile(const char *input, const char *display_name, const char *outp
         argv[n++] = "--strip-lineinfo";
     }
 
-    if (!opt->disable_inline) {
+    if (!opt->disable_inline && !opt->debug) {
         argv[n++] = "--inline";
     }
 
@@ -254,6 +267,17 @@ static void remove_temp_source(char *path)
 
 static int koala_main(KoalaOptions *opt)
 {
+    if (opt->debug) {
+        if (opt->strip_lineinfo) {
+            fprintf(stderr, "koala: --debug cannot be used with --strip-lineinfo\n");
+            return -1;
+        }
+
+        /* the debugger hooks live in the interpreter dispatch loop */
+        opt->disable_jit = 1;
+        kl_debug_on = 1;
+    }
+
     const char *input = opt->input;
 
     // -e <code> or "-" (stdin): the program has no file of its own; like
@@ -288,7 +312,9 @@ static int koala_main(KoalaOptions *opt)
     // if the sibling .klc already exists, run it directly.
     // No freshness check on purpose: input may be a directory, whose mtime
     // does not reflect source content changes.
-    if (!opt->compile_only && !temp_src) {
+    // Debug mode always recompiles: the sibling .klc may carry the normal
+    // (optimized, inlined) profile without a local-name table.
+    if (!opt->compile_only && !temp_src && !opt->debug) {
         char *klc_file = normalize_input(input);
         if (klc_file) {
             if (file_exists(klc_file)) {

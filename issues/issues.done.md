@@ -77,3 +77,39 @@
 ## 158. 新建调用帧残留旧引用被 GC 当作根：`gc_mark` 断言 `hdr->color != 0`
 
 - [x] 已修复：普通调用、尾调用、JIT 直接调用/自调用、`_incr_stack_top` 建帧时清理新进入扫描范围的槽；五个 `test_gc_stale_*` 用例（默认 JIT 与 JIT=0）；Debug/Release lit 698/698、CTest 16/16，ASAN lit 698/698、CTest 15/15；性能未测 → [详情](done/issue-158.md)
+
+## 159. OSR 入口参数守卫对自由函数不生效：`cs.nargs` 未赋值恒为 0
+
+- [x] 已修复：加载时从 ITEM_FUNC 元数据为自由函数（含被提升的 lambda）补赋 `cs.nargs`，OSR 守卫生效；@mock stub 占槽时跳过；顺带删除 `CodeSpec` 死字段 `filename`/`line_table`；lit 709/709 + C 16/16 → [详情](done/issue-159.md)
+
+## 166. `typeof(expr) == <type>` 编译 panic：类字面量 KLASS 操作数未物化
+
+- [x] 已修复：EQ/NE 放宽符号常量 + isel 元类型物化 + const_copy_prop 指针相等折叠 + DCE 类符号纯度删死比较 + printer load_type；3 个回归测试全剖面 PASS，未引入新回归失败 → [详情](done/issue-166.md)
+
+## 167. `return <局部>` 行无 lineinfo：调试器无法在 return 行下断点/单步
+
+- [x] 已修复：`klr_build_ret`/`ret_void` 返回指令，`build_return`/`emit_ir_return`/lambda/表达式体附语句 loc；return 行可断点/单步，全剖面 lineinfo 更精确；test_debug_step STEP/RET/FINISH 定稿，lit 709/709 + C 16/16 → [详情](done/issue-167.md)
+
+## 168. debug 剖面标量 `let` 全被 copy-prop 转发消除：`p <局部>` 只能报「已优化消除」
+
+- [x] 方案 A 已实施：debug 剖面 const-copy-prop 不转发 let 使用 + isel 不把单使用命名局部钉进调用槽；`p y/w/a/o` 显示实值、未赋值 nil、真正无使用仍报「已优化消除」；正常剖面字节码不变，lit 709/709 + C 16/16 → [详情](done/issue-168.md)
+
+## 169. `p` 求值期间其他线程的 G 未被冻结（in_eval 在取锁前全局快返回）
+
+- [x] 已修复：快返回限定求值线程（`in_eval` + `eval_tid`），其他线程取锁阻塞保持冻结；test_debug_co.kl 双线程数回归（求值内 spawn 的 G 冻结到 c），lit 714/714 + C 16/16 → [详情](done/issue-169.md)
+
+## 171. 调试器与 .klc 名表评审修复（9 项）：长行/长命令/slot 宽度/段标签等
+
+- [x] 已修复：`l` 长行行号漂移 / 超长命令整行丢弃 / 名表 EOF 兼容约定显式注释（段标签与 slot uint32 均按用户决定还原）/ `fini_ptr_items` 更名 / code_index 约定注释 + @mock stub 跳过 / 注释风格统一；local_names 初始化释放核实无遗漏；新增 3 个回归，debug/release/asan 三套全过（lit 717/717） → [详情](done/issue-171.md)
+
+## 173. 跨模块断点不可用：`b <func>` / `b <file>:<line>` 只搜当前帧所在模块
+
+- [x] 已修复：`b <func>` / `b <file>:<line>` 先搜当前模块，未命中遍历其余已加载模块（kl_foreach_module，首命中生效）；方法名需 mangled 名（如 Res$use，已写入文档）；新增回归 test_debug_cross_module.kl，debug/release/asan 三套全过（lit 718/718） → [详情](done/issue-173.md)
+
+## 175. `b` 支持模块名限定断点：`b <module>:<func>` / `b <module>:<line>` 精确搜索
+
+- [x] 已实现：模块限定断点精确搜索（完整路径精确优先、唯一 `/` 边界后缀次之，歧义列候选拒绝）；`b <module>:<line>` 按行号在该模块内解析；test_debug_cross_module.kl 扩展限定形式与报错断言，文档同步，debug/release/asan 三套全过（lit 718/718） → [详情](done/issue-175.md)
+
+## 176. 方法断点自然写法：`b Res.use` / `b use`（点号翻译 + 裸名 `$` 后缀匹配）
+
+- [x] 已实现：点号 Class.method 翻译 mangled 名精确匹配；裸方法名按最后一个 `$` 后缀回退（精确函数名优先），全局与模块限定一致；test_debug_cross_module.kl 扩展四种方法写法断言，文档同步，debug/release/asan 三套全过（lit 718/718） → [详情](done/issue-176.md)

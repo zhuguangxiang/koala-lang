@@ -25,6 +25,7 @@ typedef enum _DumpFlags {
     DUMP_DOMTREE = 1 << 8,
     DUMP_UNROLL_IR = 1 << 9,
     DUMP_RECURSIVE_INLINE_IR = 1 << 10,
+    DUMP_LOCALS = 1 << 11,
     DUMP_ALL = 0xFFFFFFFF,
 } DumpFlags;
 
@@ -38,6 +39,8 @@ typedef struct _CompileOptions {
     int enable_opt;
     int enable_isel;
     int enable_lsra;
+    int enable_simple_ra;
+    int enable_debug_info;
     int enable_cgen;
     int enable_fusion;
     int enable_tail_call;
@@ -62,6 +65,8 @@ extern CompileOptions cmd_opt;
 #define isel_enabled()                  (cmd_opt.enable_isel)
 #define fusion_enabled()                (cmd_opt.enable_fusion)
 #define lsra_enabled()                  (cmd_opt.enable_lsra)
+#define simple_ra_enabled()             (cmd_opt.enable_simple_ra)
+#define debug_info_enabled()            (cmd_opt.enable_debug_info)
 #define cgen_enabled()                  (cmd_opt.enable_cgen)
 #define tail_call_enabled()             (cmd_opt.enable_tail_call)
 #define is_build_stdlib()               (cmd_opt.build_stdlib)
@@ -81,6 +86,7 @@ extern CompileOptions cmd_opt;
 #define dump_domtree_enabled()             ((cmd_opt.dump & DUMP_DOMTREE) != 0)
 #define dump_unroll_ir_enabled()           ((cmd_opt.dump & DUMP_UNROLL_IR) != 0)
 #define dump_recursive_inline_ir_enabled() ((cmd_opt.dump & DUMP_RECURSIVE_INLINE_IR) != 0)
+#define dump_locals_enabled()              ((cmd_opt.dump & DUMP_LOCALS) != 0)
 
 #ifdef __cplusplus
 }

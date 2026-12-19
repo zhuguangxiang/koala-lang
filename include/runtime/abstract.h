@@ -21,7 +21,7 @@ extern "C" {
 
 static inline void _incr_stack_top(KoalaState *ks)
 {
-    int max_call_args = ks->cf->code->cs.max_call_args;
+    int max_call_args = ks->cf->code->max_call_args;
     ks->stack_top += max_call_args;
     /* issue 158: the GC scan bound moves from old top + M to new top + M;
      * [old top + M, new top + M) may hold stale references of returned
@@ -35,7 +35,7 @@ static inline void _incr_stack_top(KoalaState *ks)
 
 static inline void _decr_stack_top(KoalaState *ks)
 {
-    int max_call_args = ks->cf->code->cs.max_call_args;
+    int max_call_args = ks->cf->code->max_call_args;
     ks->stack_top -= max_call_args;
 }
 

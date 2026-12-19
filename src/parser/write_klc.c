@@ -472,6 +472,50 @@ static void write_inline_sites(KlMachModule *m, KlcFile *klc)
     }
 }
 
+/*
+ * Local names of the debug profile (-g): params and named locals keep
+ * dedicated slots (simple RA), so the name -> slot mapping is stable
+ * for the debugger
+ */
+static void write_local_names(KlcFile *klc, KlrFunc *fn, uint16_t code_index)
+{
+    /* --dump=locals prints exactly the entries written to the .klc, so the
+     * dump shares the filters below (what you see is what is written) */
+    int dump = dump_locals_enabled();
+    if (dump) {
+        printf("\n--- local names of @%s ---\n", fn->name);
+    }
+
+    /* val->name is the source name; klr_value_name adds a display prefix */
+    KlrParam **param;
+    vector_foreach_ptr(param, &fn->params) {
+        KlrValue *val = (KlrValue *)(*param);
+        if (val->vreg < 0) continue;
+        char *name = val->name;
+        if (!name || !name[0]) continue;
+        klc_add_local_name(klc, code_index, name, (uint16_t)val->vreg);
+        if (dump) {
+            printf("  %s -> r%d\n", name, val->vreg);
+        }
+    }
+
+    KlrBasicBlock *bb;
+    KlrInsn *insn;
+    basic_block_foreach(bb, fn) {
+        insn_foreach(insn, bb) {
+            if (insn->fixedslot) continue;
+            if (!klr_is_local((KlrValue *)insn)) continue;
+            if (insn->vreg < 0) continue;
+            char *name = ((KlrValue *)insn)->name;
+            if (!name || !name[0]) continue;
+            klc_add_local_name(klc, code_index, name, (uint16_t)insn->vreg);
+            if (dump) {
+                printf("  %s -> r%d\n", name, insn->vreg);
+            }
+        }
+    }
+}
+
 static void write_rt_data(KlMachModule *m, KlcFile *klc, HashMap *stbl)
 {
     klc->num_rt_consts = vector_size(&m->const_pool);
@@ -541,6 +585,10 @@ static void write_rt_data(KlMachModule *m, KlcFile *klc, HashMap *stbl)
         ASSERT(index >= 1);
         ASSERT(index - 1 == mach->index);
         fn_sym->code_index = index - 1;
+
+        if (debug_info_enabled()) {
+            write_local_names(klc, fn, index - 1);
+        }
     }
 
     FINI_BUF(buf);

@@ -11,6 +11,7 @@
 #include "args.h"
 #include "atom.h"
 #include "bytesobj.h"
+#include "debug.h"
 #include "excobj.h"
 #include "gc.h"
 #include "gcmodule.h"
@@ -55,6 +56,9 @@ static void kl_g_free(Object *obj)
     list_remove(&ks->task.group_link);
     kl_free_exc(ks->exc);
     ks->exc = NULL;
+
+    /* drop any pending debugger step request of this G */
+    kl_debug_g_free(ks);
 }
 
 /* pub class Task: a G seen by Koala code */

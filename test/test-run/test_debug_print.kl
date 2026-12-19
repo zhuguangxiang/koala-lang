@@ -1,0 +1,79 @@
+// RUN: printf 'p g\np r0\nc\n' | koala --debug %s | filecheck %s --check-prefix=GLOBAL
+// RUN: printf 's\ns\np x\np y\np unused\np w\np r0\np nope\nc\n' | koala --debug %s | filecheck %s --check-prefix=LOCAL
+// RUN: printf 'b 40\nc\np o\np g_bad\nc\n' | koala --debug %s | filecheck %s --check-prefix=OBJ
+// RUN: printf 's\nup\np a\ndown\np x\nframe 1\nframe 9\nup\nc\n' | koala --debug %s | filecheck %s --check-prefix=FRAME
+
+// Debugger variable inspection (step 6). p resolves a named local through
+// the debug name table, r<i> reads a raw slot, and a global by name; a name
+// in neither table was eliminated by opt and is reported as such. frame,
+// up and down select the frame that l/p/b inspect. Printing an object runs
+// its to_str koala method under a reentrancy guard; a to_str that raises
+// is reported and the exception cleared so the program still finishes.
+
+var g int = 10
+
+class Box : ToString {
+    var v int
+    func __init__(v int) { self.v = v }
+    func to_str() str { return "Box(" + self.v.to_str() + ")" }
+}
+
+class Bad : ToString {
+    func to_str() str {
+        panic("bad str")
+        return ""
+    }
+}
+
+var g_bad Bad = Bad()
+
+func helper(x int) int {
+    let y = x + 1
+    let unused = 42
+    let w = y + 1
+    return w
+}
+
+func main() {
+    let a = helper(3)
+    let o = Box(a)
+    print(o.to_str())
+}
+
+// globals are visible by name; r0 of main is the not-yet-assigned `a`
+// GLOBAL: > {{.*}}test_debug_print.kl(38)main()
+// GLOBAL: 10
+// GLOBAL: nil
+// GLOBAL: Box(5)
+
+// two s land on helper's `let w` line (the unused local was optimized away);
+// x/y hold their values, w is not assigned yet, r0 is the parameter x
+// LOCAL: > {{.*}}test_debug_print.kl(31)helper()
+// LOCAL: > {{.*}}test_debug_print.kl(33)helper()
+// LOCAL: 3
+// LOCAL: 4
+// LOCAL: no local or global named 'unused' (optimized away?)
+// LOCAL: nil
+// LOCAL: 3
+// LOCAL: no local or global named 'nope' (optimized away?)
+// LOCAL: Box(5)
+
+// p o runs Box.to_str (koala code) without stopping inside it; p g_bad reports
+// the panic raised by Bad.to_str and clears it, so `c` still finishes
+// OBJ: breakpoint 1 at {{.*}}test_debug_print.kl:40 in main()
+// OBJ: > {{.*}}test_debug_print.kl(40)main()
+// OBJ: Box(5)
+// OBJ: error: bad str
+// OBJ: Box(5)
+
+// up/down/frame select the frame for p; a is still nil in the caller while
+// helper runs; frame numbers follow bt, out-of-range and edges are reported
+// FRAME: > {{.*}}test_debug_print.kl(31)helper()
+// FRAME: > {{.*}}test_debug_print.kl(38)main()
+// FRAME: nil
+// FRAME: > {{.*}}test_debug_print.kl(31)helper()
+// FRAME: 3
+// FRAME: > {{.*}}test_debug_print.kl(38)main()
+// FRAME: no frame 9
+// FRAME: already at the outermost frame
+// FRAME: Box(5)

@@ -5,6 +5,7 @@
 
 #include <math.h>
 #include "abstract.h"
+#include "debug.h"
 #include "jit/jit.h"
 #include "opcode_only.h"
 #include "safepoint.h"
@@ -47,7 +48,7 @@ static inline void vm_clear_grown(TValue *old_end, TValue *new_end)
 static int vm_frame_fits(KoalaState *ks, TValue *base, CodeObject *code)
 {
     size_t available = (size_t)(ks->stack_limit - base);
-    return (size_t)code->cs.nlocals + (size_t)code->cs.max_call_args <= available;
+    return (size_t)code->nlocals + (size_t)code->max_call_args <= available;
 }
 
 /* one compilation at a time: the code arena and the stats are shared */
@@ -99,7 +100,7 @@ static inline JitFunc jit_try_osr(CallFrame *cf, uint32_t pc)
     if (!e || !e->osr_n) return NULL;
 
     /* parameter registers: the declared params plus a method's implicit self */
-    int nparams = co->cs.nargs;
+    int nparams = co->nargs;
     if (co->flags & CODE_FLAG_METH) nparams++;
     if (nparams > cf->nlocals) nparams = cf->nlocals;
     if (!jit_params_ok(cf->locals, nparams)) return NULL;
@@ -225,10 +226,10 @@ local_tailcall:
     // TValue *top = ks->stack_top;
     TValue *regs = cf->locals;
     CodeObject *code = cf->code;
-    uint32_t *pc = codes + code->cs.start_pc;
+    uint32_t *pc = codes + code->start_pc;
 
 #ifndef NDEBUG
-    int max_regs = cf->nlocals + code->cs.max_call_args;
+    int max_regs = cf->nlocals + code->max_call_args;
 #endif
 
     TValue result = nil_value;
@@ -251,6 +252,11 @@ main_loop:
     dispatch:
         inst = *pc++;
         op = I_OP(inst);
+
+        if (__builtin_expect(kl_debug_on, 0)) {
+            cf->pc = (uint32_t)(pc - codes) - 1;
+            kl_debug_at_insn(ks, cf);
+        }
 
 #ifdef USE_COMPUTED_GOTOS
         /* initial jump into the instruction stream */
@@ -302,8 +308,8 @@ done:
 void kl_frame_clear_stale(TValue *locals, CodeObject *caller, CodeObject *callee)
 {
     TValue *old_end = locals;
-    if (caller) old_end += caller->cs.max_call_args;
-    TValue *new_end = locals + callee->cs.nlocals + callee->cs.max_call_args;
+    if (caller) old_end += caller->max_call_args;
+    TValue *new_end = locals + callee->nlocals + callee->max_call_args;
     vm_clear_grown(old_end, new_end);
 }
 
@@ -328,7 +334,7 @@ static CallFrame *_new_frame(KoalaState *ks, CodeObject *code)
         cf->module = ((TypeObject *)owner)->module;
     }
 
-    cf->nlocals = code->cs.nlocals;
+    cf->nlocals = code->nlocals;
 
     CodeObject *caller = NULL;
     if (ks->cf) caller = ks->cf->code;
@@ -512,12 +518,12 @@ TValue kl_jit_tail_call(TValue *args, TValue *out, Object *fn, TValue *callee, i
     }
     memmove(cf->locals, args, sizeof(TValue) * nargs);
     /* issue 158: a larger callee moves the scan bound up past the old frame */
-    vm_clear_grown(cf->locals + cf->nlocals + cf->code->cs.max_call_args,
-                   cf->locals + co->cs.nlocals + co->cs.max_call_args);
+    vm_clear_grown(cf->locals + cf->nlocals + cf->code->max_call_args,
+                   cf->locals + co->nlocals + co->max_call_args);
     cf->code = co;
     Object *owner = co->owner;
     cf->module = IS_MODULE(owner) ? owner : ((TypeObject *)owner)->module;
-    cf->nlocals = co->cs.nlocals;
+    cf->nlocals = co->nlocals;
     cf->tailcalls++;
     ks->stack_top = cf->locals + cf->nlocals;
     ASSERT(ks->stack_top <= ks->stack_base + ks->stack_size);

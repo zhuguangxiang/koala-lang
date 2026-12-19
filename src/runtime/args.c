@@ -31,10 +31,12 @@ static void print_usage(const char *prog)
         "  --ssa                Enable SSA construction stage.\n"
         "  --no-inline          Do not inline functions (inlined by default).\n"
         "  --no-jit             Run in the interpreter only (JIT enabled by default).\n"
+        "  --debug              Source-level debug mode (implies --no-jit).\n"
         "  --fast-exit          Skip per-object heap teardown at exit (off by default).\n"
         "  --domtree            Build the dominator tree.\n"
         "  --unroll             Unroll small counted loops (needs --domtree).\n"
-        "  --recursive-self-inline  Inline direct self-recursive calls (needs opt).\n"
+        "  --recursive-self-inline\n"
+        "                       Inline direct self-recursive calls (needs opt).\n"
         "  --int-trap           Enable trap checking for integer cast.\n"
         "  --float-trap         Enable trap checking for float cast.\n"
         "  --dump=<list>        Dump internal information.\n"
@@ -50,6 +52,7 @@ static void print_usage(const char *prog)
         "                           vreg      - dump virtual register info\n"
         "                           code      - codegen output\n"
         "                           itable    - dump interface table\n"
+        "                           locals    - dump local name table (debug profile)\n"
         "                           all       - dump all stages\n"
         "  --package-name       Specify the package name.\n"
         "  --strip-lineinfo     Strip line information from the output.\n"
@@ -156,6 +159,9 @@ static int _parse_args(int argc, char *argv[], const char *optstring,
             case 13:
                 opt->fast_exit = 1;
                 break;
+            case 14:
+                opt->debug = 1;
+                break;
             default:
                 return -1;
         }
@@ -221,6 +227,7 @@ int kl_parse_args(int argc, char *argv[])
         { "recursive-self-inline", no_argument, 0, 11 },
         { "no-jit", no_argument, 0, 12 },
         { "fast-exit", no_argument, 0, 13 },
+        { "debug", no_argument, 0, 14 },
         { 0, 0, 0, 0 },
     };
 

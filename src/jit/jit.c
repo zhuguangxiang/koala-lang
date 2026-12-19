@@ -220,7 +220,7 @@ void kl_jit_osr_entered(CodeObject *code, uint32_t pc)
         __atomic_fetch_add(&jit_stats_data.osr_entered, 1, __ATOMIC_RELAXED);
     }
     if (jit_trace()) {
-        const char *name = code->cs.name;
+        const char *name = code->name;
         if (!name) name = "?";
         fprintf(stderr, "[jit] osr @%s pc=%u\n", name, pc);
     }
@@ -1692,10 +1692,10 @@ static void emit_stack_slot(JitCtx *j, int n)
 static void emit_frame_clear(JitCtx *j, int nlocals, CodeObject *caller, CodeObject *callee)
 {
     EmitBuf *b = &j->buf;
-    int count = callee->cs.nlocals + callee->cs.max_call_args - caller->cs.max_call_args;
+    int count = callee->nlocals + callee->max_call_args - caller->max_call_args;
     if (count <= 0) return; /* nothing new enters the scan range */
 
-    int32_t disp = (nlocals + caller->cs.max_call_args) * 16;
+    int32_t disp = (nlocals + caller->max_call_args) * 16;
     if (count <= FRAME_CLEAR_INLINE_MAX) {
         emit_alu_reg_reg(b, ALU_XOR, RCX, RCX);
         for (int i = 0; i < count; i++) emit_mov_mem_reg(b, RBX, disp + i * 16, RCX);
@@ -1795,7 +1795,7 @@ static void emit_direct_call(JitCtx *j, int rd, int nargs, int nlocals, CodeObje
                              CodeObject *co, int pc_abs)
 {
     EmitBuf *b = &j->buf;
-    int cn = co->cs.nlocals;
+    int cn = co->nlocals;
     Object *mod = co->owner;
     if (!IS_MODULE(mod)) mod = ((TypeObject *)mod)->module;
 
@@ -1818,7 +1818,7 @@ static void emit_direct_call(JitCtx *j, int rd, int nargs, int nlocals, CodeObje
     }
 
     /* rax = ks; the callee's registers and call area must fit the VM stack */
-    emit_stack_slot(j, nlocals + cn + co->cs.max_call_args);
+    emit_stack_slot(j, nlocals + cn + co->max_call_args);
     emit_alu_reg_mem(b, ALU_CMP, RCX, RAX, (int32_t)offsetof(KoalaState, stack_limit));
     size_t jbe = emit_pos(b);
     emit_jcc_rel32(b, CC_BE, 0);
@@ -2314,7 +2314,7 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
             rt = I_VAL(insn, 0, 8);
             int kind = (op == OP_INT_SHR) ? 1 : (op == OP_UINT_SHR) ? 2 : 0;
             int32_t stag = (op == OP_UINT_SHL || op == OP_UINT_SHR) ? TAG_UINT64 : TAG_INT64;
-            emit_reg_shift(j, rd, rs, rt, kind, stag, code->cs.start_pc + pc);
+            emit_reg_shift(j, rd, rs, rt, kind, stag, code->start_pc + pc);
             break;
         }
 
@@ -2323,7 +2323,7 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
             rd = I_VAL(insn, 16, 8);
             rs = I_VAL(insn, 8, 8);
             rt = I_VAL(insn, 0, 8);
-            emit_div_rrr(j, rd, rs, rt, op == OP_INT_MOD, 0, code->cs.start_pc + pc);
+            emit_div_rrr(j, rd, rs, rt, op == OP_INT_MOD, 0, code->start_pc + pc);
             break;
 
         case OP_INT_DIV_IMM:
@@ -2340,7 +2340,7 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
             rd = I_VAL(insn, 16, 8);
             rs = I_VAL(insn, 8, 8);
             rt = I_VAL(insn, 0, 8);
-            emit_div_rrr(j, rd, rs, rt, op == OP_UINT_MOD, 1, code->cs.start_pc + pc);
+            emit_div_rrr(j, rd, rs, rt, op == OP_UINT_MOD, 1, code->start_pc + pc);
             break;
 
         case OP_UINT_DIV_IMM:
@@ -2536,10 +2536,10 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
             int flg = I_VAL(insn, 20, 4);
             rd = I_VAL(insn, 8, 12);
             int nargs = I_VAL(insn, 0, 8);
-            uint32_t payload = m->codes[code->cs.start_pc + pc + 1];
+            uint32_t payload = m->codes[code->start_pc + pc + 1];
             if (flg == 1 || flg == 2) {
-                emit_dyn_call(j, rd, nargs, code->cs.nlocals, flg == 2 ? (int)payload : -1,
-                              (int)payload, code->cs.start_pc + pc);
+                emit_dyn_call(j, rd, nargs, code->nlocals, flg == 2 ? (int)payload : -1,
+                              (int)payload, code->start_pc + pc);
                 return 2;
             }
             if (flg != 0) {
@@ -2549,19 +2549,19 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
                 return 2;
             }
             if (self_only) {
-                emit_self_call(j, rd, code->cs.nlocals, code->cs.max_call_args, code,
-                               code->cs.start_pc + pc);
+                emit_self_call(j, rd, code->nlocals, code->max_call_args, code,
+                               code->start_pc + pc);
                 return 2;
             }
-            uint32_t *insns = m->codes + code->cs.start_pc;
+            uint32_t *insns = m->codes + code->start_pc;
             int32_t entry_index = (int32_t)insns[pc + 1];
             Object **entry_table = VECTOR_ITEMS(&m->funcs, Object *);
             Object *fn = entry_table[entry_index];
             if (IS_CODE(fn))
-                emit_direct_call(j, rd, nargs, code->cs.nlocals, code, (CodeObject *)fn,
-                                 code->cs.start_pc + pc);
+                emit_direct_call(j, rd, nargs, code->nlocals, code, (CodeObject *)fn,
+                                 code->start_pc + pc);
             else
-                emit_helper_call(j, rd, nargs, code->cs.nlocals, fn, code->cs.start_pc + pc);
+                emit_helper_call(j, rd, nargs, code->nlocals, fn, code->start_pc + pc);
             return 2; /* consumed the payload word as well */
         }
 
@@ -2574,7 +2574,7 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
              * goes through kl_jit_tail_call and returns (see emit_tail_call). */
             if (I_VAL(insn, 20, 4) != 0) {
                 int flg = I_VAL(insn, 20, 4) & 7;
-                uint32_t payload = m->codes[code->cs.start_pc + pc + 1];
+                uint32_t payload = m->codes[code->start_pc + pc + 1];
                 Object *fn = NULL;
                 if (flg == 0) {
                     Object **entry_table = VECTOR_ITEMS(&m->funcs, Object *);
@@ -2585,9 +2585,9 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
                     j->fail_insn = insn;
                     return 2;
                 }
-                emit_tail_call(j, I_VAL(insn, 0, 8), code->cs.nlocals, fn,
+                emit_tail_call(j, I_VAL(insn, 0, 8), code->nlocals, fn,
                                flg == 2 ? (int)payload : -1, flg == 1 ? (int)payload : 0,
-                               code->cs.start_pc + pc);
+                               code->start_pc + pc);
                 return 2;
             }
             emit_jump(j, -1, 0);
@@ -2628,7 +2628,7 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
             emit_reg_addr(j, RDI, rd);
             emit_reg_addr(j, RSI, rs);
             emit_mov_reg_imm64(b, RDX, (uint64_t)(uintptr_t)sobj);
-            emit_mov_reg_imm32(b, RCX, code->cs.start_pc + pc);
+            emit_mov_reg_imm32(b, RCX, code->start_pc + pc);
             emit_sub_rsp_imm32(b, 8);
             emit_call_abs(j, (void *)kl_jit_dynamic_cast);
             emit_add_rsp_imm32(b, 8);
@@ -2671,7 +2671,7 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
             }
             size_t jne = emit_pos(b);
             emit_jcc_rel32(b, CC_NE, 0);
-            emit_raise_at(j, JIT_RAISE_NIL_UNWRAP, code->cs.start_pc + pc);
+            emit_raise_at(j, JIT_RAISE_NIL_UNWRAP, code->start_pc + pc);
             emit_patch_i32(b, jne + 2, (int32_t)(emit_pos(b) - (jne + 6)));
             if (rd != rs) {
                 /* copy rs -> rd, like OP_MOVE (rs's state is unchanged here) */
@@ -2728,7 +2728,7 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
         case OP_BUILD_TUPLE:
             rd = I_VAL(insn, 12, 12);
             imm = I_VAL(insn, 0, 12); /* count */
-            emit_build_tuple(j, rd, imm, code->cs.start_pc + pc);
+            emit_build_tuple(j, rd, imm, code->start_pc + pc);
             break;
 
         case OP_GLOBAL_GET:
@@ -2753,78 +2753,78 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
             rd = I_VAL(insn, 16, 8);
             rs = I_VAL(insn, 8, 8);
             rt = I_VAL(insn, 0, 8);
-            emit_slot3(j, rd, rs, rt, -1, 2, SLOT_GET_ITEM, code->cs.start_pc + pc, 1);
+            emit_slot3(j, rd, rs, rt, -1, 2, SLOT_GET_ITEM, code->start_pc + pc, 1);
             break;
 
         case OP_SEQ_SET:
             rd = I_VAL(insn, 16, 8);
             rs = I_VAL(insn, 8, 8);
             rt = I_VAL(insn, 0, 8);
-            emit_slot3(j, rd, rd, rt, rs, 3, SLOT_SET_ITEM, code->cs.start_pc + pc, 0);
+            emit_slot3(j, rd, rd, rt, rs, 3, SLOT_SET_ITEM, code->start_pc + pc, 0);
             break;
 
         case OP_SEQ_GET_IMM:
             rd = I_VAL(insn, 16, 8);
             rs = I_VAL(insn, 8, 8);
             imm = sval(I_VAL(insn, 0, 8), 8);
-            emit_get_item_imm(j, rd, rs, imm, code->cs.start_pc + pc);
+            emit_get_item_imm(j, rd, rs, imm, code->start_pc + pc);
             break;
 
         case OP_SEQ_SET_IMM:
             rd = I_VAL(insn, 16, 8);
             rs = I_VAL(insn, 8, 8);
             imm = sval(I_VAL(insn, 0, 8), 8);
-            emit_set_item_imm(j, rd, rs, imm, code->cs.start_pc + pc);
+            emit_set_item_imm(j, rd, rs, imm, code->start_pc + pc);
             break;
 
         case OP_SEQ_GET_SLICE:
             rd = I_VAL(insn, 16, 8);
             rs = I_VAL(insn, 8, 8);
             rt = I_VAL(insn, 0, 8);
-            emit_slot3(j, rd, rs, rt, -1, 2, SLOT_GET_SLICE, code->cs.start_pc + pc, 1);
+            emit_slot3(j, rd, rs, rt, -1, 2, SLOT_GET_SLICE, code->start_pc + pc, 1);
             break;
 
         case OP_SEQ_SET_SLICE:
             rd = I_VAL(insn, 16, 8);
             rs = I_VAL(insn, 8, 8);
             rt = I_VAL(insn, 0, 8);
-            emit_slot3(j, rd, rd, rt, rs, 3, SLOT_SET_SLICE, code->cs.start_pc + pc, 0);
+            emit_slot3(j, rd, rd, rt, rs, 3, SLOT_SET_SLICE, code->start_pc + pc, 0);
             break;
 
         case OP_LEN:
             rd = I_VAL(insn, 12, 12);
             rs = I_VAL(insn, 0, 12);
-            emit_slot3(j, rd, rs, -1, -1, 1, SLOT_LEN, code->cs.start_pc + pc, 1);
+            emit_slot3(j, rd, rs, -1, -1, 1, SLOT_LEN, code->start_pc + pc, 1);
             break;
 
         case OP_CONTAINS:
             rd = I_VAL(insn, 16, 8);
             rs = I_VAL(insn, 8, 8);
             rt = I_VAL(insn, 0, 8);
-            emit_slot3(j, rd, rs, rt, -1, 2, SLOT_CONTAINS, code->cs.start_pc + pc, 1);
+            emit_slot3(j, rd, rs, rt, -1, 2, SLOT_CONTAINS, code->start_pc + pc, 1);
             break;
 
         case OP_STR:
             rd = I_VAL(insn, 12, 12);
             rs = I_VAL(insn, 0, 12);
-            emit_slot3(j, rd, rs, -1, -1, 1, SLOT_STR, code->cs.start_pc + pc, 1);
+            emit_slot3(j, rd, rs, -1, -1, 1, SLOT_STR, code->start_pc + pc, 1);
             break;
 
         case OP_HASH:
             rd = I_VAL(insn, 12, 12);
             rs = I_VAL(insn, 0, 12);
-            emit_hash(j, rd, rs, code->cs.start_pc + pc);
+            emit_hash(j, rd, rs, code->start_pc + pc);
             break;
 
         case OP_FMT:
             rs = I_VAL(insn, 12, 12);
             rt = I_VAL(insn, 0, 12);
-            emit_fmt(j, rs, rt, code->cs.start_pc + pc);
+            emit_fmt(j, rs, rt, code->start_pc + pc);
             break;
 
         case OP_PRINT:
             imm = I_VAL(insn, 0, 8);
-            emit_print(j, imm, code->cs.start_pc + pc);
+            emit_print(j, imm, code->start_pc + pc);
             break;
 
         case OP_REF_EQ_NULL:
@@ -2866,7 +2866,7 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
                 rd = I_VAL(insn, 16, 8);
                 rs = I_VAL(insn, 8, 8);
                 rt = I_VAL(insn, 0, 8);
-                emit_num_binop(j, rd, rs, rt, slot, is_cmp, code->cs.start_pc + pc);
+                emit_num_binop(j, rd, rs, rt, slot, is_cmp, code->start_pc + pc);
                 break;
             }
             int alu = arith_alu(op);
@@ -3224,7 +3224,7 @@ JitEntry *kl_jit_compile(CodeObject *code)
 {
     if (!kl_jit_enabled()) return NULL;
 
-    const char *name = code->cs.name ? code->cs.name : "?";
+    const char *name = code->name ? code->name : "?";
 
     /* A free function's owner is its ModuleObject; a method's owner is its
      * TypeObject, and the method runs in the type's module (as _new_frame sets
@@ -3252,8 +3252,8 @@ JitEntry *kl_jit_compile(CodeObject *code)
         return NULL;
     }
 
-    int n = code->cs.num_insns;
-    int start = code->cs.start_pc;
+    int n = code->num_insns;
+    int start = code->start_pc;
     if (n <= 0 || (uint32_t)start + (uint32_t)n > m->num_codes) {
         jit_bail(name, -1, 0, "empty code", 0);
         return NULL;
@@ -3275,7 +3275,7 @@ JitEntry *kl_jit_compile(CodeObject *code)
 
     int self_only = is_self_only(m, code, insns, n);
     j.self_only = self_only;
-    j.nlocals = code->cs.nlocals;
+    j.nlocals = code->nlocals;
 
     /* Pass 0: no cache; collects jump targets and operand votes. Back edges are
      * always collected (they are the OSR targets, §17), even without the cache.
@@ -3301,7 +3301,7 @@ JitEntry *kl_jit_compile(CodeObject *code)
      * valid at every jump target) and re-emit until the entry states the pass
      * used equal the meets it observed. States only shrink, so this ends. */
     int rc_passes = 0;
-    if (jit_regcache()) rc_select(&j, code->cs.nlocals > 0 ? code->cs.nlocals : 0);
+    if (jit_regcache()) rc_select(&j, code->nlocals > 0 ? code->nlocals : 0);
     if (j.rc_n) {
         j.rc_check = jit_check_cache();
         j.rc_wb = jit_write_back();

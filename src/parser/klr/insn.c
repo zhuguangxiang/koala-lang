@@ -341,14 +341,21 @@ KlrValue *klr_build_unary(KlrBuilder *bldr, KlrValue *operand, OpCode op, char *
 
 KlrValue *klr_build_cmp(KlrBuilder *bldr, KlrValue *lhs, KlrValue *rhs, OpCode code, char *name)
 {
+    /* EQ/NE also accept symbol constants (class/function values, e.g. `typeof(x) == int`):
+     * isel_lower_binary materializes them into a local (load_type / load_func) before the
+     * compare, the same convention klr_build_move already follows. Ordering comparisons
+     * keep the strict reg/const requirement.
+     */
+    int allow_sym = (code == OP_BINARY_EQ || code == OP_BINARY_NE);
+
     if (lhs->kind != KLR_VALUE_CONST && lhs->kind != KLR_VALUE_INSN &&
-        lhs->kind != KLR_VALUE_PARAM) {
-        panic("'add %%x, %%y' requires both reg vars/consts");
+        lhs->kind != KLR_VALUE_PARAM && !(allow_sym && klr_is_sym_const(lhs))) {
+        panic("'cmp %%x, %%y' requires both reg vars/consts");
     }
 
     if (rhs->kind != KLR_VALUE_CONST && rhs->kind != KLR_VALUE_INSN &&
-        rhs->kind != KLR_VALUE_PARAM) {
-        panic("'add %%x, %%y' requires both reg vars/consts");
+        rhs->kind != KLR_VALUE_PARAM && !(allow_sym && klr_is_sym_const(rhs))) {
+        panic("'cmp %%x, %%y' requires both reg vars/consts");
     }
 
     KlrInsn *insn = new_insn(code, 2, name);
@@ -457,7 +464,7 @@ KlrValue *klr_build_print(KlrBuilder *bldr, KlrValue **args, int nargs)
     return (KlrValue *)insn;
 }
 
-void klr_build_ret(KlrBuilder *bldr, KlrValue *ret)
+KlrValue *klr_build_ret(KlrBuilder *bldr, KlrValue *ret)
 {
     KlrInsn *insn = new_insn(OP_RET, 1, "");
     init_oper(&insn->opers[0], insn, ret, 0);
@@ -465,15 +472,17 @@ void klr_build_ret(KlrBuilder *bldr, KlrValue *ret)
 
     KlrFunc *fn = bldr->bb->func;
     klr_link_edge(bldr->bb, fn->ebb);
+    return (KlrValue *)insn;
 }
 
-void klr_build_ret_void(KlrBuilder *bldr)
+KlrValue *klr_build_ret_void(KlrBuilder *bldr)
 {
     KlrInsn *insn = new_insn(OP_RET_VOID, 0, "");
     klr_append_insn(bldr, insn);
 
     KlrFunc *fn = bldr->bb->func;
     klr_link_edge(bldr->bb, fn->ebb);
+    return (KlrValue *)insn;
 }
 
 KlrInsn *klr_build_phi(KlrBasicBlock *bb, KlrValue *var, char *name)
@@ -715,8 +724,7 @@ KlrValue *klr_build_upcast_intf(KlrBuilder *bldr, KlrValue *val, TypeSpec *dst_t
     return (KlrValue *)insn;
 }
 
-KlrValue *klr_build_tuple(KlrBuilder *bldr, KlrValue **args, int nargs, TypeSpec *ts,
-                          char *name)
+KlrValue *klr_build_tuple(KlrBuilder *bldr, KlrValue **args, int nargs, TypeSpec *ts, char *name)
 {
     int is_const = 1;
 

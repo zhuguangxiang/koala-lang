@@ -1160,6 +1160,19 @@ static void write_inline_pcs(KlcFile *klc, Vector *vec)
     }
 }
 
+static void write_local_names(KlcFile *klc, Vector *vec)
+{
+    write_uint32(klc, vector_size(vec) - 1);
+
+    KlcLocalName *item;
+    vector_foreach(item, vec) {
+        if (!item) continue;
+        write_uint16(klc, item->code_index);
+        write_uint16(klc, item->name_index);
+        write_uint16(klc, item->slot);
+    }
+}
+
 static void write_enum_mbrs(KlcFile *klc, Vector *vec)
 {
     size_t size = vector_size(vec);
@@ -1215,6 +1228,7 @@ int write_klc_file(KlcFile *klc)
     // appended at the end: a file written before has none
     write_inline_sites(klc, klc->objs + ITEM_INLINE_SITE);
     write_inline_pcs(klc, klc->objs + ITEM_INLINE_PC);
+    write_local_names(klc, klc->objs + ITEM_LOCAL_NAME);
 
     fclose(fp);
     return 0;
@@ -1760,6 +1774,20 @@ static void read_inline_pcs(KlcFile *klc, Vector *vec)
     }
 }
 
+static void read_local_names(KlcFile *klc, Vector *vec)
+{
+    uint32_t size = 0;
+    read_uint32(klc, &size);
+
+    for (uint32_t i = 0; i < size; i++) {
+        KlcLocalName *item = malloc(sizeof(*item));
+        vector_push_back(vec, &item);
+        read_uint16(klc, &item->code_index);
+        read_uint16(klc, &item->name_index);
+        read_uint16(klc, &item->slot);
+    }
+}
+
 static void read_enum_mbrs(KlcFile *klc, Vector *vec)
 {
     uint16_t member_count = 0;
@@ -1864,6 +1892,7 @@ KlcFile *read_klc_file(char *path, int rt)
         }
         read_inline_sites(klc, klc->objs + ITEM_INLINE_SITE);
         read_inline_pcs(klc, klc->objs + ITEM_INLINE_PC);
+        read_local_names(klc, klc->objs + ITEM_LOCAL_NAME);
     }
 
     KlcConst *k = klc_get_const(klc, klc->pkg_path_index);
@@ -2077,9 +2106,10 @@ static void fini_bytecodes(Vector *vec)
     vector_fini(vec);
 }
 
-static void fini_lineinfo(Vector *vec)
+/* free a vector of malloc'd plain items (lineinfo, inline site/pc, local name) */
+static void fini_ptr_items(Vector *vec)
 {
-    KlcLineInfo *item;
+    void *item;
     vector_foreach(item, vec) {
         if (!item) continue;
         free(item);
@@ -2118,10 +2148,11 @@ void fini_klc_file(KlcFile *klc)
     fini_vars(klc->objs + ITEM_CONST_VAR);
     fini_funcs(klc->objs + ITEM_FUNC);
     fini_klasses(klc->objs + ITEM_CLASS);
-    fini_lineinfo(klc->objs + ITEM_LINEINFO);
+    fini_ptr_items(klc->objs + ITEM_LINEINFO);
     fini_enums(klc->objs + ITEM_ENUM);
-    fini_lineinfo(klc->objs + ITEM_INLINE_SITE);
-    fini_lineinfo(klc->objs + ITEM_INLINE_PC);
+    fini_ptr_items(klc->objs + ITEM_INLINE_SITE);
+    fini_ptr_items(klc->objs + ITEM_INLINE_PC);
+    fini_ptr_items(klc->objs + ITEM_LOCAL_NAME);
 }
 
 void free_klc_file(KlcFile *klc)
@@ -2202,6 +2233,16 @@ void klc_add_inline_pc(KlcFile *klc, uint32_t pc, uint32_t site)
     item->pc = pc;
     item->site = site;
     vector_push_back(klc->objs + ITEM_INLINE_PC, &item);
+}
+
+void klc_add_local_name(KlcFile *klc, uint16_t code_index, char *name, uint16_t slot)
+{
+    ASSERT(name);
+    KlcLocalName *item = malloc(sizeof(*item));
+    item->code_index = code_index;
+    item->name_index = klc_add_str(klc, name, strlen(name));
+    item->slot = slot;
+    vector_push_back(klc->objs + ITEM_LOCAL_NAME, &item);
 }
 
 #ifdef __cplusplus

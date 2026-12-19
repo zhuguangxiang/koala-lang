@@ -6,6 +6,7 @@
 #ifndef _KOALA_EXCEPT_H_
 #define _KOALA_EXCEPT_H_
 
+#include "modobj.h"
 #include "vm.h"
 
 #ifdef __cplusplus
@@ -60,6 +61,12 @@ char *kl_exc_get_msg(Object *exc);
 void kl_free_exc(Object *exc);
 
 void trace_here(CallFrame *cf);
+
+/* Binary search: the LineInfo with the largest pc <= the given pc, NULL if none */
+LineInfo *find_lineinfo(Vector *lineinfos, uint32_t pc);
+
+/* Print the trimmed source line (4-space indent), silently skip if unreadable */
+void print_source_line(const char *filename, int target_line);
 
 #ifdef __cplusplus
 }

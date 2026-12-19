@@ -7,7 +7,6 @@
 #define _KOALA_OBJECT_H_
 
 #include "buffer.h"
-#include "codespec.h"
 #include "common.h"
 #include "hashmap.h"
 #include "vector.h"
@@ -359,17 +358,41 @@ typedef struct _CFuncObject {
 
 struct _JitEntry;
 
+/* A named local of a function for the debugger (debug profile only, -g):
+ * the name -> slot mapping is stable because simple RA never reuses registers
+ */
+typedef struct _LocalName {
+    char *name;    // source name (atom)
+    uint32_t slot; // register slot in cf->locals
+} LocalName;
+
 typedef struct _CodeObject {
     OBJECT_HEAD
     Object *owner;
     int flags;
 #define CODE_FLAG_PUB  (1 << 0)
 #define CODE_FLAG_METH (1 << 1)
-    CodeSpec cs;
+
+    /* all locals, include parameters */
+    int nlocals;
+    /* start_pc of this code */
+    int start_pc;
+    /* number of insns */
+    int num_insns;
+    /* max call arguments */
+    int max_call_args;
+    /* number of declared parameters, excluding a method's implicit self */
+    int nargs;
+    /* name */
+    char *name;
+
     /* baseline JIT (v1): cached native code + hotness bookkeeping */
     struct _JitEntry *jit;
     uint32_t jit_hotness;
     uint8_t jit_tried;
+
+    /* named locals for the debugger (LocalName entries), empty in the normal profile */
+    Vector local_names;
 } CodeObject;
 
 extern TypeObject cfunc_type;
@@ -458,6 +481,8 @@ void stbl_init(HashMap *map);
 void stbl_fini(HashMap *map);
 void stbl_add_obj(HashMap *map, char *name, Object *obj);
 Object *stbl_find_obj(HashMap *map, char *name);
+/* visit every object of the table; the visitor returns non-zero to stop early */
+void stbl_foreach_obj(HashMap *map, int (*visit)(Object *, void *), void *ud);
 
 extern TypeObject type_type;
 extern TypeObject nil_type;

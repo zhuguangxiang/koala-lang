@@ -1,0 +1,23 @@
+// RUN: printf 'b helper\nc\nbt\nc\nq\n' | koala --debug %s | filecheck %s
+
+func helper(x int) int {
+    let y = x + 1
+    return y
+}
+
+func main() {
+    let a = helper(3)
+    let b = helper(a)
+    print(b)
+}
+
+// 'b helper' breaks at helper's first statement (line 4)
+// CHECK: breakpoint 1 at {{.*}}test_debug_break_func.kl:4 in helper()
+// 'c' stops inside the first helper call
+// CHECK: > {{.*}}test_debug_break_func.kl(4)helper()
+// CHECK: #0 {{.*}}test_debug_break_func.kl(4)helper()
+// CHECK: #1 {{.*}}test_debug_break_func.kl(9)main()
+// 'c' hits the same breakpoint in the second call
+// CHECK: > {{.*}}test_debug_break_func.kl(4)helper()
+// 'q' quits before print: no program output
+// CHECK-NOT: 5

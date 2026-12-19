@@ -5,6 +5,7 @@
 
 #include <float.h>
 #include <math.h>
+#include "cmd.h"
 #include "ir.h"
 #include "log.h"
 
@@ -675,6 +676,16 @@ static void fold_lnot(KlrInsn *insn, KlrModule *m)
     }
 }
 
+/* A class literal used as a value (KLR_VALUE_KLASS / EXT_KLASS): an immutable
+ * type-object singleton. irgen resolves every reference of a class to the same
+ * symbol pointer (sym->ir_val), so two such operands denote the same class iff
+ * they are pointer-equal.
+ */
+static int is_class_symbol(KlrValue *val)
+{
+    return val->kind == KLR_VALUE_KLASS || val->kind == KLR_VALUE_EXT_KLASS;
+}
+
 static int do_fold(KlrInsn *insn, KlrFunc *fn)
 {
     KlrModule *m = fn->module;
@@ -901,6 +912,15 @@ static int do_fold(KlrInsn *insn, KlrFunc *fn)
         case OP_BINARY_EQ: {
             KlrValue *lhs = insn_oper_value(insn, 0);
             KlrValue *rhs = insn_oper_value(insn, 1);
+            /* `T == T` is true, distinct classes `T1 == T2` is false */
+            if (is_class_symbol(lhs) && is_class_symbol(rhs)) {
+                log_info("fold binary cmp_eq(type) insn to const bool:");
+                log_insn(insn);
+                int res = lhs == rhs;
+                KlrValue *const_res = klr_const_bool(res, fn->module);
+                replace_all_uses_with(const_res, (KlrValue *)insn);
+                break;
+            }
             if (klr_is_const(lhs) && klr_is_const(rhs)) {
                 KlrConst *lval = (KlrConst *)lhs;
                 KlrConst *rval = (KlrConst *)rhs;
@@ -948,6 +968,15 @@ static int do_fold(KlrInsn *insn, KlrFunc *fn)
         case OP_BINARY_NE: {
             KlrValue *lhs = insn_oper_value(insn, 0);
             KlrValue *rhs = insn_oper_value(insn, 1);
+            /* `T != T` is false, distinct classes `T1 != T2` is true */
+            if (is_class_symbol(lhs) && is_class_symbol(rhs)) {
+                log_info("fold binary cmp_ne(type) insn to const bool:");
+                log_insn(insn);
+                int res = lhs != rhs;
+                KlrValue *const_res = klr_const_bool(res, fn->module);
+                replace_all_uses_with(const_res, (KlrValue *)insn);
+                break;
+            }
             if (klr_is_const(lhs) && klr_is_const(rhs)) {
                 KlrConst *lval = (KlrConst *)lhs;
                 KlrConst *rval = (KlrConst *)rhs;
@@ -1205,6 +1234,14 @@ static int do_propagate(KlrInsn *insn, KlrFunc *fn)
                 if (!(dst->flags & KLR_INSN_FLAGS_CONST)) klr_clear_local_var(insn->bb, dst);
                 break;
             }
+
+            /*
+             * Debug profile (-g): keep named lets alive for the debugger.
+             * Forwarding a let's uses to its source leaves the local unused, so DCE
+             * erases its declaration and the debug name table loses the name
+             * (issue 168). Parameters, globals and var copies are unaffected.
+             */
+            if (simple_ra_enabled() && (dst->flags & KLR_INSN_FLAGS_CONST)) break;
 
             if (dst->flags & KLR_INSN_FLAGS_CONST) {
                 // dst is let variable.

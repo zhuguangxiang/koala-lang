@@ -25,6 +25,12 @@ void kl_fini_module_stbl(void) { stbl_fini(&_gm_stbl); }
 
 Object *kl_find_module(char *path) { return stbl_find_obj(&_gm_stbl, path); }
 
+/* visit every loaded module; the visitor returns non-zero to stop early */
+void kl_foreach_module(int (*visit)(Object *, void *), void *ud)
+{
+    stbl_foreach_obj(&_gm_stbl, visit, ud);
+}
+
 /* global mock registry: "pkg::name" (function) or "pkg::Class::method" (method)
  * -> stub object. Populated at load time, consulted only in test mode. */
 static HashMap _mock_stbl;

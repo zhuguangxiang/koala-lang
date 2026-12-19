@@ -1,0 +1,54 @@
+// RUN: printf 's\nbt\ns\nbt\nc\n' | koala --debug %s | filecheck %s --check-prefix=STEP
+// RUN: printf 'n\nbt\nc\n' | koala --debug %s | filecheck %s --check-prefix=NEXT
+// RUN: printf 's\nfinish\nbt\nc\n' | koala --debug %s | filecheck %s --check-prefix=FINISH
+// RUN: printf 's\nn\nbt\nc\n' | koala --debug %s | filecheck %s --check-prefix=RET
+// RUN: printf 'finish\nc\n' | koala --debug %s | filecheck %s --check-prefix=BOTTOM
+//
+// Debugger single-step (step 5), five scenarios:
+// - s steps into helper (line 17), then onto its return line (18): RET now
+//   carries lineinfo (issue 167 fixed); bt shows the real call chain.
+// - n steps over the whole helper call, staying in main.
+// - finish inside helper runs until it returns, stopping at the call line
+//   (22) in main; n from main steps over the call to the next line (23).
+// - n inside helper stops at its return line (18), same frame depth.
+// - finish at the bottom frame is refused.
+
+func helper(x int) int {
+    let y = x + 1
+    return y
+}
+
+func main() {
+    let a = helper(3)
+    let b = a + 1
+    print(b)
+}
+
+// STEP: > {{.*}}test_debug_step.kl(22)main()
+// STEP: > {{.*}}test_debug_step.kl(17)helper()
+// STEP: #0 {{.*}}test_debug_step.kl(17)helper()
+// STEP: #1 {{.*}}test_debug_step.kl(22)main()
+// STEP: > {{.*}}test_debug_step.kl(18)helper()
+// STEP: #0 {{.*}}test_debug_step.kl(18)helper()
+// STEP: #1 {{.*}}test_debug_step.kl(22)main()
+// STEP: 5
+
+// NEXT: > {{.*}}test_debug_step.kl(22)main()
+// NEXT: > {{.*}}test_debug_step.kl(23)main()
+// NEXT: #0 {{.*}}test_debug_step.kl(23)main()
+// NEXT-NOT: #1
+// NEXT: 5
+
+// FINISH: > {{.*}}test_debug_step.kl(17)helper()
+// FINISH: > {{.*}}test_debug_step.kl(22)main()
+// FINISH: #0 {{.*}}test_debug_step.kl(22)main()
+// FINISH: 5
+
+// RET: > {{.*}}test_debug_step.kl(17)helper()
+// RET: > {{.*}}test_debug_step.kl(18)helper()
+// RET: #0 {{.*}}test_debug_step.kl(18)helper()
+// RET: #1 {{.*}}test_debug_step.kl(22)main()
+// RET: 5
+
+// BOTTOM: cannot finish: bottom frame
+// BOTTOM: 5

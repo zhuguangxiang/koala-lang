@@ -1,0 +1,27 @@
+// RUN: printf 'b 11\nb\nd 1\nc\n' | koala --debug %s | filecheck %s --check-prefix=DEL
+// RUN: printf 'b test_debug_break_del.kl:11\nb\ncl\nc\n' | koala --debug %s | filecheck %s --check-prefix=CLR
+
+func helper(x int) int {
+    let y = x + 1
+    return y
+}
+
+func main() {
+    let a = helper(3)
+    let b = helper(a)
+    print(b)
+}
+
+// 'b 11' sets a breakpoint at line 11; bare 'b' lists it
+// DEL: breakpoint 1 at {{.*}}test_debug_break_del.kl:11 in main()
+// DEL: 1  {{.*}}test_debug_break_del.kl:11 in main()
+// 'd 1' deletes it; 'c' then runs to completion
+// DEL: deleted breakpoint 1
+// DEL: 5
+
+// 'b file:line' resolves the same location
+// CLR: breakpoint 1 at {{.*}}test_debug_break_del.kl:11 in main()
+// CLR: 1  {{.*}}test_debug_break_del.kl:11 in main()
+// 'cl' clears all; 'c' runs to completion
+// CLR: deleted all breakpoints
+// CLR: 5

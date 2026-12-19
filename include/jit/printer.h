@@ -21,7 +21,7 @@ extern "C" {
  * its native offset, byte count and emitted machine-code bytes. The trailing
  * error epilogue (entered on a TAG_ERROR call result) is dumped after the body.
  *
- *   name     - function name (CodeObject.cs.name)
+ *   name     - function name (CodeObject.name)
  *   insns    - bytecode words, n of them (already offset by start_pc)
  *   pc_map   - pc -> native code offset
  *   code     - emitted machine code buffer

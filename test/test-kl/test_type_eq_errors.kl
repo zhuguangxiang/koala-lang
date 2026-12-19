@@ -1,0 +1,15 @@
+// RUN: ! koalac %s 2>&1 | filecheck %s
+// `type` inherits Equatable only: == / != are allowed (issue 166), but ordering operators
+// stay rejected because type does not inherit Comparable. The semantic error aborts before
+// irgen, so these never reach klr_build_cmp.
+
+func main() {
+    print(typeof(10) > int)
+    // CHECK: operator '>' is not defined in type 'type'.
+    print(typeof(10) < int)
+    // CHECK: operator '<' is not defined in type 'type'.
+    print(typeof(10) >= int)
+    // CHECK: operator '>=' is not defined in type 'type'.
+    print(typeof(10) <= int)
+    // CHECK: operator '<=' is not defined in type 'type'.
+}

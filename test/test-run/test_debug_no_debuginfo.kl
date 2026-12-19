@@ -1,0 +1,19 @@
+// RUN: koalac --cgen --write-klc %s -o %t.klc
+// RUN: head -c -4 %t.klc > %t_nodbg.klc
+// RUN: printf 'p g\np a\nc\n' | koala --debug %t_nodbg.klc | filecheck %s
+
+var g int = 10
+
+func main() {
+    let a = g + 1
+    print(a)
+}
+
+// A .klc without the local-name table (no debug info): the normal profile
+// writes an empty table (count = 4 bytes); removing that tail simulates a
+// file written before the table existed. It must still load and debug:
+// globals print, named locals are simply reported absent, and the program
+// runs to completion.
+// CHECK: 10
+// CHECK: no local or global named 'a'
+// CHECK: 11

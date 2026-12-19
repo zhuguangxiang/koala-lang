@@ -938,10 +938,10 @@ KlrValue *klr_build_call(KlrBuilder *bldr, KlrValue *fn, TypeSpec *ret, KlrValue
 KlrValue *klr_build_print(KlrBuilder *bldr, KlrValue **args, int nargs);
 
 /* IR: ret %var */
-void klr_build_ret(KlrBuilder *bldr, KlrValue *ret);
+KlrValue *klr_build_ret(KlrBuilder *bldr, KlrValue *ret);
 
 /* IR: ret */
-void klr_build_ret_void(KlrBuilder *bldr);
+KlrValue *klr_build_ret_void(KlrBuilder *bldr);
 
 /* IR: push/push_int_imm/push_tag/push_const %var */
 KlrInsn *klr_build_push(KlrBuilder *bldr, KlrValue *val, OpCode op);

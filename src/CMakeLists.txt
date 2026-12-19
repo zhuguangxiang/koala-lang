@@ -37,6 +37,7 @@ set(PARSER_SRC
     parser/backend/isel.c
     parser/backend/liveness.c
     parser/backend/lsra.c
+    parser/backend/simple_reg_alloc.c
     parser/backend/lower_operands.c
     parser/backend/cgen.c
     parser/opt/const_copy_prop.c
@@ -147,6 +148,7 @@ set(KOALA_SOURCES
     runtime/eval.c
     runtime/run_test.c
     runtime/load_module.c
+    runtime/debug.c
     jit/jit.c
     jit/emit.c
     jit/printer.c

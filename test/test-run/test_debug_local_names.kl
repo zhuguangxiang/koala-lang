@@ -1,0 +1,33 @@
+// RUN: koala --debug --dump=locals %s | filecheck %s
+
+func calc(p int, q int) int {
+    let a = p + 100
+    let b = q + 200
+    var c = a + b
+    c = c + 10
+    let d = c + 1
+    let e = d + 1
+    let unused = 999
+    return e
+}
+
+func main() {
+    let r = calc(1, 2)
+    print(r)
+}
+
+// calc: params p/q then the named locals a..e in order; nothing else between
+// CHECK: --- local names of @calc ---
+// CHECK-NEXT: p -> r0
+// CHECK-NEXT: q -> r1
+// CHECK-NEXT: a -> r3
+// CHECK-NEXT: b -> r6
+// CHECK-NEXT: c -> r8
+// CHECK-NEXT: d -> r11
+// CHECK-NEXT: e -> r13
+// CHECK-NOT: unused
+
+// main: only its own local r; calc's locals must not leak into this table
+// CHECK: --- local names of @main ---
+// CHECK-NEXT: r -> r1
+// CHECK-NOT: unused

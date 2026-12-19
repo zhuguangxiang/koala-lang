@@ -66,7 +66,7 @@ static void _register_mock_target(char *target, Object *stub)
     key[k] = '\0';
 
     kl_mock_register(key, stub);
-    log_info("registered mock: %s -> stub '%s'", target, ((CodeObject *)stub)->cs.name);
+    log_info("registered mock: %s -> stub '%s'", target, ((CodeObject *)stub)->name);
 }
 
 // Look up a mock stub for a symbol defined in the module being loaded. Patching
@@ -446,10 +446,10 @@ static Object *_load_module(char *path)
                 CodeObject *co = (CodeObject *)_co;
                 if (item->flags & KLC_FLAGS_PUB) co->flags |= CODE_FLAG_PUB;
                 if (item->flags & KLC_FLAGS_METH) co->flags |= CODE_FLAG_METH;
-                co->cs.nlocals = item->nlocals;
-                co->cs.max_call_args = item->max_call_args;
-                co->cs.start_pc = item->start_pc;
-                co->cs.num_insns = item->num_insns;
+                co->nlocals = item->nlocals;
+                co->max_call_args = item->max_call_args;
+                co->start_pc = item->start_pc;
+                co->num_insns = item->num_insns;
             } else {
                 // body-less @native without an impl: not_impl traps
                 _co = new_not_impl_func(m, kc->sval);
@@ -473,12 +473,36 @@ static Object *_load_module(char *path)
             CodeObject *co = (CodeObject *)_co;
             if (item->flags & KLC_FLAGS_PUB) co->flags |= CODE_FLAG_PUB;
             if (item->flags & KLC_FLAGS_METH) co->flags |= CODE_FLAG_METH;
-            co->cs.nlocals = item->nlocals;
-            co->cs.max_call_args = item->max_call_args;
-            co->cs.start_pc = item->start_pc;
-            co->cs.num_insns = item->num_insns;
+            co->nlocals = item->nlocals;
+            co->max_call_args = item->max_call_args;
+            co->start_pc = item->start_pc;
+            co->num_insns = item->num_insns;
         }
         kl_mo_add_func(m, kc->sval, _co);
+    }
+
+    // issue 159: declared parameter count of free functions, for the OSR entry
+    // guard (jit_try_osr). Methods get theirs in the class loop below. ITEM_FUNC
+    // holds every free function's metadata (lambdas are lifted into the module
+    // symbol table); args slot 0 is an empty placeholder, declared params follow it.
+    Vector *meta_funcs = klc->objs + ITEM_FUNC;
+    KlcFunc *meta_fn;
+    vector_foreach(meta_fn, meta_funcs) {
+        if (!meta_fn) continue;
+
+        // mo->funcs is dense and 0-based in ITEM_CODE order (the placeholder
+        // entry is skipped above), so the 0-based code_index indexes it directly
+        Object *_co = vector_get(&mo->funcs, meta_fn->code_index);
+        if (!_co || !IS_CODE(_co)) continue;
+        CodeObject *co = (CodeObject *)_co;
+
+        // a @mock stub from another module may occupy the local slot: it keeps
+        // its own declared params, do not overwrite them with this module's
+        if (co->owner != m) continue;
+
+        // args[0] is a reserved NULL placeholder (params are 1-based, see
+        // new_func / read_funcs in klc.c); subtract it to get the param count.
+        co->nargs = vector_size(&meta_fn->args) - 1;
     }
 
     // set local function count
@@ -548,8 +572,9 @@ static Object *_load_module(char *path)
                 if (IS_CODE(_co)) {
                     CodeObject *co = (CodeObject *)_co;
                     co->owner = (Object *)tp;
-                    // args slot 0 is an empty placeholder; declared params follow it
-                    co->cs.nargs = vector_size(&meth->args) - 1;
+                    // args[0] is a reserved NULL placeholder (params are 1-based);
+                    // subtract it to get the declared parameter count.
+                    co->nargs = vector_size(&meth->args) - 1;
                     ASSERT(co->flags & CODE_FLAG_METH);
                 } else {
                     ASSERT(IS_CFUNC(_co));
@@ -716,6 +741,31 @@ static Object *_load_module(char *path)
         if (!_ipc) continue;
         InlinePc ipc = { .pc = _ipc->pc, .site = _ipc->site };
         vector_push_back(&mo->inline_pcs, &ipc);
+    }
+
+    // process local names for the debugger (debug profile only, -g):
+    // attach each name to its CodeObject, the slot is stable (no register reuse)
+
+    Vector *local_names = klc->objs + ITEM_LOCAL_NAME;
+    KlcLocalName *_ln;
+    vector_foreach(_ln, local_names) {
+        if (!_ln) continue;
+
+        // mo->funcs is dense and 0-based in ITEM_CODE order (the placeholder
+        // entry is skipped), so the 0-based code_index indexes it directly
+        Object *_co = vector_get(&mo->funcs, _ln->code_index);
+        if (!_co || !IS_CODE(_co)) continue;
+        CodeObject *co = (CodeObject *)_co;
+
+        // a @mock stub from another module may occupy the local slot: its
+        // locals have their own layout, this module's name table does not
+        // apply (a method's owner is its class, not a module, so it passes)
+        if (IS_MODULE(co->owner) && co->owner != (Object *)m) continue;
+
+        LocalName ln;
+        ln.name = klc_get_str(klc, _ln->name_index);
+        ln.slot = _ln->slot;
+        vector_push_back(&co->local_names, &ln);
     }
 
     // process global variables

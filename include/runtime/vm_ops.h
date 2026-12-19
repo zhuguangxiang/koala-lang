@@ -530,8 +530,8 @@ TARGET(OP_TAIL_CALL) {
 
     if (flg == 0) {
         // self: the arguments are already in the parameters
-        pc = codes + code->cs.start_pc;
-        if (jit_on && (osr_stub = jit_try_osr(cf, (uint32_t)code->cs.start_pc))) goto osr_entry;
+        pc = codes + code->start_pc;
+        if (jit_on && (osr_stub = jit_try_osr(cf, (uint32_t)code->start_pc))) goto osr_entry;
         goto main_loop;
     }
 
@@ -590,14 +590,14 @@ TARGET(OP_TAIL_CALL) {
     memmove(regs, args, sizeof(TValue) * imm);
 
     // issue 158: a larger callee moves the scan bound up past the old frame
-    vm_clear_grown(regs + cf->nlocals + cf->code->cs.max_call_args,
-                   regs + callee_co->cs.nlocals + callee_co->cs.max_call_args);
+    vm_clear_grown(regs + cf->nlocals + cf->code->max_call_args,
+                   regs + callee_co->nlocals + callee_co->max_call_args);
 
     Object *old_module = cf->module;
     cf->code = callee_co;
     Object *owner = callee_co->owner;
     cf->module = IS_MODULE(owner) ? owner : ((TypeObject *)owner)->module;
-    cf->nlocals = callee_co->cs.nlocals;
+    cf->nlocals = callee_co->nlocals;
     cf->tailcalls++;
     ks->stack_top = regs + cf->nlocals;
     ASSERT(ks->stack_top <= ks->stack_base + ks->stack_size);

@@ -1,0 +1,69 @@
+// RUN: env KOALA_THREADS=1 sh -c "printf 'b worker\nc\nbt\np n\nn\np gate\np doubled\nc\n' | koala --debug %s" | filecheck %s --check-prefix=CO
+// RUN: env KOALA_THREADS=4 sh -c "printf 'b worker\nc\nbt\np n\nn\np gate\np doubled\nc\n' | koala --debug %s" | filecheck %s --check-prefix=CO
+//
+// The command feed runs inside sh -c: lit's internal shell plumbing of a
+// printf | env koala pipeline was observed to starve koala's stdin under
+// load (issue 170); a real shell keeps the inner pipe private. The done
+// poll in main is bounded so a lost command feed fails the checks instead
+// of hanging the suite.
+//
+// Multi-coroutine debugging (v1 global-stop semantics):
+// - the breakpoint hits inside a spawned coroutine; bt/p show that G's own
+//   stack and locals (worker is a bottom frame: main is parked in get).
+// - n steps worker while other Gs are alive: the per-G step request lands
+//   on worker's own next line, never in another G.
+// - p gate runs Gate.to_str, which spawns chatter from inside the evaluation
+//   and then burns time in a non-yielding loop. chatter must stay frozen
+//   until c (issue 169: Gs arriving at the hook during 'p' evaluation block
+//   too), so B-LINE comes after GATE-OPEN and 42, and before sum (main polls
+//   done before printing).
+
+import "std/co"
+
+var sink = 0
+var done = false
+
+class Gate : ToString {
+    func to_str() str {
+        co.spawn[any](chatter)
+        for i in range(0, 200000) {
+            sink += i
+        }
+        return "GATE-OPEN"
+    }
+}
+
+var gate Gate = Gate()
+
+func worker(n int) int {
+    let doubled = n * 2
+    return doubled
+}
+
+func chatter() {
+    print("B-LINE")
+    done = true
+}
+
+func main() {
+    let ta = co.spawn[int](worker, 21)
+    let r = ta.get()!
+    var waits = 0
+    while done == false && waits < 200000 {
+        co.yield_now()
+        waits += 1
+    }
+    print("sum:", r)
+}
+
+// CO: > {{.*}}test_debug_co.kl(49)main()
+// CO: breakpoint 1 at {{.*}}test_debug_co.kl:39 in worker()
+// CO: > {{.*}}test_debug_co.kl(39)worker()
+// CO: #0 {{.*}}test_debug_co.kl(39)worker()
+// CO-NOT: #1
+// CO: 21
+// CO: > {{.*}}test_debug_co.kl(40)worker()
+// CO: GATE-OPEN
+// CO: 42
+// CO: B-LINE
+// CO: sum: 42

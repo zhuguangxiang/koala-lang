@@ -227,7 +227,7 @@ static TValue _type_methods(TValue *self, TValue *args, int nargs)
         } else {
             ASSERT(IS_CODE(ob));
             CodeObject *code = (CodeObject *)ob;
-            name = code->cs.name;
+            name = code->name;
         }
         char *_name = strchr(name, '$');
         if (_name) name = _name + 1;

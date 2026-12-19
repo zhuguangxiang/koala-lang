@@ -23,13 +23,13 @@ static void code_fmt(Buffer *buf, CodeObject *co)
 {
     Object *owner = co->owner;
     if (!owner) {
-        buf_write_fmt(buf, "<function(code) '%s'>", co->cs.name);
+        buf_write_fmt(buf, "<function(code) '%s'>", co->name);
     } else if (IS_MODULE(owner)) {
         ModuleObject *m = (ModuleObject *)owner;
-        buf_write_fmt(buf, "<function(code) '%s' in module '%s'>", co->cs.name, m->path);
+        buf_write_fmt(buf, "<function(code) '%s' in module '%s'>", co->name, m->path);
     } else {
         TypeObject *tp = (TypeObject *)owner;
-        buf_write_fmt(buf, "<method(code) '%s' of class '%s'>", co->cs.name, tp->name);
+        buf_write_fmt(buf, "<method(code) '%s' of class '%s'>", co->name, tp->name);
     }
 }
 
@@ -42,13 +42,13 @@ static TValue _code_str(TValue *self, TValue *args, int nargs)
 
     Object *r;
     if (!owner) {
-        r = kl_new_fmt_str("<function(code) '%s'>", co->cs.name);
+        r = kl_new_fmt_str("<function(code) '%s'>", co->name);
     } else if (IS_MODULE(owner)) {
         ModuleObject *m = (ModuleObject *)owner;
-        r = kl_new_fmt_str("<function(code) '%s' in module '%s'>", co->cs.name, m->path);
+        r = kl_new_fmt_str("<function(code) '%s' in module '%s'>", co->name, m->path);
     } else {
         TypeObject *tp = (TypeObject *)owner;
-        r = kl_new_fmt_str("<method(code) '%s' of class '%s'>", co->cs.name, tp->name);
+        r = kl_new_fmt_str("<method(code) '%s' of class '%s'>", co->name, tp->name);
     }
     ASSERT(r);
 
@@ -65,6 +65,7 @@ static void code_free_hook(Object *obj)
 {
     CodeObject *co = (CodeObject *)obj;
     kl_jit_free(co->jit);
+    vector_fini(&co->local_names);
 }
 
 TypeObject code_type = {
@@ -79,8 +80,9 @@ Object *kl_new_code(char *name, Object *owner)
 {
     CodeObject *code = gc_alloc_perm_obj(code, 0);
     INIT_OBJECT_HEAD(code, &code_type, 0);
-    code->cs.name = atom(name);
+    code->name = atom(name);
     code->owner = owner;
+    vector_init(&code->local_names, sizeof(LocalName));
     return (Object *)code;
 }
 

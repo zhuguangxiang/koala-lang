@@ -475,7 +475,7 @@ if (co->jit && jit_params_ok(cf->locals, nargs)) {
 ```
 
 - **帧链链接**：raise 路径（`_raise_exc_fmt` 读 `ks->cf->code`）与
-  `kl_call_slot`（读 `ks->cf->code->cs.max_call_args`）都依赖 `ks->cf`
+  `kl_call_slot`（读 `ks->cf->code->max_call_args`）都依赖 `ks->cf`
   指向当前帧，故原生路径必须与 `_eval_frame` 一样链接/解链帧。
 
 - **compile-once**：`jit_tried` 闩锁保证每个 `CodeObject` 至多编译一次；
@@ -702,7 +702,7 @@ GC 尚未落地（半自动内存模型是设计目标）。本节锁定 JIT 侧
 ```
 1. 全局：遍历每个 module->values[0..num_values]，is_ref / is_intf 即 root。
 2. VM 栈：把 [ks->stack_base, scan_top) 整段当 TValue[] 扫，is_ref / is_intf 即 root，
-   scan_top = ks->stack_top + ks->cf->code->cs.max_call_args（ks->cf 为 NULL 时即 stack_top）。
+   scan_top = ks->stack_top + ks->cf->code->max_call_args（ks->cf 为 NULL 时即 stack_top）。
 ```
 
 **枚举规则（GC 实现必须遵守）**：
@@ -1339,8 +1339,8 @@ chunk）。全量 lit 在 `KOALA_JIT_CODE_CHUNK=4096 KOALA_JIT_THRESHOLD=1` 下�
 if (jit_on && (osr_stub = jit_try_osr(cf, (uint32_t)(pc - codes)))) goto osr_entry;
 
 /* OP_TAIL_CALL flg=0（自尾调用）：先把 pc 置到循环头，命中进桩、未命中回 main_loop */
-pc = codes + code->cs.start_pc;
-if (jit_on && (osr_stub = jit_try_osr(cf, (uint32_t)code->cs.start_pc))) goto osr_entry;
+pc = codes + code->start_pc;
+if (jit_on && (osr_stub = jit_try_osr(cf, (uint32_t)code->start_pc))) goto osr_entry;
 goto main_loop;
 ```
 
@@ -1386,7 +1386,7 @@ done:
 - **`JitEntry`**（`jit.h`）：`{ JitFunc fn; size_t osr_n; JitOsr osr[]; }`，`JitOsr` 是
   `{ uint32_t pc, off; }` 柔性数组，`JitEntry` 与表一次 `calloc`；`mem` 删除（与 `fn` 相同），
   `mem_size` 换成 `osr_n`。`CallFrame`、`CodeObject`、`JitCtx` 不变（没有需要失效的缓存）。
-- **`JitOsr.pc` 是绝对 pc**（`code->cs.start_pc + 相对`），与解释器的 `pc - codes` 直接可比；
+- **`JitOsr.pc` 是绝对 pc**（`code->start_pc + 相对`），与解释器的 `pc - codes` 直接可比；
   `off` 是相对 `fn` 的偏移。`kl_jit_osr_find(e, pc)` 二分查找，返回 `(char *)e->fn + off`，
   偏移布局的知识留在 `jit.c`。
 - **桩**（`emit_osr_stubs`，跟在错误尾声之后）：把 `j.backs`（(target, source) 对，偶数项是
@@ -1401,11 +1401,12 @@ done:
 - **`rc_emit_osr_load(j, t)`**（把寄存器缓存装成 `rc_in[t]`，即 t 的编译期入口状态）：清 `rc_valid`/`rc_dirty`，复制 `rc_in[t].tag`，只对
   `rc_in[t].valid & RC_ALL` 的 slot 调 `rc_get`（只发 `mov`/`movsd` 装载，不做自检）。
 - **实参守卫**：`jit_try_osr` 在查桩之前对参数寄存器做 `jit_params_ok`（与调用入口同一个
-  检查）。参数个数 = `cs.nargs`（声明的参数个数，不含方法的隐式 self）+ 方法标志带来的
+  检查）。参数个数 = `nargs`（声明的参数个数，不含方法的隐式 self）+ 方法标志带来的
   self，并钳到 `cf->nlocals`。这样因为实参 tag 异常而被挡在解释器里的帧，在回边上同样不会
-  进入原生代码。⚠️ 目前只有方法在加载时设置 `cs.nargs`（`load_module.c` 的 class 循环），
-  自由函数恒为 0，所以自由函数的守卫实际检查 0 个槽；给自由函数补赋值的方案已撤回，见
-  `issues/issue-159.md`。其余寄存器由同一份字节码写入，静态类型与编译期一致，不需要逐个检查。
+  进入原生代码。方法在 class 循环里设置 `nargs`，自由函数（含被提升进模块符号表的
+  lambda）在 ITEM_FUNC 元数据循环里补赋值（issue 159 已修复，`load_module.c`）；
+  @mock stub 占据本地槽时跳过（stub 保留自己模块的声明参数）。其余寄存器由同一份字节码
+  写入，静态类型与编译期一致，不需要逐个检查。
 - **trace / stats**：`kl_jit_osr_entered(code, pc)` 在 `jit_osr_enter` 进桩前调用，
   `KOALA_JIT_TRACE=1` 打印**实际进入**的 `[jit] osr @f pc=T`（T 是绝对 pc），
   `KOALA_JIT_STATS=1` 原子累加并在退出时打印 `[jit stats] osr entered N`；两者都关时无开销。

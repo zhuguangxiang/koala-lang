@@ -5,7 +5,7 @@
 
 > **已结案归档**：整条 issue 已修复或确认非问题后，将索引段移到 [`issues.done.md`](issues.done.md)，详情页移入 `issues/done/`；未完成的一律留本页。
 
-> **下一个可用编号：`165`** —— `1`–`29` 是历史编号（源自已归档删档的旧问题清单，原文见 git 历史），新条目**一律从 `50` 起顺序分配**，不与历史编号冲突。
+> **下一个可用编号：`178`** —— `1`–`29` 是历史编号（源自已归档删档的旧问题清单，原文见 git 历史），新条目**一律从 `50` 起顺序分配**，不与历史编号冲突。
 
 **格式约定**
 
@@ -507,10 +507,6 @@
 
 - [ ] 未修复：`STR_BUF` 之后按 `\0` 继续读，应改为 `%.*s` + `STR_LEN` → [详情](issue-157.md)
 
-## 159. OSR 入口参数守卫对自由函数不生效：`cs.nargs` 未赋值恒为 0
-
-- [ ] 待讨论：自由函数 `cs.nargs` 恒为 0，`jit_try_osr` 的 `jit_params_ok` 不检查任何槽（做法已撤回，`DESIGN.md` 已标注 ⚠️）；待定补赋值或明确放弃 → [详情](issue-159.md)
-
 ## 160. JIT 自递归 / 直调每次调用 frame clear 的开销（issue-158 后续性能回归）
 
 - [ ] 4/5 完成：P1 tag-only 内联清零（fib −15% / ack −21% / tak −13%，三套回归全过）+ P3 残余差距归因（代码体积 / I-cache：冷路径占 61%，I1 缺失 ~29 ms）已完成；剩余：冷路径 outlining（省 ~42 KB）待实施 → [详情](issue-160.md)
@@ -530,3 +526,24 @@
 ## 164. GC STW 停顿削减：分阶段统计 / 触发策略 / lazy sweep / 并行标记 / 分代
 
 - [ ] 步骤 1（A）+ 2（B/C）已实施：分段计时/累计统计、KOALA_GC_PERCENT（pct=400 时 alloc_obj GC 6→2 次、wall −15%、RSS +15%）、单 P 本线程回收；三套回归全过；实测修正顺序 D→F→E；剩余步骤 3–5（D/E/F）待做 → [详情](issue-164.md)
+
+## 165. no-inline 浮点 widening 保留窄 tag：打印格式 / typeof / nil-unwrap 与 inline 不一致
+
+- [ ] 根因已确认（isel 消除 widening cast 保留窄 tag 为文档语义；inline 常量折叠产出宽 tag 是偏离方）；波及打印格式 / typeof / 类型比较 / nil-unwrap 警告；用户决定暂不处理 → [详情](issue-165.md)
+
+## 170. lit 下 printf|env koala 管道偶发饿死调试器 stdin，测试挂起
+
+- [ ] 规避已实施（test_debug_co 改 sh -c 包裹 + 有界轮询，常规/满载各 10/6 全过）；根因未定位（负载相关时序竞态，取证见详情）；其余 test_debug_* 是否统一加固待讨论 → [详情](issue-170.md)
+
+## 172. `let x = <全局>` 语句无 lineinfo：调试器首停/断点跳过该行
+
+- [ ] 复现确认：名表完好（`p x` 显示实值），仅该行无 lineinfo；`b <行>` 报 no line、首停跳过；与 issue-167 同类，修复待指令 → [详情](issue-172.md)
+
+## 174. 字段赋值语句无行号信息：`__init__` 体内 `b <line>` 失败、`s` 步入显示调用方行号
+
+- [ ] 待修复：字段赋值（OP_SET_FIELD 族）语句缺 loc，`__init__` 体无 lineinfo（issue-172 同族）；issue-173 验证中发现 → [详情](issue-174.md)
+
+## 177. 调试器 `l` 无法解析相对源码路径：预编译外模块列源码失败
+
+- [ ] 未修复：lineinfo 存编译时相对路径、`dbg_list_source` 直接 fopen 无解析；测试已绕过（cross_module 移除 `l`），方向待讨论（A 过渡 / C 终态） → [详情](issue-177.md)
+

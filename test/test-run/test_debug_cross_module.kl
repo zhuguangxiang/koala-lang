@@ -1,0 +1,44 @@
+// RUN: sh -c "printf 'b make\nb __pkg_with__.kl:20\nb pkg_with:make\nb test_pkg/pkg_with:47\nb pkg_with:20\nb Res.use\nb pkg_with:Res.use\nb use\nb pkg_with:use\nb nosuchmod:make\nb pkg_with:nosuch\nb pkg_with:999\nc\np name\nbt\nc\nc\n' | koala --debug %s" | filecheck %s
+
+from "test_pkg/pkg_with" import make
+
+func main() {
+    let r = make("cross")
+    r.use()
+    print("done")
+}
+
+// Cross-module debugging (issue 173): test_pkg/pkg_with is prebuilt with --debug
+// by test/build.sh, so it carries lineinfo and a local-name table.
+// The command feed runs inside sh -c for the same reason as test_debug_co.kl
+// (issue 170): a real shell keeps the inner pipe private.
+//
+// 'b make' and 'b __pkg_with__.kl:20' are issued from the main frame and must
+// resolve in the imported module (current module first, then the others).
+// CHECK: breakpoint 1 at {{.*}}__pkg_with__.kl:47 in make()
+// CHECK: breakpoint 2 at {{.*}}__pkg_with__.kl:20 in Res$use()
+// qualified forms are precise: module by path suffix or full path, function
+// or line resolved only in that module; duplicates hit the dedup message
+// CHECK: breakpoint 1 already at {{.*}}__pkg_with__.kl:47 in make()
+// CHECK: breakpoint 1 already at {{.*}}__pkg_with__.kl:47 in make()
+// CHECK: breakpoint 2 already at {{.*}}__pkg_with__.kl:20 in Res$use()
+// method forms all resolve to the same pc: dotted Class.method (global and
+// module-qualified) and the bare method name (suffix after the last '$')
+// CHECK: breakpoint 2 already at {{.*}}__pkg_with__.kl:20 in Res$use()
+// CHECK: breakpoint 2 already at {{.*}}__pkg_with__.kl:20 in Res$use()
+// CHECK: breakpoint 2 already at {{.*}}__pkg_with__.kl:20 in Res$use()
+// CHECK: breakpoint 2 already at {{.*}}__pkg_with__.kl:20 in Res$use()
+// CHECK: module not found: 'nosuchmod'
+// CHECK: function not found: 'nosuch' in module 'test_pkg/pkg_with'
+// CHECK: no line 999 in module 'test_pkg/pkg_with'
+// 'c' stops inside the package function; p/bt work on the module frame.
+// 'l' on a module frame is not exercised here: the prebuilt fixture stores a
+// relative source path that the debugger cannot resolve yet (issue 177).
+// CHECK: > {{.*}}__pkg_with__.kl(47)make()
+// CHECK: cross
+// CHECK: #0 {{.*}}__pkg_with__.kl(47)make()
+// CHECK: #1 {{.*}}test_debug_cross_module.kl(6)main()
+// 'c' hits the file:line breakpoint in the method (mangled name Res$use)
+// CHECK: > {{.*}}__pkg_with__.kl(20)Res$use()
+// CHECK: pkg use cross
+// CHECK: done

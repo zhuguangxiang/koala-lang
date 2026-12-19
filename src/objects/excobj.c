@@ -95,7 +95,7 @@ char *kl_exc_get_msg(Object *exc)
  * Binary search for LineInfo matching the given PC in lineinfos vector.
  * Finds the LineInfo entry with the largest pc that satisfies info->pc <= pc.
  */
-static LineInfo *find_lineinfo(Vector *lineinfos, uint32_t pc)
+LineInfo *find_lineinfo(Vector *lineinfos, uint32_t pc)
 {
     if (vector_empty(lineinfos)) return NULL;
 
@@ -142,7 +142,7 @@ static uint32_t find_inline_site(Vector *inline_pcs, uint32_t pc)
 /**
  * Reads and prints a trimmed line of code from a source file by filename and line number.
  */
-static void print_source_line(const char *filename, int target_line)
+void print_source_line(const char *filename, int target_line)
 {
     FILE *fp = fopen(filename, "r");
     if (!fp) return; // Silently skip if source file does not exist
@@ -230,7 +230,7 @@ void print_exc_and_free(Object *obj)
     Exception *exc = (Exception *)obj;
 
     CodeObject *code = exc->co;
-    printf("\nFailure in func '%s'\n", exc->inlined_func ? exc->inlined_func : code->cs.name);
+    printf("\nFailure in func '%s'\n", exc->inlined_func ? exc->inlined_func : code->name);
 
     print_tracebacks(exc);
 
@@ -271,7 +271,7 @@ void trace_here(CallFrame *cf)
     ModuleObject *mo = (ModuleObject *)cf->module;
     CodeObject *co = cf->code;
 
-    char *func_name = co ? co->cs.name : "<unknown>";
+    char *func_name = co ? co->name : "<unknown>";
     LineInfo *line = find_lineinfo(&mo->lineinfos, cf->pc);
     char *filename = line ? line->filename : NULL;
     int lineno = line ? line->lineno : 0;

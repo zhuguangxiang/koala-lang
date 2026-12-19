@@ -1,0 +1,22 @@
+// RUN: printf 'b 10\nc\nbt\nc\n' | koala --debug %s | filecheck %s
+
+func helper(x int) int {
+    let y = x + 1
+    return y
+}
+
+func main() {
+    let a = helper(3)
+    let b = helper(a)
+    print(b)
+}
+
+// the debugger stops at main's first statement (line 9)
+// CHECK: > {{.*}}test_debug_break.kl(9)main()
+// 'b 10' sets a breakpoint at line 10
+// CHECK: breakpoint 1 at {{.*}}test_debug_break.kl:10 in main()
+// 'c' runs line 9 and stops at the breakpoint, before line 10 runs
+// CHECK: > {{.*}}test_debug_break.kl(10)main()
+// CHECK: #0 {{.*}}test_debug_break.kl(10)main()
+// 'c' runs to completion: helper(3)=4, helper(4)=5
+// CHECK: 5

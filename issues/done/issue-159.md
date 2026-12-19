@@ -1,10 +1,10 @@
 # 159. OSR 入口参数守卫对自由函数不生效：`cs.nargs` 未赋值恒为 0
 
-← 返回 [问题列表](issues.summary.md)
+← 返回 [问题列表](../issues.summary.md)
 
-- [ ] 待讨论：是否为自由函数补上声明参数个数，或改为别的实现方式
+- [x] 已修复：加载时从 ITEM_FUNC 元数据为自由函数补赋 `cs.nargs`（方案 1），OSR 守卫对自由函数（含被提升的 lambda）生效
 
-> 来源：OSR 实现评审（2026-12-17）。`load_module.c` 曾补过自由函数赋值循环，评审时按要求撤回。
+> 来源：OSR 实现评审（2026-12-17）。`load_module.c` 曾补过自由函数赋值循环，评审时按要求撤回；2026-12-19 用户确认采用方案 1，重新实现。
 
 ---
 
@@ -51,7 +51,8 @@ if (!jit_params_ok(cf->locals, nparams)) return NULL;
 <summary><b>🧪 最小复现示例</b></summary>
 
 自由函数带一个参数并在循环回边处 OSR（`KOALA_JIT_THRESHOLD` 调到小值），实参由求值失败的
-表达式产生 error tag，即因 `jit_params_ok` 不拒绝而进入原生代码。具体用例待写。
+表达式产生 error tag，即因 `jit_params_ok` 不拒绝而进入原生代码。静态类型下该场景不可从
+纯 koala 源码构造（见「建议新增的测试用例」小节）。
 
 </details>
 
@@ -62,18 +63,26 @@ if (!jit_params_ok(cf->locals, nparams)) return NULL;
 <details>
 <summary><b>🛠 修复策略</b></summary>
 
-候选（待讨论）：
+采用方案 1（用户 2026-12-19 确认）：
 
-1. 在 `load_module.c` 加载时为自由函数（`ITEM_FUNC` 中非 `KLC_FLAGS_METH`）补
-   `cs.nargs = vector_size(&_fn->args) - 1`（曾实现，评审时按要求撤回）。
-2. 在 `jit_try_osr` 改用其它已有数据推断声明参数个数（目前 `CodeObject` 无对应字段）。
-3. 明确判定为"仅安全网、不补"，在 `DESIGN.md` 现有 ⚠️ 说明外不再处理。
+- `load_module.c` 在 ITEM_CODE 循环之后新增 ITEM_FUNC 元数据循环：
+  `co->cs.nargs = vector_size(&meta_fn->args) - 1`（args slot 0 是空占位，与方法同约定）。
+- 覆盖面：`write_meta` 对所有自由函数（含私有）写元数据；lambda 在 irgen 阶段被提升进
+  模块符号表（`irgen.c:364`），泛型特化 likewise（`parser_generic.c:1204`），ITEM_FUNC 无死角。
+- 跳过条件：槽位不是 CODE（`@native` / `@intrinsic` 绑定 CFunc）；`co->owner != m`
+  （test 模式下 @mock stub 占据本地槽时，stub 保留自己模块的声明参数，不被覆盖）。
+- 顺带清理 `CodeSpec` 死字段：删除全仓零读零写的 `filename`、`line_table`
+  （addr2line 职责由 `ModuleObject.lineinfos` 承担，`.klc` 格式不受影响）。
+- `jit/DESIGN.md` §17 的 ⚠️ 说明同步更新为已修复状态。
 
 </details>
 
 <details>
 <summary><b>💡 建议新增的测试用例</b></summary>
 
-若采用方案 1，加一个自由函数回边 OSR、参数 tag 非法的用例，断言不进入原生代码。
+「参数 tag 非法、断言不进入原生代码」的直接 lit 用例不可构造：字节码静态类型，error tag
+在实参求值阶段即传播，不会带病进入调用。修复路径由既有用例覆盖：`test_jit_osr.kl` 的
+带参自由函数（isum/bottom 等）在 TRACE/STATS 前缀下断言 OSR 实际进入——若补赋的 nargs
+有误导致守卫误拒，用例会失败。全量回归（Debug/Release/ASAN）通过。
 
 </details>
