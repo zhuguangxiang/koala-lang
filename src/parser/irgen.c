@@ -2552,6 +2552,26 @@ static void emit_ir_const_placeholder(ParserState *ps, Expr *exp)
     SET_IR_LOC(exp->ir_val, exp);
 }
 
+/*
+ * Ensure the IR container of an `is T` target class exists (local or external),
+ * mirroring emit_ir_type. An instance target uses its origin class.
+ */
+static KlrValue *switch_target_klass_ir(ParserState *ps, Symbol *sym)
+{
+    if (sym->kind == SYM_INSTANCE) sym = ((InstanceSymbol *)sym)->origin;
+
+    if (!sym->ir_val) {
+        KlassSymbol *kls = (KlassSymbol *)sym;
+        if (sym->flags & SYM_FLAGS_EXT) {
+            Symbol *parent = sym->parent;
+            sym->ir_val = klr_add_ext_klass(MOD, parent->name, kls->instance_ts, sym->name);
+        } else {
+            sym->ir_val = klr_add_klass(MOD, kls->instance_ts, sym->name);
+        }
+    }
+    return sym->ir_val;
+}
+
 static KlrValue *emit_is_as_operand(ParserState *ps, Expr *operand)
 {
     operand->ctx = EXPR_CTX_LOAD;
@@ -2581,7 +2601,8 @@ static void emit_ir_is(ParserState *ps, Expr *exp)
             klr_builder_end(&bldr, ps->scope->bb);
 
             Symbol *target_sym = is->target_sym;
-            exp->ir_val = klr_build_is(&bldr, operand, target_sym->ir_val, is->target_ts, "");
+            KlrValue *target_kls = switch_target_klass_ir(ps, target_sym);
+            exp->ir_val = klr_build_is(&bldr, operand, target_kls, is->target_ts, "");
             KlrInsn *insn = (KlrInsn *)exp->ir_val;
 
             if (target_sym->kind == SYM_INSTANCE) {
@@ -2623,7 +2644,8 @@ static void emit_ir_as(ParserState *ps, Expr *exp)
             klr_builder_end(&bldr, ps->scope->bb);
 
             Symbol *target_sym = as->target_sym;
-            exp->ir_val = klr_build_as(&bldr, operand, target_sym->ir_val, as->target_ts, "");
+            KlrValue *target_kls = switch_target_klass_ir(ps, target_sym);
+            exp->ir_val = klr_build_as(&bldr, operand, target_kls, as->target_ts, "");
             KlrInsn *insn = (KlrInsn *)exp->ir_val;
 
             if (target_sym->kind == SYM_INSTANCE) {
@@ -3422,23 +3444,6 @@ static void emit_ir_while_stmt(ParserState *ps, Stmt *stmt)
     exit_scope(ps);
 
     ps->scope->bb = while_end;
-}
-
-/* Ensure the IR container of an `is T` target class exists (local or external), mirroring
- * emit_ir_type. An instance target uses its origin class. */
-static KlrValue *switch_target_klass_ir(ParserState *ps, Symbol *sym)
-{
-    if (sym->kind == SYM_INSTANCE) sym = ((InstanceSymbol *)sym)->origin;
-    if (!sym->ir_val) {
-        KlassSymbol *kls = (KlassSymbol *)sym;
-        if (sym->flags & SYM_FLAGS_EXT) {
-            Symbol *parent = sym->parent;
-            sym->ir_val = klr_add_ext_klass(MOD, parent->name, kls->instance_ts, sym->name);
-        } else {
-            sym->ir_val = klr_add_klass(MOD, kls->instance_ts, sym->name);
-        }
-    }
-    return sym->ir_val;
 }
 
 /* `subject <op> pattern` for a value case. Like emit_ir_binary, integer/float operands of

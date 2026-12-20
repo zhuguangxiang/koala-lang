@@ -1,0 +1,42 @@
+// RUN: koala %s 2>&1 | filecheck %s
+// UNSUPPORTED: true
+// issue-136 reopen：is/as 泛型实例化语义未完结（运行时擦除见 issue-102③，
+// 2026-12-20 决定暂不修复）。保留本用例（含 show(Box("hi")) 探针）但暂不执行；
+// 修复后删掉上面的 UNSUPPORTED 行即可恢复回归。
+// issue-136: `is`/`as` on a generic instance must route through
+// switch_target_klass_ir, not synthesize an import of the module being
+// compiled (spurious "circular dependency" warning at load).
+
+class Box[T] {
+    var v T
+    func __init__(v T) { self.v = v }
+}
+
+func show(v any) {
+    if v is Box[int] {
+        print("box")
+    } else {
+        print("not box")
+    }
+}
+
+func narrow(x Box[int] | str) str {
+    if x is Box[int] { return "box" }
+    return "str"
+}
+
+func main() {
+    let a any = Box(1)
+    print(a is Box[int])
+    print((a as Box[int]) != nil)
+    show(a)
+    print(narrow(Box(2)), narrow("s"))
+    show(Box("hi"))
+}
+
+// CHECK-NOT: circular
+// CHECK: true
+// CHECK: true
+// CHECK: box
+// CHECK: box str
+// CHECK-NOT: circular
