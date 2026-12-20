@@ -1,0 +1,32 @@
+// RUN: koalac %s --isel --dump=lir | filecheck %s
+// issue-124: the KLR printer must render every OP_NUM_* mnemonic
+// (trait-bounded generic operators), not <unknown>.
+
+func g_arith[T : Arithmetic](a T, b T) T {
+    return a + b - a * b / b % a
+}
+
+func g_bit[T : Bitwise](a T, b T) T {
+    return a & b | a ^ b << b >> a
+}
+
+func main() {
+    print(g_arith(7, 3))
+    print(g_bit(12, 5))
+}
+
+// CHECK-LABEL: func @g_arith(%a g_arith:T, %b g_arith:T) g_arith:T {
+// CHECK: %0 = num.add %a g_arith:T, %b g_arith:T
+// CHECK: %1 = num.mul %a g_arith:T, %b g_arith:T
+// CHECK: %2 = num.div %1 g_arith:T, %b g_arith:T
+// CHECK: %3 = num.mod %2 g_arith:T, %a g_arith:T
+// CHECK: %4 = num.sub %0 g_arith:T, %3 g_arith:T
+// CHECK: ret %4 g_arith:T
+
+// CHECK-LABEL: func @g_bit(%a g_bit:T, %b g_bit:T) g_bit:T {
+// CHECK: %0 = num.and %a g_bit:T, %b g_bit:T
+// CHECK: %1 = num.shl %b g_bit:T, %b g_bit:T
+// CHECK: %2 = num.shr %1 g_bit:T, %a g_bit:T
+// CHECK: %3 = num.xor %a g_bit:T, %2 g_bit:T
+// CHECK: %4 = num.or %0 g_bit:T, %3 g_bit:T
+// CHECK: ret %4 g_bit:T

@@ -1338,6 +1338,15 @@ void klr_print_insn(KlrInsn *insn, FILE *fp)
             break;
 
         case OP_NUM_ADD:
+        case OP_NUM_SUB:
+        case OP_NUM_MUL:
+        case OP_NUM_DIV:
+        case OP_NUM_MOD:
+        case OP_NUM_AND:
+        case OP_NUM_OR:
+        case OP_NUM_XOR:
+        case OP_NUM_SHL:
+        case OP_NUM_SHR:
             print_binary(insn, name, fp);
             break;
 
