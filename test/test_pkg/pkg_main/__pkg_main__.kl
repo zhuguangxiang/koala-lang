@@ -1,0 +1,10 @@
+// A package with a top-level statement and a main function, for
+// test-run/test_import_main.kl: importing runs __init__ but never main.
+
+print("init from pkg_main")
+
+pub func hello() str = "hello from pkg_main"
+
+func main() {
+    print("main from pkg_main")
+}

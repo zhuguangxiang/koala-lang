@@ -1,0 +1,21 @@
+// RUN: koala %s | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s | filecheck %s
+// RUN: koala %S/../test_pkg/pkg_main.klc | filecheck %s --check-prefix=PKG
+// Importing a package runs its top-level code (__init__) exactly once, but
+// never its main: main only runs when the module is the entry file.
+
+from "test_pkg/pkg_main" import hello
+
+func main() {
+    print(hello())
+    print("main from entry")
+}
+
+// CHECK-NOT: main from pkg_main
+// CHECK: init from pkg_main
+// CHECK-NEXT: hello from pkg_main
+// CHECK-NEXT: main from entry
+// CHECK-NOT: main from pkg_main
+
+// PKG: init from pkg_main
+// PKG-NEXT: main from pkg_main
