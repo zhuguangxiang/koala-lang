@@ -123,6 +123,16 @@ static int run_main(Object *_m)
 {
     ModuleObject *m = (ModuleObject *)_m;
     if (!m->main) return 0;
+
+    /*
+     * kldb v2 (gh-141): load the Koala command loop before main's first
+     * instruction; its module init registers on_stop with the debugger.
+     * Missing package: warn once and keep the v1 C loop as the fallback.
+     */
+    if (kl_debug_on && !kl_load_module("koala/kldb")) {
+        fprintf(stderr, "koala: warning: koala/kldb not found, using the built-in debug loop\n");
+    }
+
     TValue val = kl_call_code(m->main, NULL, 0);
     if (is_error(&val)) {
         Object *exc = pop_exc();

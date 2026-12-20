@@ -1,0 +1,53 @@
+// RUN: printf 'b 13\nc\ninfo args\ninfo locals\ninfo frame\nup\ninfo frame\nc\n' | koala --debug %s | filecheck %s
+// RUN: printf 'b 6\nc\ninfo args\ninfo locals\ninfo frame\nc\n' | koala --debug %s | filecheck %s --check-prefix=METHOD
+
+class Box {
+    var v int
+    func __init__(v int) { self.v = v }
+    func fmt(f Formatter) { f.write_fmt("Box({})", self.v) }
+}
+
+func helper(x int) int {
+    let y = x + 1
+    let w = y + 1
+    return w
+}
+
+func main() {
+    let a = helper(3)
+    let o = Box(a)
+    print(o)
+}
+
+// kldb v2 view enhancements (gh-141 step 5c): info locals/args/frame and the
+// locals() primitive (listed by info frame). args are the parameter slots
+// (a method's implicit self included), locals the rest; values print through
+// the 'p' protocol. the debugger stops at main's first statement
+// CHECK: > main() {{.*}}test_debug_v2_info.kl:{{[0-9]+}}
+// 'b 13' stops at helper's return: x is the arg, y/w the locals
+// CHECK: breakpoint 1 at {{.*}}test_debug_v2_info.kl:13 in helper()
+// CHECK: > helper() {{.*}}test_debug_v2_info.kl:13
+// CHECK: x = 3
+// CHECK: y = 4
+// CHECK: w = 5
+// info frame names the frame and lists its named locals via locals()
+// CHECK: frame #0: helper() {{.*}}test_debug_v2_info.kl:13
+// CHECK: locals: x, y, w
+// 'up' selects the caller; info frame follows the selection (frame #1)
+// CHECK: > main() {{.*}}test_debug_v2_info.kl:17
+// CHECK: frame #1: main() {{.*}}test_debug_v2_info.kl:17
+// CHECK: locals: a, o
+// 'c' runs to completion: helper(3)=5, Box(5)
+// CHECK: Box(5)
+
+// a method: self (slot 0) and v are args, there are no other locals; self
+// prints through Box.fmt (v still nil before __init__ assigns it)
+// METHOD: > main() {{.*}}test_debug_v2_info.kl:{{[0-9]+}}
+// METHOD: breakpoint 1 at {{.*}}test_debug_v2_info.kl:6 in Box.__init__()
+// METHOD: > Box.__init__() {{.*}}test_debug_v2_info.kl:6
+// METHOD: self = Box(nil)
+// METHOD: v = 5
+// METHOD: no locals
+// METHOD: frame #0: Box.__init__() {{.*}}test_debug_v2_info.kl:6
+// METHOD: locals: self, v
+// METHOD: Box(5)

@@ -1,0 +1,27 @@
+// RUN: printf 'help bt\nfin\nf\nalias ll l\nll\nalias\nunalias ll\nalias\ncont\n' | koala --debug %s | filecheck %s
+
+func add(a int, b int) int {
+    return a + b
+}
+
+func main() {
+    let x = add(200, 300)
+    print(x)
+}
+
+// the debugger stops at main's first statement (kldb v2 Koala loop)
+// CHECK: > main() {{.*}}test_debug_v2_cmd.kl:8
+// help <cmd> prints that command's one-line description
+// CHECK: bt - print the call backtrace
+// 'fin' is a unique prefix of finish; at the bottom frame it reports
+// CHECK: cannot finish: bottom frame
+// 'f' matches both finish and frame: ambiguous
+// CHECK: ambiguous command: 'f'
+// alias ll l, then ll lists source with a -> marker on the stopped line
+// CHECK: 8 ->
+// alias with no argument lists the defined aliases
+// CHECK: ll = l
+// after unalias ll, alias reports none
+// CHECK: no aliases
+// 'cont' is a unique prefix of continue: the program runs to completion
+// CHECK: 500

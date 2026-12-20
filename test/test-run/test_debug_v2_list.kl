@@ -1,0 +1,30 @@
+// RUN: printf 'b 5\nc\nl\nl 3\nl test_debug_v2_list.kl:3\nl abc\nl nosuch.kl:5\nc\n' | koala --debug %s | filecheck %s
+
+func add(a int, b int) int {
+    let s = a + b
+    return s
+}
+
+func main() {
+    let r = add(2, 3)
+    print(r)
+}
+
+// kldb v2 list variants (gh-141 step 5c): bare l lists around the selected
+// line, l <n> centers line n of the frame's file, l <file>:<n> resolves the
+// file by '/'-suffix against the frame's module. the -> marker tracks the
+// center line. the debugger stops at main's first statement
+// CHECK: > main() {{.*}}test_debug_v2_list.kl:{{[0-9]+}}
+// CHECK: breakpoint 1 at {{.*}}test_debug_v2_list.kl:5 in add()
+// CHECK: > add() {{.*}}test_debug_v2_list.kl:5
+// bare l: the -> marker stays at the stopped line (5)
+// CHECK: 5 -> return s
+// l 3: the marker moves to line 3
+// CHECK: 3 -> func add(a int, b int) int {
+// l <file>:3 resolves the same file by suffix
+// CHECK: 3 -> func add(a int, b int) int {
+// error paths: a non-numeric spec and an unknown file
+// CHECK: usage: l [<n> | <file>:<n>]
+// CHECK: cannot open source file 'nosuch.kl'
+// 'c' runs to completion: add(2,3)=5
+// CHECK: 5

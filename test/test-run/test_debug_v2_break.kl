@@ -1,0 +1,41 @@
+// RUN: printf 'b tick\ninfo break\nignore 1 2\nc\ninfo break\ndisable 1\ninfo break\nenable 1\nd 1\ntbreak tick\ninfo break\nc\ninfo break\nc\n' | koala --debug %s | filecheck %s
+
+func tick(n int) int {
+    return n + 1
+}
+
+func main() {
+    var s = 0
+    var i = 0
+    while i < 5 {
+        s = tick(s)
+        i = i + 1
+    }
+    print(s)
+}
+
+// kldb v2 breakpoint management (gh-141 step 5a): the Koala loop drives the
+// C primitives. tick() is called five times, so ignore/tbreak are observable.
+// the debugger stops at main's first statement
+// CHECK: > main() {{.*}}test_debug_v2_break.kl:{{[0-9]+}}
+// 'b tick' sets breakpoint 1 at tick's first statement (line 4)
+// CHECK: breakpoint 1 at {{.*}}test_debug_v2_break.kl:4 in tick()
+// 'info break' lists it enabled, no hits yet
+// CHECK: 1 {{.*}}test_debug_v2_break.kl:4 in tick() enabled
+// 'ignore 1 2' skips the next two hits
+// CHECK: will ignore next 2 hits of breakpoint 1
+// 'c' stops at the third hit (the two ignored ones counted)
+// CHECK: > tick() {{.*}}test_debug_v2_break.kl:4
+// CHECK: 1 {{.*}}test_debug_v2_break.kl:4 in tick() enabled (hit 3 times)
+// 'disable 1' makes it invisible; info break shows disabled
+// CHECK: 1 {{.*}}test_debug_v2_break.kl:4 in tick() disabled (hit 3 times)
+// 'enable 1' restores it (silent), then 'd 1' deletes it
+// CHECK: deleted breakpoint 1
+// 'tbreak tick' sets a temporary breakpoint (number 2, never reused)
+// CHECK: temporary breakpoint 2 at {{.*}}test_debug_v2_break.kl:4 in tick()
+// CHECK: 2 {{.*}}test_debug_v2_break.kl:4 in tick() enabled temporary
+// 'c' stops at its first hit and removes it
+// CHECK: > tick() {{.*}}test_debug_v2_break.kl:4
+// CHECK: no breakpoints
+// 'c' runs to completion: tick applied five times to 0
+// CHECK: 5

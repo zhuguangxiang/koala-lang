@@ -171,6 +171,9 @@ koala 是「寄存器 VM 解释器（`src/runtime/eval.c`）+ Drop Bear 基线 J
 
 ### 4.3 运行时调试器（新文件 `src/runtime/debug.c` + `include/runtime/debug.h`）
 
+> v1 C 实现。命令循环与命令处理在 v2 中迁移到 Koala（`libs/koala/kldb`，见 §10）；
+> 本节描述的钩子、锁、断点/步进机制在 v2 中保留于 C。
+
 - 全局 `kl_debug_on`（默认 0）。dispatch 处：
 
   ```c
@@ -185,6 +188,8 @@ koala 是「寄存器 VM 解释器（`src/runtime/eval.c`）+ Drop Bear 基线 J
   命令缓冲）；`ModuleObject`/`KoalaState` 不含任何调试器字段。
 - `kl_debug_at_insn`：每条指令持锁检测（仅 debug 剖面，性能不敏感），
   断点记录命中或单步条件满足 → 进入命令循环（fgets stdin），否则返回。
+  取锁经 `dbg_lock_acquire`：trylock 短自旋，长等待进 GC 安全点再阻塞
+  取锁（gh-143，避免等锁线程拖死 stop-the-world）。
 - 断点：`b <line>` / `b <file>:<line>` / `b <func>` 经 lineinfos 反查 pc，
   记录 (module, pc) 是唯一事实来源，锁内扫描命中。`b <file>:<line>` 与
   `b <func>` 全局搜索：先搜当前帧所在模块，未命中再按注册顺序遍历其余
@@ -233,7 +238,7 @@ v1 用一把全局调试互斥锁：停下的 G 拥有提示符，其他 G 到�
 - `s/n/finish` 请求按 G 隔离，并发协程之间不会互相消费步进请求；
 - `bt`/`p`/`l` 作用于停住协程自己的栈与局部（spawn 出的 G 以被调函数为底帧）。
 
-**v1 边界（尚未支持，属后续增强）**：
+**v1 边界（v2 计划补齐前三项，见 §10.4；non-stop 不做）**：
 
 - 提示符不标识停住的是哪个协程（无 G 编号 / Task id 显示）；
 - 无「列出所有存活协程 / 查看·切换到其他 G 的栈」命令（`kl-tasks` 式枚举
@@ -246,7 +251,7 @@ v1 用一把全局调试互斥锁：停下的 G 拥有提示符，其他 G 到�
 求值中 yield 后同线程被调度的 G 也只能放行（不能阻塞本线程已持有的锁）。
 调试时不要在 `to_str` 里做跨协程同步。
 
-### 4.5 REPL 命令集
+### 4.5 REPL 命令集（v1；v2 增强命令见 §10.3）
 
 | 命令 | 语义 |
 | --- | --- |
@@ -308,6 +313,8 @@ opt 照开 + 不复用 RA，得到的是「**-O2 -g**」级体验：
 | `src/CMakeLists.txt` | 编入 debug.c |
 | `test/test-run/test_debug_*.kl`（新增） | lit 回归 |
 
+v2 新增受影响文件见 §10.6。
+
 ## 7. 实施步骤（每步编译 + 回归通过后进入下一步）
 
 1. **simple RA + 透传**：改造 `simple_reg_alloc.c` 并接入
@@ -355,3 +362,195 @@ opt 照开 + 不复用 RA，得到的是「**-O2 -g**」级体验：
    调试并发程序时需注意（文档已声明）。
 6. **stdin 被程序占用**：程序自身读 stdin 时与 REPL 冲突；v1 声明限制，
    后续可考虑 `--debug-tty=<path>` 分离调试通道。
+
+## 10. kldb v2：Koala 实现（`libs/koala/kldb`，gh-141）
+
+> 状态：方案已定，第 1 步调研完成（2026-12-20），实施未开始。
+> 跟踪：[gh#141](https://github.com/zhuguangxiang/koala-lang/issues/141)。
+> 目标：主循环从 C 迁到 Koala；原语与主循环合并为一个模块 `kldb`；
+> 增强命令行（readline/历史/补全/help/条件断点/set 等）并支持协程。
+> 约束：C 代码**只新增不删改**，`dbg_cmd_loop` 保留作后备
+> （kldb 包加载失败时退化为 c/q 极简循环 + 警告）；
+> 输出格式与 v1 兼容，现有 `test_debug_*` lit 零修改通过。
+> 本轮不做 non-stop 模式（只停当前 G 其余续跑，破坏全局锁模型）。
+
+### 10.1 架构：C 只做机制，Koala 做策略
+
+```
+eval.c dispatch 钩子 → debug.c 命中判定（持锁）
+    → 调用 Koala 回调 kldb.on_stop（复用 in_eval + eval_tid 重入保护）
+        → Koala 主循环：readline / 解析 / 命令表分派
+            → @native 原语读写调试状态
+        → 返回动作码 continue/step/next/finish/quit，由 C 落实
+```
+
+- C 侧保留：钩子、`DebugContext`、全局锁、断点表、per-G 步进表、GC 死亡队列。
+- C 侧新增（不删现有逻辑）：`kl_dbg_register`（回调注册）、`kl_dbg_*` 原语
+  导出（声明进 `include/runtime/debug.h`）、回调期间 yield 保护（当前 G
+  在回调中 yield 即报错并退回后备循环，防止冻结语义被悄悄破坏）。
+- 启动：`koala --debug` 在 main 之前 import `koala/kldb`；kldb 加载时
+  `register(on_stop)`。回调运行期间沿用 issue 169 的求值线程重入保护，
+  调试器自己的 Koala 代码不会被再次调试。
+- `bt`/`frames()` 必须过滤调试器自身的帧（回调帧及其下方），否则栈里
+  会出现调试器代码。
+
+### 10.2 `kldb` 包结构与原语
+
+**绑定方式（第 3 步落地，2026-12-20）**：不单独编译 shim 共享库，而是用
+`link "koala"`（与 `std/sys`、`std/os` 等包一致）——加载器 `dlopen(NULL)`
+取主程序，按包名末段解析 `kldb_native_lib_init` 符号。该函数定义在
+`src/runtime/debug.c`（`KOALA_EXPORT`，随 `-rdynamic` 导出），把包内
+`@native` 声明薄转发到 `kl_dbg_*`。好处：原语与机制同处一个编译单元，
+无跨库符号解析，也天然规避 pgo 剖面 `-fvisibility=hidden` 对 native 包
+的影响。readline 依赖留到第 4 步交互增强时再加。
+
+当前文件（第 3 步，v1 命令集对齐，单文件实现）：
+
+| 文件 | 职责 |
+| --- | --- |
+| `__pkg__.toml` | `name = "koala/kldb"`，`dependencies = []`（readline 待第 4 步） |
+| `__kldb__.kl` | `link "koala"` + 原语 `@native` 声明（包内私有）+ `on_stop` 主循环 + 模块 init `register(on_stop)` |
+
+第 4 步起按需拆分（规划，尚未落地）：
+
+| 文件 | 职责 |
+| --- | --- |
+| `repl.kl` | 主循环：readline 行编辑、历史、空行重复上一 s/n/finish（pdb 风格） |
+| `commands.kl` | 表驱动命令（名字/别名/帮助/处理函数），取代 strcmp 链 |
+| `parser.kl` | 分词 + 断点规格解析 |
+| `completer.kl` | 补全：命令名/局部名/模块名/函数名 |
+| `format.kl` | 输出格式统一，保持 lit 可匹配 |
+
+第 3 步实现要点（踩坑记录）：
+
+- **回调帧必须避开停住帧的 out-arg 区**：`dbg_run_callback` 把
+  `ks->stack_top` 校准到 `cf->locals + cf->nlocals + cf->code->max_call_args`
+  （而非仅 `+ nlocals`）。停止点可能落在参数已暂存到 out-arg 区的 call
+  指令上，回调帧若压在 `locals + nlocals` 会覆盖这些暂存参数，续跑后该
+  call 读到垃圾值（`OP_INT_ADD` 断言崩溃）。`dbg_print_value` 同理修正。
+- **`in_eval` 嵌套保存/恢复**：`dbg_print_value` 在回调内被嵌套调用，
+  其重入保护改为 save/restore 而非清零，否则清零后钩子重入会在
+  `dbg.lock`（非递归）上自死锁。
+- **C/Koala 输出顺序**：C 侧 `printf` 走 stdio 缓冲，Koala `printf` 直写
+  fd 1 并 flush；管道场景需在每个原语末尾及回调入口 `fflush(stdout)`，
+  保证 `(kldb)` 提示符与 C 报告交错顺序与 v1 一致。
+- **`bt` 过滤调试器帧**：`kl_dbg_backtrace` 从 `dbg.stop_cf`（停住的程序
+  帧）起算，而非 `ks->cf`（含回调帧），栈里不出现 kldb 代码。
+- Koala 无 `for (;;)`，用 `while true`；字符串转整数用 `s.to_int_or(-1)`。
+
+原语（只在停住期间有效）：
+
+| 原语 | 说明 |
+| --- | --- |
+| `frames()` | 帧列表（模块/函数/文件/行号），过滤调试器帧 |
+| `locals(fi)` / `lookup(fi, name)` / `field_chain(...)` | 复用 `dbg_find_name` / `dbg_walk_fields` |
+| `set_value(fi, name, val)` | `set` 命令（gh-139） |
+| `break_add(spec) -> id` / `break_del` / `break_list` / `break_enable` | 复用 `dbg_resolve_bp` / `dbg_find_module` |
+| `source_line(file, n)` | 读源码行 |
+| `task_id()` / `tasks()` / `frames_of(g)` | 协程标识/枚举/取栈（§10.4） |
+| `register(fn)` | 注册停止回调 |
+
+**第 1 步调研结论（2026-12-20，已核实）**：
+
+1. **readline 读输入不让出协程**：`tty.kl` 的 `read_byte()` →
+   `sys.stdin.read_byte()` → `src/modules/os.c` `raw_reader_read`，
+   同步 `read()` 系统调用（EINTR 重试 + `kl_enter_safepoint` 包裹），
+   不 park、不 yield——停住的 G 持锁读命令期间不会被切走，冻结语义可保。
+   已确认并修复（gh-143）：阻塞在 `dbg.lock` 的其他线程原先未进安全点，
+   提示符分配触发 GC 后 `gc_wait_stopped` 凑不齐人数 → 三角死锁（提示符等
+   GC、GC 等该线程进安全点、该线程等提示符持有的锁）。现 `dbg_lock_acquire`
+   先 trylock 短自旋，长等待才 `kl_enter_safepoint` 包裹阻塞取锁（取锁后
+   `kl_leave_safepoint`），等锁线程计入安全点；`test_debug_v2_gc.kl`
+   （T4/T1）锁定。v1 fgets 无安全点会拖住 GC 到输入一行，属遗留、随循环
+   迁移 Koala 消除。
+2. **native 符号可见性成立**：debug/release 剖面无 `-fvisibility=hidden`
+   （仅 pgo1/pgo2 有），`koala_out` 链接带 `-rdynamic`（src/CMakeLists.txt），
+   `nm -D` 实测可执行文件导出 `kl_debug_at_insn` / `kl_call_code`。
+   第 3 步据此选用更简的 `link "koala"` 内建绑定（见上），连 shim 共享库
+   都省去，pgo 剖面 hidden 对 native 包的影响也随之规避。
+
+### 10.3 命令行增强
+
+| 类别 | 内容 |
+| --- | --- |
+| 交互 | readline 行编辑、历史（`~/.kldb_history`）、Tab 补全、`help [cmd]`、命令前缀唯一匹配（`fin`→`finish`）、`alias` |
+| 断点 | `b <spec> if <cond>` 条件断点、`tbreak` 临时断点、`enable`/`disable <n>`、`ignore <n> <count>`、`info break`（含命中数） |
+| 查看 | `info locals/args/frame`、`display <expr>`（每次停住自动打印）、`l <n>`/`l <file>:<n>`、`set <名字>=<值>`（gh-139，`p` 保持只读） |
+| 协程 | 提示符 `(kldb g3)`、`info tasks`、`task <id>`（§10.4） |
+| 脚本 | `source <file>`、`--debug-cmds=<file>`、`--debug-tty=<path>` |
+| 兼容 | v1 全部命令名与输出格式不变 |
+
+非 TTY（管道喂命令）时 readline 自动退化为逐行读、无回显
+（`Terminal.is_interactive()` 已区分），保证 lit 输出确定。
+
+### 10.4 协程处理
+
+1. **冻结前提**：kldb 读命令必须同步阻塞、绝不 yield（已核实，§10.2）。
+   若回调期间当前 G yield，同线程其他 G 会被 `in_eval` 快返回放行，
+   stop-the-world 被破坏——C 侧 yield 保护兜底：报错并退回后备循环。
+2. **协程标识**：原语 `task_id()` 按 G 首次进入调试器顺序分配稳定编号，
+   存 C 侧上下文表，GC 回收复用 `kl_debug_g_free` 死亡队列剔除（同地址
+   新 G 不继承旧编号）。不用 `co.current()`（返回 Task 对象会重入调度器）。
+3. **枚举/切换**：`info tasks` 列出存活 G（编号/状态 running·parked·stopped/
+   当前函数:行号），此时所有 G 已冻结，只读遍历安全；`task <id>` 只读切换
+   查看对象（`bt`/`p`/`l`/`frame` 作用于该 G），`task` 回到停住 G。
+   `s`/`n`/`finish` 恒作用停住 G（同 v1「选帧不影响步进」规则）。
+4. **按 G 断点**：`b <spec> task <id>`，断点记录加 G 过滤字段，命中检查
+   仅指针比较、不分配内存，不破坏检查路径无分配约束。
+5. **lit**：`KOALA_THREADS=1/4` 双 RUN；冻结用例（A 停住时 B 的计数器
+   不得前进）。
+6. 已知死锁限制不变：`p`/`set` 求值中跨协程等待结果会死锁（§4.4）。
+
+### 10.5 实施步骤（每步 `./build-debug.sh` + `./test-debug.sh` + `test_debug_*` 通过再进下一步）
+
+1. ~~调研~~（已完成，结论见 §10.2）。
+2. C 侧只新增：回调注册、原语导出、yield 保护；`dbg_cmd_loop` 留后备。
+3. `libs/koala/kldb` 与 v1 命令集对齐，现有 lit 零修改通过；成为默认路径。
+4. 交互增强：readline、历史、补全、help、前缀匹配、alias。
+   - 4a 已落地（2026-12-20）：`help [cmd]`、命令前缀唯一匹配（`fin`→`finish`，
+     歧义如 `f` 报 `ambiguous command`）、`alias`/`unalias`（全行展开、带参追加、
+     循环展开上限 10）。纯 Koala 增量，精确命令名优先，v1 输出不变；
+     新增 `test_debug_v2_cmd.kl`，全量 728/728 + C 16/16。
+   - 4b 已落地（2026-12-20）：仅真终端（`isatty(0)&&isatty(1)` 且 TERM 可编辑）
+     接 `readline.input`，行编辑 + 历史 `~/.kldb_history`（关 auto_history 手动
+     去重、quit/EOF 落盘）+ Tab 补全命令名/别名（`parse_and_bind("tab: complete")`，
+     `_CmdCompleter`）。管道仍走 raw `_read_line`：255 上限/EOF/不偷 stdin/冻结
+     不变，lit 零修改。readline 经 `sys.stdin`（BufReader over RawReader(0)）阻塞
+     读、不 yield，pty 实测无 yield 回退。局部名/模块:函数补全需 `locals()` 原语，
+     随第 5 项。全量 728/728 + C 16/16。
+5. 断点与查看增强：条件断点、tbreak、enable/disable、display、info 系列、
+   `set`（关闭 gh-139）。
+   - 5a 已落地（2026-12-20）：断点管理 `enable [n]`/`disable [n]`（bare=全部，
+     成功静默、无此断点报错）、`ignore <n> <count>`（跳过接下来 count 次命中，
+     被跳过的命中仍计数）、`tbreak <spec>`（临时断点，首次命中即停并删除，编号
+     不复用）、`info break`（`b` 列表 + enabled/disabled、temporary、ignore 剩余、
+     命中数）。`Breakpoint` 记录增 `enabled`/`ignore`/`temporary` 字段；命中检查
+     跳过禁用、递减 ignore、临时断点命中即静默删除（抽 `dbg_remove_bp` 助手，`d`
+     复用）。C 原语 `break_enable/disable/ignore/tbreak/info`，v1 后备循环同步
+     接入。新增 `test_debug_v2_break.kl`，全量 730/730 + C 16/16。条件断点
+     `if <cond>` 留 5b。
+   - 5c 已落地（2026-12-20）：查看增强 `info locals`/`info args`（按参数槽
+     分流：`co->nargs` + 方法 implicit self，槽 `[0,nparams)` 为参数、其余为
+     局部，值走 `p` 的 SLOT_FMT 协议）、`info frame`（帧号/函数/位置，并经
+     `locals()` 列出局部名）、`l <n>`/`l <file>:<n>`（抽 `dbg_list_source_at`
+     按中心行列表，`<file>` 按 `/` 后缀在选帧模块内解析，bare `l` 不变）、
+     `locals()` 原语（返回 `list[str]`，`kl_gc_protect` 影子栈护根，供 5e
+     局部名补全）。C 原语 `info_locals/args/frame`、`list_arg`、`locals`，
+     v1 后备循环同步接入。新增 `test_debug_v2_info.kl`/`test_debug_v2_list.kl`，
+     全量 732/732 + C 16/16。`display <expr>`、`set`（5d）、局部名补全（5e）
+     均暂缓（用户 2026-12-20 决定）。
+6. 协程：提示符 ID、`info tasks`、`task <id>`、按 G 断点 + 冻结 lit。
+   （暂缓，用户 2026-12-20 决定；P2 输入加固 R2/R3——`kldb.read_byte()` 原语 +
+   `_KldbTerminal` 统一管道/交互——与 P3 A′ 架构决策文档见 gh-141 跟踪。）
+7. 脚本与 tty：`source`、`--debug-cmds`、`--debug-tty`。
+
+每步新增 `test/test-run/test_debug_v2_*.kl`；遵循小步骤规范。
+
+### 10.6 v2 受影响文件
+
+| 文件 | 改动 |
+| --- | --- |
+| `include/runtime/debug.h` + `src/runtime/debug.c` | 只新增：`kl_dbg_register` / `kl_dbg_*` 原语、yield 保护；现有逻辑不删 |
+| `src/koala.c` | `--debug` 时 import `koala/kldb` 并注册回调；新增 `--debug-cmds` / `--debug-tty`（第 7 步） |
+| `libs/koala/kldb/*`（新增包） | 主循环 + 命令 + 原语声明 + shim（§10.2 表） |
+| `test/test-run/test_debug_v2_*.kl`（新增） | lit 回归 |

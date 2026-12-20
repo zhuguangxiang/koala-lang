@@ -1,0 +1,610 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+/// The kldb command loop, written in Koala (docs/koala_debug.md §10, gh-141).
+///
+/// `koala --debug` loads this package before main; the module init registers
+/// `on_stop` with the runtime. At every stop the runtime calls `on_stop`,
+/// which reads commands through the primitives below and returns an action
+/// code (continue/step/next/finish/quit). The v1 C loop stays in the runtime
+/// as the fallback when this package is missing.
+///
+/// Command input is read byte-wise from fd 0 with the raw (unbuffered)
+/// reader: the read is a blocking syscall that never yields the coroutine,
+/// so the stopped G keeps the debug lock and the program stays frozen.
+
+import "std/os"
+import "koala/readline"
+
+link "koala"
+
+// The @native declarations below mirror kldb_native_lib_init in
+// src/runtime/debug.c. They are not part of the package's public API.
+
+/// Register the on_stop callback with the runtime.
+@native
+func register(fn any) {}
+
+/// Number of frames of the stopped G; frame 0 is the stopped frame.
+@native
+func frame_count() int {}
+
+/// Print "> func() file:line" and the source line of frame fi.
+@native
+func location(fi int) {}
+
+/// Print the koala backtrace of the stopped G.
+@native
+func backtrace() {}
+
+/// List the source around frame fi's line.
+@native
+func list_source(fi int) {}
+
+/// Evaluate and print an expression in frame fi ('p').
+@native
+func print_value(fi int, expr str) {}
+
+/// Set/list breakpoints ('b'); fi gives the module/file context.
+@native
+func break_set(fi int, arg str) {}
+
+/// Delete breakpoint n ('d <n>').
+@native
+func break_del(arg str) {}
+
+/// Delete all breakpoints ('cl').
+@native
+func break_clear() {}
+
+/// Set a temporary breakpoint ('tbreak'), removed after its first hit.
+@native
+func break_tbreak(fi int, arg str) {}
+
+/// Enable breakpoint n, or all when arg is "" ('enable [n]').
+@native
+func break_enable(arg str) {}
+
+/// Disable breakpoint n, or all when arg is "" ('disable [n]').
+@native
+func break_disable(arg str) {}
+
+/// Skip the next count hits of breakpoint n ('ignore <n> <count>').
+@native
+func break_ignore(arg str) {}
+
+/// List breakpoints with state ('info break').
+@native
+func break_info() {}
+
+/// Print the named locals of frame fi ('info locals').
+@native
+func info_locals(fi int) {}
+
+/// Print the parameters of frame fi ('info args').
+@native
+func info_args(fi int) {}
+
+/// Print the selected frame's number/function/location ('info frame').
+@native
+func info_frame(fi int) {}
+
+/// List source per 'l [spec]' (bare / <n> / <file>:<n>) against frame fi.
+@native
+func list_arg(fi int, arg str) {}
+
+/// The named locals of frame fi as a list[str] (for completion / info frame).
+@native
+func locals(fi int) list[str] {}
+
+// Action codes returned to the runtime (kl_dbg_* in include/runtime/debug.h).
+let ACT_CONTINUE = 0
+let ACT_STEP = 1
+let ACT_NEXT = 2
+let ACT_FINISH = 3
+let ACT_QUIT = 4
+
+// The raw stdin: unbuffered, so the debugger never steals bytes buffered
+// for the program itself (sys.stdin is a BufReader and would).
+let _in = os.RawReader(0)
+
+// Last step command, remembered across stops: an empty line repeats it
+// (pdb style). Only s/n/finish are remembered.
+var _last = ""
+
+/*
+ * Command metadata for help and prefix matching (gh-141 step 4). The if-chain
+ * in on_stop still does the actual dispatch; this layer only resolves user
+ * aliases / unique prefixes to a canonical name and prints help. v1 command
+ * names and output are unchanged: every existing command is an exact token,
+ * so prefix resolution never alters it.
+ */
+let _cmd_order = list[str]()
+let _cmd_alias = dict[str, str]()
+let _cmd_help = dict[str, str]()
+let _user_alias = dict[str, str]()
+
+/// Register a command: names is space-separated accepted tokens (first is
+/// canonical, the rest are aliases), help is its one-line description.
+func _def_cmd(names str, help str) {
+    let parts = names.split(" ")
+    let canon = parts[0]
+    _cmd_order.append(canon)
+    _cmd_help[canon] = help
+
+    for t in parts {
+        if t != canon { _cmd_alias[t] = canon }
+    }
+}
+
+/// Resolve cmd to a canonical command name. Exact tokens win; otherwise a
+/// unique prefix of any accepted token resolves to its canonical name.
+/// Returns "!" when ambiguous (already reported), or cmd unchanged when no
+/// token matches (the dispatch chain then reports "unknown command").
+func _canonical(cmd str) str {
+    if cmd in _cmd_help { return cmd }
+    if cmd in _cmd_alias { return _cmd_alias[cmd] }
+
+    var match = ""
+    var n = 0
+    for t in _cmd_order {
+        if t.starts_with(cmd) {
+            match = t
+            n += 1
+        }
+    }
+    for t in _cmd_alias.keys() {
+        if t.starts_with(cmd) {
+            match = _cmd_alias[t]
+            n += 1
+        }
+    }
+
+    if n == 1 { return match }
+    if n > 1 {
+        printf("ambiguous command: '{}'\n", cmd)
+        return "!"
+    }
+    return cmd
+}
+
+_def_cmd("c continue", "continue execution until the next breakpoint")
+_def_cmd("s step", "step into: execute one line, entering calls")
+_def_cmd("n next", "step over: execute one line, skipping calls")
+_def_cmd("finish", "run until the current function returns")
+_def_cmd("l list", "list source: l [<n> | <file>:<n>]")
+_def_cmd("bt where", "print the call backtrace")
+_def_cmd("b break", "set or list breakpoints: b [spec]")
+_def_cmd("d delete", "delete breakpoint n: d <n>")
+_def_cmd("cl clear", "delete all breakpoints")
+_def_cmd("tbreak", "set a temporary breakpoint, removed after its first hit")
+_def_cmd("enable", "enable breakpoint n, or all: enable [n]")
+_def_cmd("disable", "disable breakpoint n, or all: disable [n]")
+_def_cmd("ignore", "ignore next count hits: ignore <n> <count>")
+_def_cmd("info", "show info: info break|locals|args|frame")
+_def_cmd("p", "evaluate and print an expression: p <expr>")
+_def_cmd("frame", "select frame n: frame <n>")
+_def_cmd("up", "select the outer (caller) frame")
+_def_cmd("down", "select the inner (callee) frame")
+_def_cmd("help", "show help: help [command]")
+_def_cmd("alias", "define or list aliases: alias [name cmd]")
+_def_cmd("unalias", "remove an alias: unalias <name>")
+_def_cmd("q quit", "quit the debugger")
+
+/*
+ * Interactive-only readline integration (gh-141 step 4b). A real TTY gets
+ * line editing, history (~/.kldb_history) and Tab completion; a pipe keeps
+ * the raw _read_line below so the 255-char cap, EOF semantics and lit output
+ * are unchanged and the debugger never steals the program's buffered stdin.
+ * readline reads through sys.stdin (BufReader over os.RawReader(0)): the
+ * underlying read is a blocking syscall that never yields, so the stopped G
+ * keeps the debug lock and the program stays frozen (verified, docs §10.2).
+ */
+
+/// True only on a real terminal both ways, on a terminal readline can edit.
+func _interactive() bool {
+    if !os.isatty(0) || !os.isatty(1) { return false }
+
+    let term = os.getenv("TERM")
+    if term != nil {
+        if term == "dumb" || term == "cons25" || term == "emacs" { return false }
+    }
+    return true
+}
+
+/// ~/.kldb_history, or nil when HOME is unset.
+func _hist_path() str? {
+    let home = os.getenv("HOME")
+    if home == nil { return nil }
+    return home + "/.kldb_history"
+}
+
+func _load_history() {
+    let p = _hist_path()
+    if p != nil { readline.read_history_file(p) }
+}
+
+func _save_history() {
+    if !_interactive() { return }
+    let p = _hist_path()
+    if p != nil { readline.write_history_file(p) }
+}
+
+/// Tab completes command names, built-in aliases and user aliases. Local
+/// name / module:function completion needs a locals() primitive (later step).
+class _CmdCompleter : readline.Completer {
+    func complete(text str, state int) str? {
+        var n = 0
+        for t in _cmd_order {
+            if t.starts_with(text) {
+                if n == state { return t }
+                n += 1
+            }
+        }
+        for t in _cmd_alias.keys() {
+            if t.starts_with(text) {
+                if n == state { return t }
+                n += 1
+            }
+        }
+        for t in _user_alias.keys() {
+            if t.starts_with(text) {
+                if n == state { return t }
+                n += 1
+            }
+        }
+        return nil
+    }
+}
+
+
+/// Read one command line, byte-wise and blocking. Returns nil at EOF.
+/// A line over 255 chars is dropped whole (v1 parity): its remainder is
+/// drained so the tail is not parsed as more commands, and "" is returned
+/// after the report. Exactly 255 chars ending at EOF is a complete line.
+func _read_line() str? {
+    let buf = Buffer()
+    let one = bytes(1)
+    var over = false
+
+    while true {
+        let n = _in.read(one)
+        if n <= 0 {
+            if over {
+                printf("command too long (max 255 chars), ignored\n")
+                return ""
+            }
+            if buf.len() == 0 { return nil }
+            return buf.to_str()
+        }
+
+        let c = one[0]
+        if c == 10 {
+            if over {
+                printf("command too long (max 255 chars), ignored\n")
+                return ""
+            }
+            return buf.to_str()
+        }
+
+        if buf.len() < 255 {
+            buf.write_byte(c)
+        } else {
+            over = true
+        }
+    }
+}
+
+/// Trim leading spaces/tabs and a trailing CR (v1 parity: trailing spaces
+/// of the argument are kept).
+func _trim(line str) str {
+    var s = line
+    if s.ends_with("\r") { s = s.substr(0, s.len() - 1) }
+
+    var i = 0
+    while i < s.len() {
+        let c = s[i]
+        if c != " " && c != "\t" { break }
+        i += 1
+    }
+    return s.substr(i)
+}
+
+/// Non-empty and all decimal digits.
+func _all_digits(s str) bool {
+    if s.len() == 0 { return false }
+
+    for c in s {
+        if c < "0" || c > "9" { return false }
+    }
+    return true
+}
+
+/// The command loop at one stop; returns the action code for the runtime.
+pub func on_stop() int {
+    // selected frame for l/p/b: starts at the stopped frame, moved by
+    // frame/up/down, reset at every stop. s/n/finish always act on the
+    // stopped frame itself, never on the selection.
+    var sel = 0
+
+    while true {
+        var raw str?
+        if _interactive() {
+            raw = readline.input("(kldb) ")
+        } else {
+            printf("(kldb) ")
+            raw = _read_line()
+        }
+
+        if raw == nil {
+            _save_history()
+            return ACT_CONTINUE
+        }
+
+        // interactive editing can exceed the v1 line cap: drop it whole
+        if raw.len() > 255 {
+            printf("command too long (max 255 chars), ignored\n")
+            raw = ""
+        }
+
+        // remember non-empty interactive commands for history
+        if _interactive() && raw.len() > 0 { readline.add_history(raw) }
+
+        var line = _trim(raw)
+
+        // an empty line repeats the last step command, pdb style
+        if line.len() == 0 {
+            if _last.len() == 0 { continue }
+            line = _last
+        }
+
+        // expand user aliases (bounded to break cycles); an alias maps a
+        // name to a full command line, the typed argument is appended
+        var depth = 0
+        while depth < 10 {
+            let sp0 = line.index(" ")
+            var head = line
+            var rest = ""
+            if sp0 >= 0 {
+                head = line.substr(0, sp0)
+                rest = _trim(line.substr(sp0 + 1))
+            }
+
+            let exp = _user_alias.get(head)
+            if exp == nil { break }
+            if rest.len() > 0 {
+                line = exp + " " + rest
+            } else {
+                line = exp
+            }
+            depth += 1
+        }
+
+        // split the first word (command) from the rest (argument)
+        var cmd = line
+        var arg = ""
+        let sp = line.index(" ")
+        if sp >= 0 {
+            cmd = line.substr(0, sp)
+            arg = _trim(line.substr(sp + 1))
+        }
+
+        // resolve unique prefixes / aliases to a canonical command name
+        cmd = _canonical(cmd)
+        if cmd == "!" { continue }
+
+        if cmd == "c" || cmd == "continue" { return ACT_CONTINUE }
+
+        if cmd == "q" || cmd == "quit" {
+            _save_history()
+            return ACT_QUIT
+        }
+
+        if cmd == "s" || cmd == "step" {
+            _last = "s"
+            return ACT_STEP
+        }
+
+        if cmd == "n" || cmd == "next" {
+            _last = "n"
+            return ACT_NEXT
+        }
+
+        if cmd == "finish" {
+            if frame_count() <= 1 {
+                printf("cannot finish: bottom frame\n")
+                continue
+            }
+            _last = "finish"
+            return ACT_FINISH
+        }
+
+        // non-step commands are not repeatable
+        _last = ""
+
+        if cmd == "l" || cmd == "list" {
+            list_arg(sel, arg)
+            continue
+        }
+
+        if cmd == "bt" || cmd == "where" {
+            backtrace()
+            continue
+        }
+
+        if cmd == "b" || cmd == "break" {
+            break_set(sel, arg)
+            continue
+        }
+
+        if cmd == "d" || cmd == "delete" {
+            break_del(arg)
+            continue
+        }
+
+        if cmd == "cl" || cmd == "clear" {
+            break_clear()
+            continue
+        }
+
+        if cmd == "tbreak" {
+            break_tbreak(sel, arg)
+            continue
+        }
+
+        if cmd == "enable" {
+            break_enable(arg)
+            continue
+        }
+
+        if cmd == "disable" {
+            break_disable(arg)
+            continue
+        }
+
+        if cmd == "ignore" {
+            break_ignore(arg)
+            continue
+        }
+
+        if cmd == "info" {
+            if arg == "break" || arg == "breakpoints" {
+                break_info()
+            } else if arg == "locals" {
+                info_locals(sel)
+            } else if arg == "args" {
+                info_args(sel)
+            } else if arg == "frame" {
+                info_frame(sel)
+                let names = locals(sel)
+                var s = ""
+                for nm in names {
+                    if s.len() > 0 { s = s + ", " }
+                    s = s + nm
+                }
+                if s.len() > 0 { printf("  locals: {}\n", s) }
+            } else {
+                printf("unknown info subcommand: '{}'\n", arg)
+            }
+            continue
+        }
+
+        if cmd == "p" {
+            print_value(sel, arg)
+            continue
+        }
+
+        // frame selection, numbered like bt: #0 is the stopped frame
+        if cmd == "frame" {
+            if !_all_digits(arg) {
+                printf("usage: frame <n>\n")
+                continue
+            }
+
+            let num = arg.to_int_or(-1)
+            if num < 0 || num >= frame_count() {
+                printf("no frame {}\n", num)
+                continue
+            }
+
+            sel = num
+            location(sel)
+            continue
+        }
+
+        if cmd == "up" {
+            if sel + 1 >= frame_count() {
+                printf("already at the outermost frame\n")
+                continue
+            }
+
+            sel += 1
+            location(sel)
+            continue
+        }
+
+        if cmd == "down" {
+            if sel == 0 {
+                printf("already at the innermost frame\n")
+                continue
+            }
+
+            sel -= 1
+            location(sel)
+            continue
+        }
+
+        if cmd == "help" {
+            if arg.len() == 0 {
+                for c in _cmd_order {
+                    printf("  {} - {}\n", c, _cmd_help[c])
+                }
+            } else {
+                let c = _canonical(arg)
+                if c == "!" { continue }
+                if c in _cmd_help {
+                    printf("{} - {}\n", c, _cmd_help[c])
+                } else {
+                    printf("unknown command: '{}'\n", arg)
+                }
+            }
+            continue
+        }
+
+        if cmd == "alias" {
+            if arg.len() == 0 {
+                if _user_alias.len() == 0 {
+                    printf("no aliases\n")
+                }
+                for k in _user_alias.keys() {
+                    printf("  {} = {}\n", k, _user_alias[k])
+                }
+            } else {
+                let asp = arg.index(" ")
+                if asp < 0 {
+                    printf("usage: alias <name> <command>\n")
+                    continue
+                }
+                let name = arg.substr(0, asp)
+                let target = _trim(arg.substr(asp + 1))
+                if target.len() == 0 {
+                    printf("usage: alias <name> <command>\n")
+                    continue
+                }
+                _user_alias[name] = target
+            }
+            continue
+        }
+
+        if cmd == "unalias" {
+            if arg.len() == 0 {
+                printf("usage: unalias <name>\n")
+                continue
+            }
+            if arg in _user_alias {
+                _user_alias.remove(arg)
+            } else {
+                printf("no alias '{}'\n", arg)
+            }
+            continue
+        }
+
+        printf("unknown command: '{}'\n", cmd)
+    }
+}
+
+// module init: hand the loop to the runtime before main starts; on a real
+// terminal also load history and install the command completer
+if _interactive() {
+    _load_history()
+    // history is managed explicitly below (skip empty lines), so turn off
+    // readline's automatic capture to avoid duplicate entries
+    readline.set_auto_history(false)
+    readline.set_completer(_CmdCompleter())
+    // Tab is not bound to completion by default; bind it explicitly
+    readline.parse_and_bind("tab: complete")
+}
+
+register(on_stop)

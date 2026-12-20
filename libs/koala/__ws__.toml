@@ -13,6 +13,7 @@ packages = [
     "http",
     "itertools",
     "json",
+    "kldb",
     "logging",
     "math",
     "random",

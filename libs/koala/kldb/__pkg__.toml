@@ -1,0 +1,6 @@
+[package]
+name = "koala/kldb"
+version = "0.1.0"
+description = "The Koala debugger command loop (koala --debug), v2 of the built-in kldb"
+dependencies = ["koala/readline"]
+natives = []

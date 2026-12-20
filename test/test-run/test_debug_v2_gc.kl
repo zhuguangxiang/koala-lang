@@ -1,0 +1,52 @@
+// RUN: env KOALA_THREADS=4 KOALA_GC_MAX=512K sh -c "timeout 30 koala --debug %s < %S/inputs/debug_gc_cmds.txt" | filecheck %s
+// RUN: env KOALA_THREADS=1 KOALA_GC_MAX=512K sh -c "timeout 30 koala --debug %s < %S/inputs/debug_gc_cmds.txt" | filecheck %s
+//
+// gh-143: a G blocked on dbg.lock must count as stopped at a GC safepoint.
+// spin keeps another P busy; at the stop in work() it blocks on dbg.lock.
+// The command feed allocates enough (KOALA_GC_MAX=512K) to trigger GC while
+// the prompt holds the lock. Before the fix the GC's stop-the-world waited
+// forever for spin (never at a safepoint) and the prompt waited for the GC:
+// a three-way deadlock. timeout bounds it so a regression fails the check
+// instead of hanging the suite. spin yields periodically so the single-P
+// run can also reach the stop.
+
+import "std/co"
+
+var sink = 0
+var started = false
+
+func spin() {
+    started = true
+    var i = 0
+    while i < 200000 {
+        sink += i
+        i += 1
+        if i % 2000 == 0 {
+            co.yield_now()
+        }
+    }
+}
+
+func work(n int) int {
+    let x = n * 2
+    return x
+}
+
+func main() {
+    co.spawn[any](spin)
+    var w = 0
+    while started == false && w < 200000 {
+        co.yield_now()
+        w += 1
+    }
+    let r = work(21)
+    print("result:", r)
+}
+
+// the debugger stops at main's first statement (kldb v2 Koala loop)
+// CHECK: > main() {{.*}}test_debug_v2_gc.kl:{{[0-9]+}}
+// the breakpoint in work is set and hit
+// CHECK: breakpoint 1 at {{.*}}test_debug_v2_gc.kl:{{[0-9]+}} in work()
+// despite GC firing during the stop with spin frozen on dbg.lock, the
+// program runs to completion (the deadlock regression)
+// CHECK: result: 42

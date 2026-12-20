@@ -1,34 +1,34 @@
 
 # 问题列表
 
-本页是**未结案问题索引**：每个问题一个二级段落（`##`），标题不超过 80 个字符，下面只放一行状态 + 详情链接。存量条目详情在本地 `issues/issue-<编号>.md`；**新 gh- 条目详情直接在 GitHub issue 正文，本地不建详情页**（见下方新规）。索引页保持紧凑。
+本页是**未结案问题索引**：每个问题一个二级段落（`##`），标题不超过 80 个字符，下面只放一行状态 + 详情链接。详细描述与修复方案拆到 `issues/issue-<编号>.md`，索引页保持紧凑。
 
-> **已结案归档（仅存量本地编号条目）**：整条 issue 已修复或确认非问题后，将索引段移到 [`issues.done.md`](issues.done.md)，详情页移入 `issues/done/`；未完成的一律留本页。**gh- 条目不归档**：完成就在本页原地打勾 + `gh issue close <N>`，不移 done。
+> **已结案归档**：整条 issue 已修复或确认非问题后，将索引段移到 [`issues.done.md`](issues.done.md)，详情页移入 `issues/done/`；未完成的一律留本页。
 
-> **新条目一律用 GitHub 编号（`gh-` 前缀，2026-12-20 起）**：直接 `gh issue create` 按详情页 md 规范把正文提交到 GitHub 得 N，本地**只在本页登记**索引段 `## gh-<N>. <标题>` + 一行状态（链接指向 GitHub issue），**不再新建 `issue-gh-<N>.md`**；完成在本页打勾并 `gh issue close <N>`，不移 done、不查映射。旧本地编号 `1`–`179` 停用不再分配（`1`–`29` 为历史编号，源自已归档删档的旧问题清单，原文见 git 历史），存量条目靠 [`github-mapping.md`](github-mapping.md) 对照。
+> **新条目一律用 GitHub 编号（`gh-` 前缀，2026-12-20 起）**：先 `gh issue create` 占号得 N，本地详情页 `issue-gh-<N>.md`、索引段 `## gh-<N>. <标题>`，与 GitHub 同号，关单直接 `gh issue close <N>`，不查映射。旧本地编号 `1`–`179` 停用不再分配（`1`–`29` 为历史编号，源自已归档删档的旧问题清单，原文见 git 历史），存量条目靠 [`github-mapping.md`](github-mapping.md) 对照。
 
 **发布到 GitHub（镜像）**
 
-- **存量本地编号条目**：本地 `issues/` 是**唯一事实源**，GitHub Issues 只是镜像，不要直接在 GitHub 网页上编辑内容或关单。**gh- 新条目相反**：GitHub issue 正文是事实源，本地 summary 只登记状态。
+- 本地 `issues/` 是**唯一事实源**，GitHub Issues 只是镜像：不要直接在 GitHub 网页上编辑内容或关单。
 - 发布工具（仅存量本地编号条目）：仓库根目录执行 `koala tools/publish-issues.kl`（加 `--dry` 仅预览）。脚本解析本页 `## <编号>. <标题>` 段（纯数字编号），逐条 `gh issue create`，每条间隔 2 秒防限流；前提是 `gh` 已登录且有 repo 权限（`gh auth status` 检查）。`## gh-<N>.` 段编号非纯数字，脚本自动跳过。
 - **存量镜像标题带本地编号前缀 `[#<本地编号>]`**：GitHub 编号与本地编号错位，靠前缀对照；gh- 新条目同号，标题无需前缀。
 - 正文取详情页原文，去掉「← 返回」索引行，末尾附镜像来源与「以本地为准」脚注。
 - 编号映射记录在 [`github-mapping.md`](github-mapping.md)（脚本维护，勿手改，仅存量条目）；**重跑脚本自动跳过已发布条目**。gh- 新条目同号，不进映射表。
-- **新建 issue（gh- 规则，2026-12-20 修订）**：直接 `gh issue create --title "<标题>" --body-file <临时md>`（临时文件放 `/tmp`，不入 `issues/`），正文按下方「详情页」规范撰写（checkbox 清单 + 详细描述/修复方案 + details 折叠块；省略 H1 标题与返回索引行，GitHub 自带标题）→ 得 N 后在本页登记 `## gh-<N>.` 段 + `- [ ]` 状态行（`→ [gh#N](https://github.com/zhuguangxiang/koala-lang/issues/N)`）→ **不建本地详情页**。后续正文改动直接 `gh issue edit <N>`；完成时本页打 `[x]` + `gh issue close <N>`，**不移 `issues.done.md`**。
-- 结案时：**存量条目**本地归档到 `issues.done.md` 并查映射表执行 `gh issue close <GitHub编号>`；**gh- 条目**在本页原地打勾 + `gh issue close <N>`，不归档。**对照认标题 `[#编号]` 前缀 / gh- 编号，别拿 GitHub 数字编号去猜本地条目。**
+- **新建 issue（gh- 规则）**：先 `gh issue create --title "<标题>"` 占号得 N（CLI 创建，非网页编辑）→ 本地建 `issue-gh-<N>.md` + 索引段 `## gh-<N>.` → 此后内容以本地为准，正文改动用 `gh issue edit <N> --body-file` 同步。
+- 结案时：本地按规范归档到 `issues.done.md`；存量条目查映射表执行 `gh issue close <GitHub编号>`，gh- 条目同号直接 `gh issue close <N>`。**对照认标题 `[#编号]` 前缀 / gh- 编号，别拿 GitHub 数字编号去猜本地条目。**
 
 **格式约定**
 
 **索引页（本文件）**
 
 - `## <编号>. <标题>`（存量本地编号）或 `## gh-<N>. <标题>`（新增，N 为 GitHub 编号），标题 ≤ 80 字符，保留真 `##` 以维持锚点 / TOC / 编辑器按标题折叠。
-- 标题下**只放一行**：`- [x]` 或 `- [ ]` + 状态摘要 + 详情链接。存量条目 `→ [详情](issue-<编号>.md)`；gh- 新条目 `→ [gh#N](https://github.com/zhuguangxiang/koala-lang/issues/N)`（已建本地详情页的存量 gh- 条目保留原本地链接）。
+- 标题下**只放一行**：`- [x]` 或 `- [ ]` + 状态摘要 + `→ [详情](issue-<编号>.md)`（gh- 条目为 `issue-gh-<N>.md`）。
 - 全部子场景都完成才打 `[x]`；部分修复留 `[ ]`，摘要里写清比例与剩余项，不要用一个总勾掩盖未完成部分。
 - 格式约定与 issue 列表之间用 `---` 分隔线断开，列表区从分隔线下方开始。
 
-**详情页（存量 `issue-<编号>.md`；新 gh- 条目即 GitHub issue 正文，同此规范）**
+**详情页（存量 `issue-<编号>.md` / 新增 `issue-gh-<N>.md`）**
 
-- 存量本地详情页：`# <编号>. <标题>` + 返回索引链接 + 完整状态 checkbox 清单（常显，不折叠）。gh- 新条目的 GitHub 正文：省略 H1 标题与返回索引行（GitHub 自带标题），直接以 checkbox 清单开头。
+- `# <编号>. <标题>`（gh- 条目为 `# gh-<N>. <标题>`）+ 返回索引链接 + 完整状态 checkbox 清单（常显，不折叠）。
 - 固定两个三级小节 `### 详细描述`、`### 修复方案`，前面加 `---` 分隔线（沿用旧待办清单的约定）。
 - **逐块折叠**：`###` 标题保留做锚点；小节内每个带标签的块（现象 / 最小复现 / 根因 / 边界 / 影响 / 已实施 / 验证 / 未实施 / 已知限制 / 曾否决 / 绕过）各用一个 `<details>`，summary 用「图标 + 原标签名」。
 
@@ -37,7 +37,7 @@
 - ⚠️ checkbox 必须是列表项 `- [x]`。`## [x] 标题` **不会渲染成勾选框**：GFM 任务列表只认列表项，标题里的 `[x]` 会原样显示。
 - ⚠️ `<summary>` 后**必须空一行**，否则块内 markdown 不解析（加粗/列表/表格退化成纯文本）；`</details>` 前同样要空一行。
 - 编号沿用历史原编号，不重排（条目之间存在 `#22` / `#23` 这类交叉引用）。
-- **编号分配（2026-12-20 起新规）**：新 issue 一律取 **GitHub 编号**，索引段 `## gh-<N>.`，本地与 GitHub 同号，杜绝编号错位误关；**本地不建详情页**，流程见上方「发布到 GitHub」。旧本地编号 `1`–`179` 停用（`1`–`29` 为历史编号，乱序，含已修复的 22/24/29 空档），存量条目不改名、不重排，对照查 [`github-mapping.md`](github-mapping.md)。
+- **编号分配（2026-12-20 起新规）**：新 issue 一律取 **GitHub 编号**，文件名 `issue-gh-<N>.md`、索引段 `## gh-<N>.`，本地与 GitHub 同号，杜绝编号错位误关；流程见上方「发布到 GitHub」。旧本地编号 `1`–`179` 停用（`1`–`29` 为历史编号，乱序，含已修复的 22/24/29 空档），存量条目不改名、不重排，对照查 [`github-mapping.md`](github-mapping.md)。
 
 ---
 
@@ -540,6 +540,15 @@
 ## gh-140. `let x = }` 缺右值致解析器段错误（issue-154/155 同族新变体，单行/多行均触发）
 
 - [ ] 未修复：`let`/`var` 带 `=` 但右值缺失、后接 `}` 时 koalac NULL 解引用段错误（exit 139）零诊断；EOF 形态正常报错；待 gdb 定位动作补 NULL 防护 → [详情](issue-gh-140.md)
+
+## gh-141. kldb v2：主循环迁移到 Koala（libs/koala/kldb）+ 命令行增强 + 协程支持
+
+- [ ] 进行中（5c/8）：调研 + C 侧 + libs/koala/kldb 包 + 交互增强（4a help/前缀/alias、4b readline 行编辑/历史/Tab 命令名补全）+ 5a 断点管理（enable/disable/ignore/tbreak/info break）+ 5c 查看增强（info locals/args/frame、l <n>/l <file>:<n>、locals() 原语，v1 后备同步）完成；5b 条件断点、5d set（gh-139）、5e 局部名补全、display、6 协程均暂缓，P2 输入加固（R2/R3）/P3 A′ 决策文档列入跟踪；下一步 7 脚本/tty；732/732 + C 16/16 → [详情](issue-gh-141.md)
+
+
+## gh-142. readline 行模式退出时无条件写全屏恢复序列导致光标 home
+
+- [ ] 未修复：行模式 readline（含 kldb v2）真终端退出后 atexit 无条件写 `\x1b[r\x1b[?1049l\x1b[?2004l`，DECSTBM 重置/离开备用屏把光标 homes；该序列本为未来 koala/tui 准备，当前无调用方。拟增 g_screen_restore 标志，仅 tty_restore_on_exit() 置位时写全屏序列，行模式仅关括号粘贴+恢复 termios → [详情](issue-gh-142.md)
 
 
 
