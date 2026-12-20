@@ -2,11 +2,11 @@
 
 ← 返回 [问题列表](issues.summary.md)
 
-- [ ] 未修复：未设 `$OPENAI_COMPAT_API_KEY` 且 stdin 非 tty 时，首个输入行被当作 key 读取
-- [ ] 未修复：key 无脱敏/无来源提示，脚本化运行难以察觉
-- [ ] 待补测试：非 tty + 无 env 时应在读 stdin 之前失败
+- [ ] 未做代码修改，按用户规则「没有改的不要 done」退回 open（2026-12-20）：demo/chat 已从仓库移除、`resolve_key()` 路径不复存在，问题不适用；无代码改动故不 done，候选方案保留备查，待确认是否以 N/A 结案
 
 > 来源：2026-11-23 用 `printf '...' | koala chat.klc` 做端到端烟测时连续踩中两次
+
+> **结案不修（2026-12-20）**：原记录指向的 `demo/chat`（`config.kl` 的 `resolve_key()`、`__chat__.kl` 等）已不在 koala-lab 各仓库中（全库检索 `OPENAI_COMPAT_API_KEY` / `API key` 无结果），用户确认 repo 已移除。问题不再适用，不修复关闭；原分析与候选方案保留于下备查。
 
 ---
 

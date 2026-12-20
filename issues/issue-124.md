@@ -2,7 +2,7 @@
 
 ← 返回 [问题列表](issues.summary.md)
 
-- [ ] 大部分完成 —— 比较族 / 算术族 / 位运算族 TARGET 全齐；**printer 缺 9 条 case、第三批 `num.*` 比较跳转融合未做**
+- [ ] 大部分完成 —— 比较/算术/位运算 TARGET 全齐，printer 9 条 case 已补齐（2026-12-20）；**仅剩第三批 `num.*` 比较跳转融合未做**
 
 > 来源：`docs/Koala_TODO.md` §7（2026-08-22 建立；实现完成一项打勾一项，**不删除**）
 
@@ -60,7 +60,7 @@
 <summary><b>✅ 第二批续：位运算族（TARGET 已完成，printer 仍缺）</b></summary>
 
 - [x] `OP_NUM_AND/OR/XOR/SHL/SHR` 五个 TARGET（2026-11-06，走 `kl_call_bit_*`，`test-run/test_shift_trait.kl` 验证）
-- [ ] **`printer.c` 位运算 case 核实与补齐** —— 2026-11-22 按代码核对：`src/parser/klr/printer.c:1303-1330` 只有 `OP_NUM_EQ/NE/LT/LE/GT/GE` 六个 `print_cmp` 与 `OP_NUM_ADD` 的 `print_binary`，**`SUB/MUL/DIV/MOD` 与五个位运算共 9 条仍无 case**
+- [x] **`printer.c` 位运算 case 核实与补齐** —— 2026-11-22 按代码核对：只有 `OP_NUM_EQ/NE/LT/LE/GT/GE` 六个 `print_cmp` 与 `OP_NUM_ADD` 的 `print_binary`，9 条缺 case；**2026-12-20 已补齐**：`SUB/MUL/DIV/MOD/AND/OR/XOR/SHL/SHR` 九条 case 并入 `OP_NUM_ADD` 的 `print_binary` 分支，新增 `test/test-ir/test_num_ops_printer.kl`（LIR dump 断言全部 10 个助记符）
 
 </details>
 

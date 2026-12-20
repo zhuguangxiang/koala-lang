@@ -18,6 +18,10 @@
 
 - [x] 非问题：导入 `std/ut` 后用 `ut.assert(condition)`；裸 `assert` 不是内置符号 → [详情](done/issue-2.md)
 
+## 5. `-e` 模式下模块名显示为临时文件名
+
+- [x] 确认已修（2026-12-20）：`--display-name` 机制显示 `<string>`/`<stdin>`（与 `-e` 同批引入），各显示面无临时文件名泄漏；parse_args.test Case 21/22/24 锁定 → [详情](done/issue-5.md)
+
 ## 9. 误写 `p.0` 访问元组元素时，koalac 段错误
 
 - [x] 已修复：`p.0` 现在产生编译诊断，不再导致 `koalac` 段错误 → [详情](done/issue-9.md)
@@ -67,6 +71,10 @@
 
 - [x] 已修复：`c_fiber` 拆出 `c_fiber_deep`（2M 栈）；`test_task_cstack_default.kl` 前两条 RUN 显式 `KOALA_CO_CSTACK=1M`（方案 A）；ASan lit 693/693 + ctest 13/13，debug/release 693/693 + 14/14 → [详情](done/issue-147.md)
 
+## 148. `koalac --write-klc` 不带 `--cgen` 静默产出空 klc：运行 rc=0 无输出
+
+- [x] 已修复（2026-12-20，方案 A）：`--write-klc` 隐含完整代码生成管线，帮助文本注明 implies --cgen；新增 test_write_klc_implies_cgen.kl；debug/release/ASan lit 各 727/727 + C 16/16/15 → [详情](done/issue-148.md)
+
 ## 151. 协程栈余量未按 region 约束：小 MAIN_CSTACK 首帧即 overflow
 
 - [x] c_margin 按 region 计算（min(env, 可用 C 栈/2)，扣共享页）；原子化 guard/config 标志 + mprotect 警告；核实 main munmap 时机安全；测试加固 + 新增小栈用例；debug/release 693/693 + 13/13，ASan 仅剩 issue-147 既有失败 → [详情](done/issue-151.md)
@@ -82,6 +90,10 @@
 ## 155. 单行块内 var/let 声明缺分号致解析器 NULL 解引用段错误（应报语法错误）
 
 - [x] 已修复：`local` 规则 `var_decl semi`/`let_decl semi` 两分支补 `if ($$)` NULL 防护（同 154）；缺分号报语法诊断（exit 255，不再 SIGSEGV）；新增 2 个 lit 负向用例；debug lit 698/698 + ctest 14/14 → [详情](done/issue-155.md)
+## 157. `pkg1_native` 用 `%s` 打印 str：参数是子串时会多输出父字符串的内容
+
+- [x] 已修复（2026-12-20）：`swim` 改 `%.*s` + `STR_LEN`，重编 libpkg1_native.so；test_pkg_4.kl 增子串用例；debug/release/ASan lit 各 727/727 + C 16/16/15 → [详情](done/issue-157.md)
+
 ## 149. GC 无 per-P 本地分配：每次 calloc + 逐块 free，GCLocal 仅登记
 
 - [x] 第 3–5 步全部完成（2026-12-11）：span+bump（Step 4）+ empty span madvise 回收（`KOALA_GC_MALLOC` 开关曾实现后移除，一律 span 模式）；alloc_obj 纯计算 1.55×、垃圾密集并发 4–10×（≥4P 反超 Go）；debug/ASan lit 693/693、ctest 15/14 全绿 → [详情](done/issue-149.md)

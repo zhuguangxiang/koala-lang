@@ -1,8 +1,8 @@
 # 148. `koalac --write-klc` 不带 `--cgen` 静默产出空 klc：运行 rc=0 无输出
 
-← 返回 [问题列表](issues.summary.md)
+← 返回 [问题列表](../issues.summary.md)
 
-- [ ] 未修复（已实证）：`koalac --write-klc -o out.klc in.kl` 生成的 klc 无字节码，`koala out.klc` 静默 rc=0 无输出；须显式加 `--cgen` 才生成可运行代码；拟 `--write-klc` 隐含 `--cgen` 或在无代码生成时报错
+- [x] 已修复（方案 A，2026-12-20）：`--write-klc` 隐含完整代码生成管线（genir/opt/isel/lsra/cgen，与 `--cgen` 一致），帮助文本注明 `(implies --cgen)`；新增 lit 用例 `test_write_klc_implies_cgen.kl`
 
 ---
 
@@ -58,11 +58,17 @@ koala mini.klc            # 期望 42，实际无输出，rc=0
 <details>
 <summary><b>🛠 候选方案（待讨论）</b></summary>
 
-- [ ] 方案 A（推荐）：`--write-klc` 隐含开启 `--cgen`（写 klc 必然需要代码），
+- [x] 方案 A（推荐，已采纳）：`--write-klc` 隐含开启 `--cgen`（写 klc 必然需要代码），
   与 `koala` 内部 compile 行为一致，消除陷阱。
-- [ ] 方案 B：保持 flag 独立，但在 `--write-klc` 且未生成任何字节码时**报错或告警**
-  （非零退出），避免静默空壳。
-- [ ] 方案 C：仅改帮助文本，注明 `--write-klc` 需配合 `--cgen`（最小改动，但仍易踩坑）。
-- [ ] 回归：新增 lit 用例覆盖 `koalac --write-klc`（隐含 cgen 后）产物可运行且输出正确。
+- [x] 方案 B：未采纳（选 A；隐含代码生成后不再产出空壳）。
+- [x] 方案 C：未单独采纳（选 A），帮助文本已同步注明 `(implies --cgen)`。
+- [x] 回归：新增 `test/test-run/test_write_klc_implies_cgen.kl`（仅 `--write-klc`，产物可运行输出 42）。
+
+</details>
+
+<details>
+<summary><b>✅ 已实施修复与验证</b></summary>
+
+2026-12-20：`src/parser/koalac.c` 的 `--write-klc`（case 9）镜像 `--cgen`（case 5）开启 genir/opt/isel/lsra/cgen 后再置 `enable_write_klc`；`--ssa` 组合与 `--cgen` 现有顺序语义一致。实测 `koalac --write-klc -o out.klc in.kl && koala out.klc` 输出 42。既有 RUN 行均带 `--cgen --write-klc`，无回归风险；全库构建脚本无「不带 --cgen 的 --write-klc」用法。debug/release/ASan lit 各 727/727 + C 16/16/15 全过。
 
 </details>

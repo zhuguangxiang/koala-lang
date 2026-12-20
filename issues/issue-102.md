@@ -72,6 +72,8 @@
 
 **方向**：VM 运行时保留并比较泛型实参，或对泛型目标的 `any` 源 `is` / `as` 加限制，**需单独评估**。
 
+**决策（2026-12-20）：暂不修复，此 issue 不修改代码。** 现状保留并实测确认：`any` 源对泛型实例的 `is` / `as` 只比较擦除后的 origin 类、不比较类型实参，且**零诊断**（无错误无警告，rc=0）静默给出错误结果。用户类复现：`class Box[T]`，`func show(v any) { if v is Box[int] { print("box") } else { print("not box") } }`，`show(Box("hi"))`（值实为 `Box[str]`）误输出 `box`；`Box("hi") is Box[int]` / `Box(1) is Box[str]` 均 `true`，`Box("hi") as Box[int]` 非 nil。源静态已知时正确（`b Box[str]` 的 `b is Box[int]` 编译期折叠 `false` + always false 警告）。根因链：`emit_ir_type`（irgen.c:736-764）`SYM_INSTANCE` 复用 origin 的 KlrKlass → `switch_target_klass_ir`（irgen.c:2559）is/as 目标取 origin → `write_meta_klass`（write_klc.c:235）每 origin 仅一个 klc 条目 → 运行时 `Object={_type,_nfields}` 无类型实参字段，`OP_IS/OP_AS`（vm_ops.h:2649/2667）为 `src_tp==dst_tp` 指针相等。`test-ut/test_is_as_no_warning.kl:78` 仍以 `assert(is_ls([1,2,3]))` 把错误行为断言成预期（TODO 在 77 行）。候选方案（A 每封闭实例化一个 interned 运行时类型 / B 对象携带实参描述符比较 origin+实参 / C Kotlin 式限制运行时检查）均搁置；擦除泛型体内构造需传运行时实参（动调用 ABI）是 A/B 的共同难点。
+
 </details>
 
 <details>

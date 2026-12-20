@@ -122,6 +122,6 @@ ASan 版 koalac 栈（WRITE 到 `0xa0` = NULL + 结构体成员偏移）：
 
 - [issue-7](../issue-7.md)：单行块里 `let` 解析失败（同属单行/ASI 主题，不同缺陷）。
 - [issue-27](../issue-27.md)：参数/实参列表右括号前换行被 ASI 插分号报错。
-- [issue-148](../issue-148.md)：`--write-klc` 不带 `--cgen` 静默产出空 klc（本次排查踩中的 CLI 陷阱）。
+- [issue-148](issue-148.md)：`--write-klc` 不带 `--cgen` 静默产出空 klc（本次排查踩中的 CLI 陷阱，已修复归档）。
 
 </details>

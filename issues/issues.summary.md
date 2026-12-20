@@ -1,34 +1,34 @@
 
 # 问题列表
 
-本页是**未结案问题索引**：每个问题一个二级段落（`##`），标题不超过 80 个字符，下面只放一行状态 + 详情链接。详细描述与修复方案拆到 `issues/issue-<编号>.md`，索引页保持紧凑。
+本页是**未结案问题索引**：每个问题一个二级段落（`##`），标题不超过 80 个字符，下面只放一行状态 + 详情链接。存量条目详情在本地 `issues/issue-<编号>.md`；**新 gh- 条目详情直接在 GitHub issue 正文，本地不建详情页**（见下方新规）。索引页保持紧凑。
 
-> **已结案归档**：整条 issue 已修复或确认非问题后，将索引段移到 [`issues.done.md`](issues.done.md)，详情页移入 `issues/done/`；未完成的一律留本页。
+> **已结案归档（仅存量本地编号条目）**：整条 issue 已修复或确认非问题后，将索引段移到 [`issues.done.md`](issues.done.md)，详情页移入 `issues/done/`；未完成的一律留本页。**gh- 条目不归档**：完成就在本页原地打勾 + `gh issue close <N>`，不移 done。
 
-> **新条目一律用 GitHub 编号（`gh-` 前缀，2026-12-20 起）**：先 `gh issue create` 占号得 N，本地详情页 `issue-gh-<N>.md`、索引段 `## gh-<N>. <标题>`，与 GitHub 同号，关单直接 `gh issue close <N>`，不查映射。旧本地编号 `1`–`179` 停用不再分配（`1`–`29` 为历史编号，源自已归档删档的旧问题清单，原文见 git 历史），存量条目靠 [`github-mapping.md`](github-mapping.md) 对照。
+> **新条目一律用 GitHub 编号（`gh-` 前缀，2026-12-20 起）**：直接 `gh issue create` 按详情页 md 规范把正文提交到 GitHub 得 N，本地**只在本页登记**索引段 `## gh-<N>. <标题>` + 一行状态（链接指向 GitHub issue），**不再新建 `issue-gh-<N>.md`**；完成在本页打勾并 `gh issue close <N>`，不移 done、不查映射。旧本地编号 `1`–`179` 停用不再分配（`1`–`29` 为历史编号，源自已归档删档的旧问题清单，原文见 git 历史），存量条目靠 [`github-mapping.md`](github-mapping.md) 对照。
 
 **发布到 GitHub（镜像）**
 
-- 本地 `issues/` 是**唯一事实源**，GitHub Issues 只是镜像：不要直接在 GitHub 网页上编辑内容或关单。
+- **存量本地编号条目**：本地 `issues/` 是**唯一事实源**，GitHub Issues 只是镜像，不要直接在 GitHub 网页上编辑内容或关单。**gh- 新条目相反**：GitHub issue 正文是事实源，本地 summary 只登记状态。
 - 发布工具（仅存量本地编号条目）：仓库根目录执行 `koala tools/publish-issues.kl`（加 `--dry` 仅预览）。脚本解析本页 `## <编号>. <标题>` 段（纯数字编号），逐条 `gh issue create`，每条间隔 2 秒防限流；前提是 `gh` 已登录且有 repo 权限（`gh auth status` 检查）。`## gh-<N>.` 段编号非纯数字，脚本自动跳过。
 - **存量镜像标题带本地编号前缀 `[#<本地编号>]`**：GitHub 编号与本地编号错位，靠前缀对照；gh- 新条目同号，标题无需前缀。
 - 正文取详情页原文，去掉「← 返回」索引行，末尾附镜像来源与「以本地为准」脚注。
 - 编号映射记录在 [`github-mapping.md`](github-mapping.md)（脚本维护，勿手改，仅存量条目）；**重跑脚本自动跳过已发布条目**。gh- 新条目同号，不进映射表。
-- **新建 issue（gh- 规则）**：先 `gh issue create --title "<标题>"` 占号得 N（CLI 创建，非网页编辑）→ 本地建 `issue-gh-<N>.md` + 索引段 `## gh-<N>.` → 此后内容以本地为准，正文改动用 `gh issue edit <N> --body-file` 同步。
-- 结案时：本地按规范归档到 `issues.done.md`；存量条目查映射表执行 `gh issue close <GitHub编号>`，gh- 条目同号直接 `gh issue close <N>`。**对照认标题 `[#编号]` 前缀 / gh- 编号，别拿 GitHub 数字编号去猜本地条目。**
+- **新建 issue（gh- 规则，2026-12-20 修订）**：直接 `gh issue create --title "<标题>" --body-file <临时md>`（临时文件放 `/tmp`，不入 `issues/`），正文按下方「详情页」规范撰写（checkbox 清单 + 详细描述/修复方案 + details 折叠块；省略 H1 标题与返回索引行，GitHub 自带标题）→ 得 N 后在本页登记 `## gh-<N>.` 段 + `- [ ]` 状态行（`→ [gh#N](https://github.com/zhuguangxiang/koala-lang/issues/N)`）→ **不建本地详情页**。后续正文改动直接 `gh issue edit <N>`；完成时本页打 `[x]` + `gh issue close <N>`，**不移 `issues.done.md`**。
+- 结案时：**存量条目**本地归档到 `issues.done.md` 并查映射表执行 `gh issue close <GitHub编号>`；**gh- 条目**在本页原地打勾 + `gh issue close <N>`，不归档。**对照认标题 `[#编号]` 前缀 / gh- 编号，别拿 GitHub 数字编号去猜本地条目。**
 
 **格式约定**
 
 **索引页（本文件）**
 
 - `## <编号>. <标题>`（存量本地编号）或 `## gh-<N>. <标题>`（新增，N 为 GitHub 编号），标题 ≤ 80 字符，保留真 `##` 以维持锚点 / TOC / 编辑器按标题折叠。
-- 标题下**只放一行**：`- [x]` 或 `- [ ]` + 状态摘要 + `→ [详情](issue-<编号>.md)`（gh- 条目为 `issue-gh-<N>.md`）。
+- 标题下**只放一行**：`- [x]` 或 `- [ ]` + 状态摘要 + 详情链接。存量条目 `→ [详情](issue-<编号>.md)`；gh- 新条目 `→ [gh#N](https://github.com/zhuguangxiang/koala-lang/issues/N)`（已建本地详情页的存量 gh- 条目保留原本地链接）。
 - 全部子场景都完成才打 `[x]`；部分修复留 `[ ]`，摘要里写清比例与剩余项，不要用一个总勾掩盖未完成部分。
 - 格式约定与 issue 列表之间用 `---` 分隔线断开，列表区从分隔线下方开始。
 
-**详情页（存量 `issue-<编号>.md` / 新增 `issue-gh-<N>.md`）**
+**详情页（存量 `issue-<编号>.md`；新 gh- 条目即 GitHub issue 正文，同此规范）**
 
-- `# <编号>. <标题>`（gh- 条目为 `# gh-<N>. <标题>`）+ 返回索引链接 + 完整状态 checkbox 清单（常显，不折叠）。
+- 存量本地详情页：`# <编号>. <标题>` + 返回索引链接 + 完整状态 checkbox 清单（常显，不折叠）。gh- 新条目的 GitHub 正文：省略 H1 标题与返回索引行（GitHub 自带标题），直接以 checkbox 清单开头。
 - 固定两个三级小节 `### 详细描述`、`### 修复方案`，前面加 `---` 分隔线（沿用旧待办清单的约定）。
 - **逐块折叠**：`###` 标题保留做锚点；小节内每个带标签的块（现象 / 最小复现 / 根因 / 边界 / 影响 / 已实施 / 验证 / 未实施 / 已知限制 / 曾否决 / 绕过）各用一个 `<details>`，summary 用「图标 + 原标签名」。
 
@@ -37,7 +37,7 @@
 - ⚠️ checkbox 必须是列表项 `- [x]`。`## [x] 标题` **不会渲染成勾选框**：GFM 任务列表只认列表项，标题里的 `[x]` 会原样显示。
 - ⚠️ `<summary>` 后**必须空一行**，否则块内 markdown 不解析（加粗/列表/表格退化成纯文本）；`</details>` 前同样要空一行。
 - 编号沿用历史原编号，不重排（条目之间存在 `#22` / `#23` 这类交叉引用）。
-- **编号分配（2026-12-20 起新规）**：新 issue 一律取 **GitHub 编号**，文件名 `issue-gh-<N>.md`、索引段 `## gh-<N>.`，本地与 GitHub 同号，杜绝编号错位误关；流程见上方「发布到 GitHub」。旧本地编号 `1`–`179` 停用（`1`–`29` 为历史编号，乱序，含已修复的 22/24/29 空档），存量条目不改名、不重排，对照查 [`github-mapping.md`](github-mapping.md)。
+- **编号分配（2026-12-20 起新规）**：新 issue 一律取 **GitHub 编号**，索引段 `## gh-<N>.`，本地与 GitHub 同号，杜绝编号错位误关；**本地不建详情页**，流程见上方「发布到 GitHub」。旧本地编号 `1`–`179` 停用（`1`–`29` 为历史编号，乱序，含已修复的 22/24/29 空档），存量条目不改名、不重排，对照查 [`github-mapping.md`](github-mapping.md)。
 
 ---
 
@@ -52,10 +52,6 @@
 ## 4. `fs.read_str` 默认 `max = 65_536`
 
 - [ ] 未修复：读大文件需显式传 `max`，截断还是报错未确认 → [详情](issue-4.md)
-
-## 5. `-e` 模式下模块名显示为临时文件名
-
-- [ ] 未修复：建议显示为 `__main__` → [详情](issue-5.md)
 
 ## 6. `panic` 写 stdout 时消息丢失
 
@@ -327,7 +323,7 @@
 
 ## 102. `is` / `as` 运算符语义评估与遗留项（6 项）
 
-- [ ] 部分完成：已定规则均已实现；6 项遗留待拍板 → [详情](issue-102.md)
+- [ ] 部分完成：已定规则均已实现；第 3 项（泛型实参擦除）2026-12-20 决定暂不修复，其余遗留待拍板 → [详情](issue-102.md)
 
 ## 103. 写 `koala/re` 时遇到的语言问题（6 项 + 1 项命名隐患）
 
@@ -415,7 +411,7 @@
 
 ## 124. `OP_NUM_*` 全特性实现（VM handler 族）
 
-- [ ] 大部分完成：三族 TARGET 全齐；printer 缺 9 条 case、`num.*` 比较跳转融合未做 → [详情](issue-124.md)
+- [ ] 大部分完成：三族 TARGET 全齐、printer 9 条 case 已补（2026-12-20）；仅剩 `num.*` 比较跳转融合未做 → [详情](issue-124.md)
 
 ## 126. 解析与诊断问题：空 case 臂 EOF 无行号、case is 换行体须花括号、裸 var 静默失败、方法链断行
 
@@ -439,7 +435,7 @@
 
 ## 132. 非 tty 下 API key 提示吞掉 stdin 第一行，命令静默丢失
 
-- [ ] 未修复：未设 `$OPENAI_COMPAT_API_KEY` 且 stdin 被管道占用时，第一条输入行被当作 key；建议非 tty 直接报错 → [详情](issue-132.md)
+- [ ] 不适用待确认（2026-12-20 退回，不 done）：demo/chat 已移除、`resolve_key()` 不存在，无代码改动；按「没有改的不要 done」退 open，候选方案备查 → [详情](issue-132.md)
 
 ## 133. native C 测试脱离回归：wombat 只收 test/*.kl，re 的 180 个 C 用例无人调用
 
@@ -455,7 +451,7 @@
 
 ## 136. 本模块泛型实例上的 `is` / `as` 生成自导入，报 circular dependency
 
-- [ ] 已定位未修复：`emit_ir_is` / `emit_ir_as` 用了 `InstanceSymbol` 的空 `ir_val`，代码生成把本模块类登记成导入；修法是改用 `switch_target_klass_ir` → [详情](issue-136.md)
+- [ ] 部分完成（2026-12-20 reopen，不 done）：circular 自导入警告已修（`switch_target_klass_ir`）；但 is/as 泛型实例化语义未完结——运行时擦除致跨实参误判（见 issue-102③，当日决定暂不修复代码），开放目标 `Box[T]` 仅警告不拒绝 → [详情](issue-136.md)
 
 ## 137. 窄浮点字面量下溢静默变 0（bfloat16 / float16 / float32）
 
@@ -485,10 +481,6 @@
 
 - [ ] 未修复（已实证）：正常退出与 `sys.exit` 均不 flush Koala 层缓冲，`write_str` 后未 `flush` 的内容丢失；完整释放路径同样丢失，与 fast-exit 无关 → [详情](issue-146.md)
 
-## 148. `koalac --write-klc` 不带 `--cgen` 静默产出空 klc：运行 rc=0 无输出
-
-- [ ] 未修复（已实证）：`koalac --write-klc -o out.klc in.kl` 产物无字节码，`koala out.klc` 静默 rc=0 无输出；关键开关是 `--cgen`（非 `--fusion`）；拟 `--write-klc` 隐含 `--cgen` 或无代码时报错 → [详情](issue-148.md)
-
 ## 150. 协程 / JIT / GC 配置统一为 CLI 选项 + 环境变量双设置
 
 - [ ] 已盘点 19 项（JIT 8 / GC 3 / 协程线程 8）：env 齐全，CLI 仅 --no-jit 与 --fast-exit；待确认命名风格后补 17 项 CLI，优先级 CLI > env > 默认 → [详情](issue-150.md)
@@ -500,10 +492,6 @@
 ## 156. GC `gc_mark` 跳过 old 块、不扫描其引用：`age_threshold` < 255 时会误回收
 
 - [ ] 未修复：阈值目前固定为 255，问题不会触发；待讨论方案（去掉分代 / old 块当根 / 写屏障） → [详情](issue-156.md)
-
-## 157. `pkg1_native` 用 `%s` 打印 str：参数是子串时会多输出父字符串的内容
-
-- [ ] 未修复：`STR_BUF` 之后按 `\0` 继续读，应改为 `%.*s` + `STR_LEN` → [详情](issue-157.md)
 
 ## 160. JIT 自递归 / 直调每次调用 frame clear 的开销（issue-158 后续性能回归）
 
@@ -548,6 +536,10 @@
 ## gh-139. kldb 无赋值能力：`p p.y=3` 误报 no field，拟增独立 `set` 命令
 
 - [ ] 未实现：已选方案 A（独立 `set` + 字面量右值 + 类型校验，`p` 只读）；局部/全局类型校验来源待决 → [详情](issue-gh-139.md)
+
+## gh-140. `let x = }` 缺右值致解析器段错误（issue-154/155 同族新变体，单行/多行均触发）
+
+- [ ] 未修复：`let`/`var` 带 `=` 但右值缺失、后接 `}` 时 koalac NULL 解引用段错误（exit 139）零诊断；EOF 形态正常报错；待 gdb 定位动作补 NULL 防护 → [详情](issue-gh-140.md)
 
 
 

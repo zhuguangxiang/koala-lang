@@ -3,8 +3,9 @@
 ← 返回 [问题列表](issues.summary.md)
 
 - [x] 已定位：`emit_ir_is` / `emit_ir_as` 把 `InstanceSymbol` 的 `ir_val`（NULL）当类对象传给 `klr_build_is` / `klr_build_as`，代码生成把本模块的类当外部类登记成导入
-- [ ] 修复：`is` / `as` 改用 `switch_target_klass_ir()` 取类对象，与 `switch ... case is` 一致
-- [ ] 测试：新增 `test/test-run/test_is_as_generic_no_self_import.kl`，断言 stderr 不出现 `circular`
+- [x] 已修复：`is` / `as` 改用 `switch_target_klass_ir()` 取类对象，与 `switch ... case is` 一致（2026-12-20）
+- [x] 已补：`test/test-run/test_is_as_generic_no_self_import.kl`（2>&1 合并，`CHECK-NOT: circular`，覆盖 is/as/union 参数）
+- [ ] 未完结（2026-12-20 reopen，不 done）：is/as 泛型实例化语义——运行时擦除致跨实参误判（issue-102③，当日决定暂不修复代码）；开放目标 `Box[T]` 仅警告不拒绝。circular 警告本身已修，但「泛型实例 is/as 正确性」未达成
 
 > 来源：编写 union 测试（`test/test-run/test_union_supported.kl`）时发现，2026-11-28
 
@@ -83,6 +84,18 @@ _load_module(M)
 
 </details>
 
+<details>
+<summary><b>🔓 2026-12-20 reopen：泛型实例化语义未完结（不 done）</b></summary>
+
+circular 自导入警告已修，但本 issue 涉及的「泛型实例上的 is/as 正确性」未达成，用户要求不 done：
+
+- **运行时擦除致跨实参误判**：`any` 源对泛型实例的 is/as 只比较擦除 origin 类、不比较类型实参，零诊断静默错结果。在本 issue 的测试 `test_is_as_generic_no_self_import.kl` 上加 `show(Box("hi"))`（值实为 `Box[str]`，`show(v any)` 内 `v is Box[int]`）即误输出 `box`。详见 issue-102③（2026-12-20 决定暂不修复代码）。
+- **开放目标未拒绝**：`self is Box[T]`（目标含泛型参数）当前仅给误导性 `always false` 警告并放行（rc=0），按「泛型必须实例化、不能还是泛型参数」应直接报错；裸 `T` / 裸 `Box` 已报错。
+
+以上两项遗留使本 issue 保持 open；circular 警告本身的修复与验证（见下）仍然有效。
+
+</details>
+
 ---
 
 ### 修复方案
@@ -110,5 +123,12 @@ _load_module(M)
 ```
 
 覆盖 `is Box[int]`、`as Box[int]`、union 参数上的 `is Box[int]`，每个都 `CHECK` 结果。
+
+</details>
+
+<details>
+<summary><b>✅ 已实施修复与验证</b></summary>
+
+2026-12-20：`switch_target_klass_ir` 移至 `emit_is_as_operand` 之前（注释同步规范化），`emit_ir_is` / `emit_ir_as` 的 RUNTIME_CHECK 分支改传 `switch_target_klass_ir(ps, target_sym)` 的返回值。实测最小复现 stderr 无 `circular`，输出 true/true/box/box str 正确。debug/release/ASan lit 各 727/727 + C 16/16/15 全过。
 
 </details>

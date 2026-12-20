@@ -1,9 +1,9 @@
 # 157. `pkg1_native` 用 `%s` 打印 str：参数是子串时会多输出父字符串的内容
 
-← 返回 [问题列表](issues.summary.md)
+← 返回 [问题列表](../issues.summary.md)
 
-- [ ] `pkg1_native_impl.c` 的 `swim` 把 `%s` 改为 `%.*s` + `STR_LEN`
-- [ ] 补一个用子串调用 `swim` 的 lit 用例
+- [x] 已修复：`pkg1_native_impl.c` 的 `swim` 把 `%s` 改为 `%.*s` + `STR_LEN`（2026-12-20）
+- [x] 已补：`test/test-run/test_pkg_4.kl` 子串用例（`"abcdef"[1:3]` → `<bc is swimming, age 3>`）
 
 > 来源：评审第 1.5 步（去掉临时 `str`）改动时发现（2026-12-10），属于已有代码的问题，不是这次改动引入的。
 
@@ -67,5 +67,12 @@ print(pkg1.swim(s[1:3], 3))
 <summary><b>🛠 修复策略</b></summary>
 
 `%s` 改为 `%.*s`，参数写成 `STR_LEN(to_obj(name)), STR_BUF(to_obj(name))`。如果去掉 `kl_new_nstr` 末尾的 `\0`（新的分配器不保证有 `\0`），这一步必须先完成。
+
+</details>
+
+<details>
+<summary><b>✅ 已实施修复与验证</b></summary>
+
+2026-12-20：`foo_swim_func` 改为 `kl_new_fmt_str("<%.*s is swimming, age %d>", (int)STR_LEN(_name), STR_BUF(_name), _age)`（`buf_write_vfmt` 走 `vsnprintf`，天然支持 `%.*s`）；重编 `libpkg1_native.so`。`test_pkg_4.kl` 增子串用例，实测输出 `<bc is swimming, age 3>`。debug/release/ASan lit 各 727/727 + C 16/16/15 全过。
 
 </details>
