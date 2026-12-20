@@ -73,8 +73,14 @@ static void print_usage(const char *prog)
 
 static void version(void)
 {
-    printf("koala %s (build: %d) (%s, %s)\n", KOALA_VERSION_STRING, KOALA_BUILD_NUMBER, __DATE__,
-           __TIME__);
+    /*
+     * no __DATE__/__TIME__ here: they embed a fresh timestamp into
+     * libkoala.so on every clean rebuild, changing its content sha256 and
+     * making wombat rebuild every native package even with zero source
+     * changes (issue-gh-137). The git build number already identifies the
+     * source state.
+     */
+    printf("koala %s (build: %d)\n", KOALA_VERSION_STRING, KOALA_BUILD_NUMBER);
 
     struct utsname sysinfo;
     if (!uname(&sysinfo)) {
