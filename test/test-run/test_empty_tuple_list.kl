@@ -1,0 +1,45 @@
+// RUN: koala %s | filecheck %s
+// CHECK: 2
+// CHECK-NEXT: 1 2
+// CHECK-NEXT: 3 4
+// CHECK-NEXT: 2
+// CHECK-NEXT: 5 6
+// CHECK-NEXT: 7 8
+// CHECK-NEXT: 1
+// CHECK-NEXT: 7 hi true
+// CHECK-NEXT: 2 3
+
+// Issue #66: starting an empty tuple list used to fail on both paths --
+// list[(int, int)]() aborted the compiler, and a typed [] stayed list[any].
+
+func main() {
+    // constructor path
+    let xs = list[(int, int)]()
+    xs.append((1, 2))
+    xs.append((3, 4))
+    print(xs.len())
+    for (a, b) in xs { print(a, b) }
+
+    // declaration path: the empty literal takes the declared element type
+    var ys list[(int, int)] = []
+    ys.append((5, 6))
+    ys.append((7, 8))
+    print(ys.len())
+    let (a0, b0) = ys[0]
+    print(a0, b0)
+    let (a1, b1) = ys[1]
+    print(a1, b1)
+
+    // longer tuples, let with a declared type
+    let zs list[(int, str, bool)] = []
+    zs.append((7, "hi", true))
+    print(zs.len())
+    let (n, s, f) = zs[0]
+    print(n, s, f)
+
+    // nested tuple element type, as used by koala/readline
+    let nested = list[(list[str], int)]()
+    nested.append((["a", "b"], 3))
+    let (words, k) = nested[0]
+    print(words.len(), k)
+}

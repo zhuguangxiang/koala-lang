@@ -26,6 +26,10 @@
 
 - [x] 已修复：enum 自动实现 `Printable`/`Hashable`/`Equatable[E]`（无 `Comparable`），泛型约束、trait 变量、`hash()`/`fmt()`、跨包全部通过；顺带去掉 class 手写这两个 trait 的重复追加 → [详情](done/issue-28.md)
 
+## 66. 无法创建空的元组列表 `list[(int, int)]`
+
+- [x] 已修复并关闭（2026-12-20）：两条空元组列表路径均可用（构造器 + 声明类型空字面量），诊断带 file:line；新增回归 test_empty_tuple_list.kl，koala/re 绕过已清理；lit 720/720、C 16/16、全库测试通过 → [详情](done/issue-66.md)
+
 ## 80. union 成员里可以含类型参数
 
 - [x] 已修复（方案改为支持）：类方法 / trait 方法替换成员里的 `T`，泛型函数从实参所属成员推导 `T`；`T | int` 仍拒绝 → [详情](done/issue-80.md)

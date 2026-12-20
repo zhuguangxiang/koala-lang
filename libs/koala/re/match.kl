@@ -55,9 +55,8 @@ pub class Match {
         _caps = caps
         pos = at
         if stop > text.len() { endpos = text.len() } else { endpos = stop }
-        // list[(int, int)]() and a typed [] do not compile yet (Koala_TODO §44)
-        regs = [(caps[0], caps[1])]
-        for i in range(1, pattern.groups + 1) { regs.append((caps[2 * i], caps[2 * i + 1])) }
+        regs = list[(int, int)]()
+        for i in range(0, pattern.groups + 1) { regs.append((caps[2 * i], caps[2 * i + 1])) }
     }
 
     /// Write `<re.Match object; span=(1, 3), match='bb'>`, as Python's `repr`
