@@ -1,0 +1,52 @@
+// RUN: koala %s | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s | filecheck %s
+
+// issue-18: a dict / hashset may mix bool and int keys. bool true and int 1
+// (and false / 0) share a hash, so they collide and reach the runtime key
+// equality, which used to unpack the wrong type and abort. The front-end
+// rejects cross-type `==`, so different-type keys are distinct: both pairs
+// are kept, in insertion order, regardless of which type comes first.
+
+func main() {
+    // bool key first, int key second
+    let a = {true: "a", 1: "b"}
+    print(a)
+    print(a.len(), a[true], a[1])
+
+    // int key first, bool key second
+    let b = {1: "a", true: "b"}
+    print(b)
+    print(b.len(), b[1], b[true])
+
+    // false / 0, both orders
+    print({false: "a", 0: "b"})
+    print({0: "a", false: "b"})
+
+    // single bool / int keys still work
+    print({true: 1})
+    print({1: true})
+
+    // boundary: int / float keys stay distinct, +0.0 / -0.0 merge
+    print({1: "a", 1.0: "b"})
+    print({0.0: "a", -0.0: "b"})
+
+    // hashset shares the same key-equality path
+    let s = hashset[any]()
+    print(s.add(true), s.add(1), s.add(false), s.add(0))
+    print(s.len())
+    print(true in s, 1 in s, false in s, 0 in s)
+}
+
+// CHECK: {true: a, 1: b}
+// CHECK: 2 a b
+// CHECK: {1: a, true: b}
+// CHECK: 2 a b
+// CHECK: {false: a, 0: b}
+// CHECK: {0: a, false: b}
+// CHECK: {true: 1}
+// CHECK: {1: true}
+// CHECK: {1: a, 1: b}
+// CHECK: {0: b}
+// CHECK: true true true true
+// CHECK: 4
+// CHECK: true true true true

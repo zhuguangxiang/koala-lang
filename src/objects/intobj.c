@@ -395,9 +395,29 @@ static TValue _int_ge(TValue *self, TValue *args, int nargs)
     return bool_value((int64_t)lhs >= (int64_t)rhs);
 }
 
+/*
+ * An int comparison operand: a direct int / uint value or one carried in
+ * an interface table. Heterogeneous dict / hashset keys reach __eq__/__ne__
+ * at runtime (bool true and int 1 share a hash) even though the front-end
+ * rejects cross-type `==`; a non-int operand is not equal, never an abort
+ * (issue-18).
+ */
+static int _int_operand(TValue *v)
+{
+    if (is_int(v) || is_uint(v)) return 1;
+    if (!is_intf(v)) return 0;
+
+    IntfTable *itab = (IntfTable *)v->itab;
+    if (!itab) return 0;
+
+    TypeObject *tp = itab->tp;
+    return is_int_tag(tp->tag) || is_uint_tag(tp->tag);
+}
+
 static TValue _int_eq(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 1);
+    if (!_int_operand(&args[0])) return bool_value(0);
     uint64_t lhs = _get_raw_bits(self);
     uint64_t rhs = _get_raw_bits(&args[0]);
     return bool_value(lhs == rhs);
@@ -406,6 +426,7 @@ static TValue _int_eq(TValue *self, TValue *args, int nargs)
 static TValue _int_ne(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 1);
+    if (!_int_operand(&args[0])) return bool_value(1);
     uint64_t lhs = _get_raw_bits(self);
     uint64_t rhs = _get_raw_bits(&args[0]);
     return bool_value(lhs != rhs);

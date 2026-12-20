@@ -22,6 +22,11 @@
 
 - [x] 已修复：`p.0` 现在产生编译诊断，不再导致 `koalac` 段错误 → [详情](done/issue-9.md)
 
+## 18. dict 字面量混用 bool 键与 int 键时断言崩溃
+
+- [x] 已修复：bool/int 键相等性补操作数类型守卫，双向不再崩溃（runtime 既有缺陷，与 lowering 无关）；三构建回归 lit 724/724 → [详情](done/issue-18.md)
+
+
 ## 28. enum 未实现 Equatable/Hashable/Printable，泛型约束检查失败
 
 - [x] 已修复：enum 自动实现 `Printable`/`Hashable`/`Equatable[E]`（无 `Comparable`），泛型约束、trait 变量、`hash()`/`fmt()`、跨包全部通过；顺带去掉 class 手写这两个 trait 的重复追加 → [详情](done/issue-28.md)

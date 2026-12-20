@@ -31,15 +31,34 @@ static TValue _bool_to_str(TValue *self, TValue *args, int nargs)
     return obj_value(sobj);
 }
 
+/*
+ * A bool comparison operand: a direct bool value or a bool carried in an
+ * interface table. Heterogeneous dict / hashset keys reach __eq__/__ne__
+ * at runtime even though the front-end rejects `bool == non-bool` in typed
+ * code; a non-bool operand is simply not equal, never an abort (issue-18).
+ */
+static int _bool_operand(TValue *v)
+{
+    if (is_bool(v)) return 1;
+    if (!is_intf(v)) return 0;
+
+    IntfTable *itab = (IntfTable *)v->itab;
+    if (!itab) return 0;
+
+    return itab->tp == &bool_type;
+}
+
 static TValue _bool_eq(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 1);
+    if (!_bool_operand(&args[0])) return bool_value(0);
     return bool_value(to_raw_bool(self) == to_raw_bool(&args[0]));
 }
 
 static TValue _bool_ne(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 1);
+    if (!_bool_operand(&args[0])) return bool_value(1);
     return bool_value(to_raw_bool(self) != to_raw_bool(&args[0]));
 }
 
