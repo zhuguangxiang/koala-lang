@@ -259,7 +259,19 @@ static void parse_command(int argc, char *argv[])
                 cmd_opt.build_stdlib = 1;
                 break;
 
+            /*
+             * --write-klc implies the full codegen pipeline (same as --cgen):
+             * a klc written without bytecode loads as an empty module and
+             * runs silently (issue-148).
+             */
             case 9:
+                cmd_opt.enable_genir = 1;
+                if (cmd_opt.enable_ssa == 0) {
+                    cmd_opt.enable_opt = 1;
+                }
+                cmd_opt.enable_isel = 1;
+                cmd_opt.enable_lsra = 1;
+                cmd_opt.enable_cgen = 1;
                 cmd_opt.enable_write_klc = 1;
                 break;
 

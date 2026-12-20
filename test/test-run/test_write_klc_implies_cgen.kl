@@ -1,0 +1,9 @@
+// RUN: koalac %s --write-klc -o %t.klc && koala %t.klc | filecheck %s
+// issue-148: --write-klc alone used to emit a meta-only klc that loaded as an
+// empty module and ran silently; it now implies the full codegen pipeline.
+
+func main() {
+    print(42)
+}
+
+// CHECK: 42
