@@ -18,12 +18,17 @@
  * - exit() and a normal return from main run restore_at_exit, so the
  *   original mode comes back after a panic too;
  * - a fatal signal (Ctrl-C and friends, abort, a crash) runs
- *   fatal_signal first: the original mode, and the escape sequence
- *   koala/tui writes when it leaves the screen (reset the scroll region,
- *   leave the alternate screen, bracketed paste off), then the signal is
- *   raised again with its old disposition. On a terminal not in the
- *   alternate screen the sequence is a no-op; on a pipe it is not
- *   written.
+ *   fatal_signal first: the original mode and the restore sequence,
+ *   then the signal is raised again with its old disposition.
+ *
+ * The restore sequence depends on what the program did to the screen
+ * (gh-142): line-mode raw only turns bracketed paste off; a program that
+ * takes over the screen (koala/tui: alternate screen, scroll region) opts
+ * in with tty_restore_on_exit and gets the full sequence (reset the
+ * scroll region, leave the alternate screen, bracketed paste off).
+ * Writing the full sequence unconditionally homes the cursor on a
+ * terminal that never entered the alternate screen. On a pipe nothing
+ * is written.
  */
 
 #include <signal.h>
@@ -37,9 +42,18 @@ static struct termios g_orig_termios;
 static int g_raw_fd = -1;
 static int g_atexit_registered = 0;
 
+// Set by tty_restore_on_exit: the program takes over the screen, so the
+// full screen-restore sequence is owed at exit. Line-mode raw leaves it
+// clear and only turns bracketed paste off (gh-142).
+static int g_screen_restore = 0;
+
 // Reset the scroll region, leave the alternate screen, bracketed paste
 // off: the last words koala/tui writes when it leaves the screen.
 #define RESTORE_SEQ "\x1b[r\x1b[?1049l\x1b[?2004l"
+
+// Line-mode raw never enters the alternate screen nor sets a scroll
+// region: only bracketed paste (turned on with raw) needs turning off.
+#define PASTE_OFF_SEQ "\x1b[?2004l"
 
 static void restore_termios(void)
 {
@@ -51,8 +65,12 @@ static void restore_termios(void)
 
 static void write_restore_seq(void)
 {
-    if (isatty(1)) {
+    if (!isatty(1)) return;
+
+    if (g_screen_restore) {
         (void)!write(1, RESTORE_SEQ, sizeof(RESTORE_SEQ) - 1);
+    } else {
+        (void)!write(1, PASTE_OFF_SEQ, sizeof(PASTE_OFF_SEQ) - 1);
     }
 }
 
@@ -128,10 +146,13 @@ static void install_restore_on_exit(void)
 //
 // Restore the terminal however the program ends (exit, panic, fatal
 // signal), without entering raw mode: for a program that takes over the
-// screen but never reads keys in raw mode. Idempotent.
+// screen but never reads keys in raw mode. Opts into the full
+// screen-restore sequence (scroll region, alternate screen, bracketed
+// paste); line-mode raw only turns bracketed paste off. Idempotent.
 static TValue _tty_restore_on_exit(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 0);
+    g_screen_restore = 1;
     install_restore_on_exit();
     return nil_value;
 }

@@ -87,7 +87,7 @@
 <summary>🔗 关联</summary>
 
 - [gh-139](issue-gh-139.md)：`set` 写命令（5d 关闭）。
-- [gh-142](issue-gh-142.md)：readline 行模式退出光标 home（4b 真终端调试时暴露，暂缓）。
+- [gh-142](done/issue-gh-142.md)：readline 行模式退出光标 home（4b 真终端调试时暴露，已修：全屏恢复序列改为 `tty_restore_on_exit()` 按需置位）。
 - [gh-143](done/issue-gh-143.md)：等 `dbg.lock` 未进 GC 安全点致多线程提示符 GC 死锁（已修）。
 - GitHub: zhuguangxiang/koala-lang#141。
 

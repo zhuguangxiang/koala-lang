@@ -7,7 +7,10 @@
 // not part of the package's public API.
 
 /// Restore the terminal however the program ends (exit, panic, fatal
-/// signal), without entering raw mode; idempotent.
+/// signal), without entering raw mode: for a program that takes over the
+/// screen, which also opts into the full screen-restore sequence (scroll
+/// region, alternate screen, bracketed paste). Line-mode raw installs the
+/// same hooks itself and only turns bracketed paste off. Idempotent.
 @native
 func tty_restore_on_exit() {}
 

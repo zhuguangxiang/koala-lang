@@ -163,6 +163,10 @@
 
 - [x] 已修复并关闭（2026-12-20，A 字段链 + B 裸名 self 回退 + C 报错细化：`dbg_cmd_p` 拆 `dbg_find_name`/`dbg_field_value`/`dbg_walk_fields`，经 `TypeObject.members`→`FieldObject.index`→`fields[index]` 取值，opt 后仍可用；优先级 局部>全局>self 字段；新增 `test_debug_field.kl` 三组；文档 §4.5/§5.6）；debug/release/asan lit 各 723/723 + C 16/16/15 全过 → [详情](done/issue-gh-138.md)
 
+## gh-142. readline 行模式退出时无条件写全屏恢复序列导致光标 home
+
+- [x] 已修复并关闭（2026-12-20，readline_shim.c 增 g_screen_restore 标志、仅 tty_restore_on_exit() 置位，行模式退出仅写 `\x1b[?2004l`、全屏恢复按需；新增 test_readline_exit_seq.kl script 真 pty + cat -v 抓包锁定尾部字节，旧库敏感性验证复现 bug）；全量 lit 733 过+1 unsupported、debug 用例 T1/T4 各 21/21、libs koala JIT 开/关各 118/118 → [详情](done/issue-gh-142.md)
+
 ## gh-143. kldb：等 dbg.lock 未进 GC 安全点，多线程提示符触发 GC 死锁
 
 - [x] 已修复并关闭（2026-12-20，`dbg_lock_acquire`：trylock 自旋 100 次→`kl_enter_safepoint` 阻塞取锁→`kl_leave_safepoint`，等锁线程计入安全点，三角死锁解除；新增 `test_debug_v2_gc.kl` T4/T1 双 RUN）；全量 lit 729 过+1 unsupported、C 16/16、debug 用例 T1/T4 各 18/18 → [详情](done/issue-gh-143.md)

@@ -1,0 +1,34 @@
+// RUN: env TERM=xterm sh -c "(sleep 0.5; printf 'hi\n'; sleep 0.5) | script -qec 'timeout --foreground 20 koala %s' /dev/null | cat -v" | filecheck %s
+//
+// gh-142: line-mode readline must not write the full screen-restore
+// sequence at exit. \x1b[r (DECSTBM reset) homes the cursor on most
+// terminals and \x1b[?1049l leaves an alternate screen that line mode
+// never entered; only bracketed paste (\x1b[?2004l, turned on with raw)
+// needs turning off. The full sequence is owed only by a program that
+// opted in with tty_restore_on_exit (koala/tui).
+//
+// script runs koala on a real pty so readline takes the interactive path;
+// cat -v renders ESC as ^[ so the escape sequences are checkable as text.
+// The leading sleep lets koala enter raw mode before the keys arrive
+// (TCSAFLUSH would drop early input); the trailing one keeps script's
+// stdin open until the child exits. timeout --foreground bounds a hung
+// readline without moving koala into a new process group (a background
+// group on the pty would be stopped by SIGTTIN/SIGTTOU).
+
+import "koala/readline"
+
+func main() {
+    let s = readline.input("> ")
+    if s != nil { print("got: " + s) }
+}
+
+// no home / alternate-screen sequence anywhere, before or after the output
+// CHECK-NOT: {{\^\[\[r}}
+// CHECK-NOT: {{\^\[\[\?1049l}}
+// CHECK: got: hi
+// CHECK-NOT: {{\^\[\[r}}
+// CHECK-NOT: {{\^\[\[\?1049l}}
+// the exit tail turns bracketed paste off (the atexit restore)
+// CHECK: {{\^\[\[\?2004l}}
+// CHECK-NOT: {{\^\[\[r}}
+// CHECK-NOT: {{\^\[\[\?1049l}}

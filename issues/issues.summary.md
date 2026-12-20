@@ -546,9 +546,4 @@
 - [ ] 进行中（5c/8）：调研 + C 侧 + libs/koala/kldb 包 + 交互增强（4a help/前缀/alias、4b readline 行编辑/历史/Tab 命令名补全）+ 5a 断点管理（enable/disable/ignore/tbreak/info break）+ 5c 查看增强（info locals/args/frame、l <n>/l <file>:<n>、locals() 原语，v1 后备同步）完成；5b 条件断点、5d set（gh-139）、5e 局部名补全、display、6 协程均暂缓，P2 输入加固（R2/R3）/P3 A′ 决策文档列入跟踪；下一步 7 脚本/tty；732/732 + C 16/16 → [详情](issue-gh-141.md)
 
 
-## gh-142. readline 行模式退出时无条件写全屏恢复序列导致光标 home
-
-- [ ] 未修复：行模式 readline（含 kldb v2）真终端退出后 atexit 无条件写 `\x1b[r\x1b[?1049l\x1b[?2004l`，DECSTBM 重置/离开备用屏把光标 homes；该序列本为未来 koala/tui 准备，当前无调用方。拟增 g_screen_restore 标志，仅 tty_restore_on_exit() 置位时写全屏序列，行模式仅关括号粘贴+恢复 termios → [详情](issue-gh-142.md)
-
-
 
