@@ -84,7 +84,7 @@ import "test_pkg/pkg1"
 print(pkg1.Point(1, 2))
 print(pkg1.PI)
 print(pkg1.ANSWER)
-// CHECK: <test_pkg/pkg1.Point object at 0x{{[0-9a-fA-F]+}}>
+// CHECK: test_pkg/pkg1.Point{x: 1, y: 2}
 // CHECK: 3.14159
 // CHECK: 42
 
@@ -190,7 +190,7 @@ print(args)
 // CHECK: [{{.*}}test_misc_4.kl]
 
 print(sys.stdin)
-// CHECK: <std/io.BufReader object at 0x{{[0-9a-fA-F]+}}>
+// CHECK: std/io.BufReader{inner: std/os.RawReader{fd: 0, closed: false}, buf: b"{{.*}}" (8192 bytes), start: 0, end: 0}
 
 trait Hello {
     func hello() str

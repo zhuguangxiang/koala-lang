@@ -35,6 +35,10 @@ pub class RawReader : io.Reader & io.Closable {
     /// Close the read end of the stream, releasing the OS resource.
     @native
     pub func close() {}
+
+    /// Format for display: `std/os.RawReader{fd: N, closed: bool}`.
+    @native
+    pub func fmt(f Formatter) {}
 }
 
 /// A RawWriter is the write half of an OS-level file descriptor or handle.
@@ -73,4 +77,8 @@ pub class RawWriter : io.Writer & io.Closable {
     /// Once all write ends are closed, readers observe EOF.
     @native
     pub func close() {}
+
+    /// Format for display: `std/os.RawWriter{fd: N, closed: bool}`.
+    @native
+    pub func fmt(f Formatter) {}
 }

@@ -1,0 +1,39 @@
+// RUN: koala %s | filecheck %s
+
+import "std/os"
+
+// pipe ends: fd numbers vary, the state is deterministic
+// (top-level tuple destructuring is deferred, issue-108: index the tuple)
+let ends = os.pipe()!
+let r = ends[0]
+let w = ends[1]
+print(r)
+// CHECK: std/os.RawReader{fd: {{[0-9]+}}, closed: false}
+print(w)
+// CHECK: std/os.RawWriter{fd: {{[0-9]+}}, closed: false}
+
+w.close()
+print(w)
+// CHECK: std/os.RawWriter{fd: {{[0-9]+}}, closed: true}
+r.close()
+print(r)
+// CHECK: std/os.RawReader{fd: {{[0-9]+}}, closed: true}
+
+// a running child: fmt reads the cached state, it never polls or reaps
+let p = os.run("echo", ["hi"])!
+print(p)
+// CHECK: std/os.Process{pid: {{[0-9]+}}, exited: false, stdin: std/os.RawWriter{fd: {{[0-9]+}}, closed: false}, stdout: std/os.RawReader{fd: {{[0-9]+}}, closed: false}, stderr: std/os.RawReader{fd: {{[0-9]+}}, closed: false}}
+
+// communicate() closes all three parent-side ends and reaps the child
+let outs = p.communicate()!
+print(outs[0].len(), outs[1].len())
+// CHECK: 3 0
+print(p)
+// CHECK: std/os.Process{pid: {{[0-9]+}}, exited: true, exit_status: 0, stdin: std/os.RawWriter{fd: {{[0-9]+}}, closed: true}, stdout: std/os.RawReader{fd: {{[0-9]+}}, closed: true}, stderr: std/os.RawReader{fd: {{[0-9]+}}, closed: true}}
+
+// non-PIPE streams get a closed end with fd -1
+let p2 = os.run("true", nil, nil, nil, os.DEVNULL, os.DEVNULL, os.DEVNULL)!
+print(p2.stdin())
+// CHECK: std/os.RawWriter{fd: -1, closed: true}
+print(p2.wait()!)
+// CHECK: 0

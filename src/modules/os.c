@@ -22,6 +22,7 @@
 #include "dictobj.h"
 #include "gc.h"
 #include "listobj.h"
+#include "modobj.h"
 #include "safepoint.h"
 #include "abstract.h"
 #include "tupleobj.h"
@@ -347,11 +348,35 @@ static TValue raw_reader_close(TValue *self, TValue *args, int nargs)
     return no_value;
 }
 
+/*
+ * fmt of RawReader/RawWriter (issue-gh-145): the state lives in this C
+ * struct, invisible to the default field-expanding fmt, so describe it
+ * here as `module.Name{fd: N, closed: bool}`.
+ */
+static void raw_fmt_write(Buffer *buf, RawObject *raw, TypeObject *tp)
+{
+    ModuleObject *mo = (ModuleObject *)tp->module;
+    const char *closed = "false";
+    if (raw->closed) closed = "true";
+    buf_write_fmt(buf, "%s.%s{fd: %d, closed: %s}", mo->path, tp->name, raw->fd, closed);
+}
+
+/* pub func fmt(f Formatter) */
+static TValue raw_reader_fmt(TValue *self, TValue *args, int nargs)
+{
+    ASSERT(nargs == 1);
+    RawObject *raw = SELF_AS(raw_reader_type);
+    Formatter *fmt = kl_arg_fmt(0);
+    raw_fmt_write(&fmt->buf, raw, &raw_reader_type);
+    return no_value;
+}
+
 static MethodDef raw_reader_methods[] = {
     { "__init__", raw_reader_init },
     { "read", raw_reader_read },
     { "read_all", raw_reader_read_all },
     { "close", raw_reader_close },
+    { "fmt", raw_reader_fmt },
     { NULL, NULL },
 };
 
@@ -489,10 +514,21 @@ static TValue raw_writer_close(TValue *self, TValue *args, int nargs)
     return no_value;
 }
 
+/* pub func fmt(f Formatter) */
+static TValue raw_writer_fmt(TValue *self, TValue *args, int nargs)
+{
+    ASSERT(nargs == 1);
+    RawObject *raw = SELF_AS(raw_writer_type);
+    Formatter *fmt = kl_arg_fmt(0);
+    raw_fmt_write(&fmt->buf, raw, &raw_writer_type);
+    return no_value;
+}
+
 static MethodDef raw_writer_methods[] = {
     { "__init__", raw_writer_init },       { "write", raw_writer_write },
     { "write_str", raw_writer_write_str }, { "flush", raw_writer_flush },
-    { "close", raw_writer_close },         { NULL, NULL },
+    { "close", raw_writer_close },         { "fmt", raw_writer_fmt },
+    { NULL, NULL },
 };
 
 static TypeObject raw_writer_type = {
@@ -959,6 +995,46 @@ static void process_mark(Object *self)
     if (proc->_stderr) gc_mark(proc->_stderr);
 }
 
+/*
+ * pub func fmt(f Formatter)
+ *
+ * pid, exit state and the three streams (issue-gh-145). Reads the cached
+ * state only: unlike poll(), fmt must not reap or change the child's status.
+ */
+static TValue process_fmt(TValue *self, TValue *args, int nargs)
+{
+    ASSERT(nargs == 1);
+    Process *proc = SELF_AS(process_type);
+    Formatter *fmt = kl_arg_fmt(0);
+
+    ModuleObject *mo = (ModuleObject *)process_type.module;
+    const char *exited = "false";
+    if (proc->exited) exited = "true";
+    buf_write_fmt(&fmt->buf, "%s.%s{pid: %d, exited: %s", mo->path, process_type.name,
+                  (int)proc->pid, exited);
+
+    /* meaningful only once the child has exited */
+    if (proc->exited) {
+        buf_write_fmt(&fmt->buf, ", exit_status: %d", proc->exit_status);
+    }
+
+    /* each stream through its own fmt */
+    Object *streams[3] = { proc->_stdin, proc->_stdout, proc->_stderr };
+    static const char *names[3] = { "stdin", "stdout", "stderr" };
+    for (int i = 0; i < 3; i++) {
+        buf_write_fmt(&fmt->buf, ", %s: ", names[i]);
+        if (streams[i]) {
+            TValue v = obj_value(streams[i]);
+            kl_call_fmt(&v, fmt);
+        } else {
+            buf_write_str(&fmt->buf, "nil");
+        }
+    }
+
+    buf_write_char(&fmt->buf, '}');
+    return no_value;
+}
+
 static MethodDef process_methods[] = {
     { "stdin", process_stdin },
     { "stdout", process_stdout },
@@ -969,6 +1045,7 @@ static MethodDef process_methods[] = {
     { "communicate", process_communicate },
     { "terminate", process_terminate },
     { "kill", process_kill },
+    { "fmt", process_fmt },
     { NULL, NULL },
 };
 

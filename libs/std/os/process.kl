@@ -101,4 +101,9 @@ pub class Process {
     /// Forcefully terminate the child process immediately (SIGKILL).
     @native
     pub func kill() {}
+
+    /// Format for display: pid, exit state and the three standard streams.
+    /// Reads the cached state only; it never polls or reaps the child.
+    @native
+    pub func fmt(f Formatter) {}
 }

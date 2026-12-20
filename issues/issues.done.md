@@ -171,3 +171,10 @@
 
 - [x] 已修复并关闭（2026-12-20，`dbg_lock_acquire`：trylock 自旋 100 次→`kl_enter_safepoint` 阻塞取锁→`kl_leave_safepoint`，等锁线程计入安全点，三角死锁解除；新增 `test_debug_v2_gc.kl` T4/T1 双 RUN）；全量 lit 729 过+1 unsupported、C 16/16、debug 用例 T1/T4 各 18/18 → [详情](done/issue-gh-143.md)
 
+## gh-144. 默认 fmt 对无自定义 fmt 的类实例展开字段：module.Name{field: value}
+
+- [x] 已修复并关闭（2026-12-20，`_default_fmt` 按声明顺序展开 `tp->fields`，str 字段加引号、字段值走 `kl_call_fmt` 尊重自定义 fmt，`__thread` 访问栈防循环/限深 16 收敛为 `Name{...}`，无 Koala 字段的类与 native 类型保持 `<module.Name object at %p>`；更新 7 个测试 CHECK + 新增 `test_default_fmt_fields.kl`）；debug/asan lit 各 734 过+1 unsupported、C 16/16 与 15/15、全量库 250 套件 0 failed、kldb demo `box = kldb-demo.Box{v: 7}` → [详情](done/issue-gh-144.md)
+
+## gh-145. std/os native 类默认打印无信息：RawReader/RawWriter/Process 增加 native fmt
+
+- [x] 已修复并关闭（2026-12-20，gh-144 后续：os.c 给三个纯 native 类挂自定义 fmt——RawReader/RawWriter 输出 `{fd: N, closed: bool}`，Process 输出 `{pid, exited[, exit_status], stdin/stdout/stderr}` 且只读缓存状态不 reap；raw.kl/process.kl 补 `@native fmt` 声明；更新 test_misc_4 CHECK + 新增 test_os_fmt.kl）；debug/asan lit 各 735 过+1 unsupported、C 16/16 与 15/15、全量库 0 failed、`sys.stdin` 的 inner 显示 `std/os.RawReader{fd: 0, closed: false}` → [详情](done/issue-gh-145.md)
