@@ -30,6 +30,10 @@
 
 - [x] 已修复并关闭（2026-12-20）：两条空元组列表路径均可用（构造器 + 声明类型空字面量），诊断带 file:line；新增回归 test_empty_tuple_list.kl，koala/re 绕过已清理；lit 720/720、C 16/16、全库测试通过 → [详情](done/issue-66.md)
 
+## 79. `bfloat16` 无法构造
+
+- [x] 已修复并关闭（2026-12-20）：构造下降已随 irgen 重写落地，cast / 字面量推断 / 比较 / max-min 均有回归覆盖；test_bfloat16 11/11（JIT 开/关），lit 720/720 → [详情](done/issue-79.md)
+
 ## 80. union 成员里可以含类型参数
 
 - [x] 已修复（方案改为支持）：类方法 / trait 方法替换成员里的 `T`，泛型函数从实参所属成员推导 `T`；`T | int` 仍拒绝 → [详情](done/issue-80.md)

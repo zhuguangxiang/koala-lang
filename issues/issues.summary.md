@@ -244,10 +244,6 @@
 
 - [ ] 未修复：`isel.c:317: Why goes here?`；根因由读代码推断 → [详情](issue-78.md)
 
-## 79. `bfloat16` 无法构造
-
-- [ ] 未修复：`irgen.c:912: Not Yet Implemented` → [详情](issue-79.md)
-
 ## 81. `T` 不能透过 `Box[T?]` 形参推断
 
 - [ ] 未修复：`T?` 无法与 `int?` 匹配 → [详情](issue-81.md)
