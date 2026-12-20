@@ -9,7 +9,7 @@ import "std/sys"
 import "koala/argparse"
 import "koala/wombat" as wb
 
-const VERSION = "0.5.0"
+const VERSION = "0.6.0"
 
 /// `wombat` command line entry point.
 pub func main() {
@@ -45,6 +45,17 @@ class Commands {
                            help="Output directory (default: %(default)s)")
         build.add_argument("--force", action="store_true",
                            help="Rebuild every artifact, even an up-to-date one")
+
+        let install = sub.add_parser("install", help="Install built artifacts into the toolchain",
+                                     epilog="Copies the built dist/ tree into <prefix>/lib/. " +
+                                            "<prefix> defaults to the toolchain of the koala " +
+                                            "in PATH. Run `wombat build` first.")
+        install.add_argument("dir", nargs="?", default=".",
+                             help="Workspace or package directory (default: %(default)s)")
+        install.add_argument("-o", "--output", default="./dist",
+                             help="Dist directory to install from (default: %(default)s)")
+        install.add_argument("--prefix", default="",
+                             help="Toolchain prefix to install into (default: the koala in PATH)")
 
         let check = sub.add_parser("check", help="Check without producing artifacts",
                                    epilog="Parses and type-checks without producing artifacts.")
@@ -131,6 +142,9 @@ func dispatch(argv list[str]) int {
     if cmd == "build" {
         let force = (args.get("force")! as bool)!
         return wb.build_all(_value(args, "dir"), _value(args, "output"), force)
+    }
+    if cmd == "install" {
+        return wb.install_all(_value(args, "dir"), _value(args, "output"), _value(args, "prefix"))
     }
     if cmd == "test" { return cmd_test(_value(args, "target"), _flag(args, "no_jit")) }
     if cmd == "run" {

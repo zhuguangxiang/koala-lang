@@ -113,3 +113,7 @@
 ## 176. 方法断点自然写法：`b Res.use` / `b use`（点号翻译 + 裸名 `$` 后缀匹配）
 
 - [x] 已实现：点号 Class.method 翻译 mangled 名精确匹配；裸方法名按最后一个 `$` 后缀回退（精确函数名优先），全局与模块限定一致；test_debug_cross_module.kl 扩展四种方法写法断言，文档同步，debug/release/asan 三套全过（lit 718/718） → [详情](done/issue-176.md)
+
+## 179. str view 传给 native fs 函数泄漏尾部：Path.parent() 令 mkdir/is_dir/copy 错乱
+
+- [x] 已修复并关闭（2026-12-20，方案 D：kl_str_cstr 视图按需物化 + str 缓存 cstr、str_free 释放；kl_arg_str 调用点零改动）；debug/release/ASan 719/719、test_install 6/6、install 幂等通过 → [详情](done/issue-179.md)

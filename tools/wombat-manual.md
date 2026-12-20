@@ -16,6 +16,16 @@ cmake --install build
 
 The default install layout places the toolchain under `~/.local/lib/koala-<version>/` and the shell completion script under `~/.local/share/bash-completion/completions/wombat`.
 
+CMake installs the toolchain only (compiler, runtime, headers, `wombat`). The `std` and `koala` packages are installed by `wombat` itself:
+
+```bash
+cd libs
+wombat build std   && wombat install std
+wombat build koala && wombat install koala
+```
+
+`./install-debug.sh` and `./install-release.sh` run these steps automatically after the CMake install.
+
 Add the toolchain to PATH:
 
 ```bash
@@ -193,7 +203,33 @@ wombat build examples/demo
 
 If any package fails to compile, `wombat build` stops immediately and exits non-zero. Later packages are not built.
 
-### 4.3 wombat test [target]
+### 4.3 wombat install [dir] [-o|--output \<dir\>] [--prefix \<dir\>]
+
+Installs the built artifacts of a workspace or a single package into `<prefix>/lib/`, the library directory of the installed toolchain. Run `wombat build` first; `wombat install` does not build.
+
+| Option | Meaning |
+|--------|---------|
+| `dir` | Workspace or package directory. Defaults to `.`. |
+| `-o` / `--output` | Dist directory to install from. Defaults to `./dist`, resolved like `wombat build`. |
+| `--prefix` | Toolchain prefix to install into. Defaults to the toolchain that owns the `koala` in PATH (`<prefix>/bin/koala`). |
+
+The whole dist tree is copied: `.klc` artifacts keep their package paths (`<prefix>/lib/<ws>/<pkg>.klc`), native `.so` files land directly in `<prefix>/lib/`.
+
+Safety and incremental behavior:
+
+- Every `.klc` must have been built by the running toolchain version. A mismatch aborts the install before anything is copied; rebuild with `wombat build --force` first.
+- A file whose installed copy is not older than the dist artifact is skipped.
+
+Examples:
+
+```bash
+cd libs
+wombat install std
+wombat install koala
+wombat install koala/wombat --prefix /opt/koala-0.545
+```
+
+### 4.4 wombat test [target]
 
 Runs tests. Does not build; run `wombat build` first.
 
@@ -217,7 +253,7 @@ wombat test app/test/test_app.kl
 
 `wombat test` injects `<workspace-root>/dist/` into `KOALA_PATH` for each test process, so tests can import packages built by `wombat build`.
 
-### 4.4 wombat run \<target\> [args...]
+### 4.5 wombat run \<target\> [args...]
 
 Runs a `.kl` source file, a `.klc` artifact, or a package.
 
@@ -246,11 +282,11 @@ wombat run dist/demo/app.klc
 
 Output is produced by the program itself. A library package without top-level statements exits silently with status 0.
 
-### 4.5 wombat clean
+### 4.6 wombat clean
 
 Not implemented yet.
 
-### 4.6 wombat help [command]
+### 4.7 wombat help [command]
 
 ```bash
 wombat help
@@ -260,7 +296,7 @@ wombat help run
 wombat help new
 ```
 
-### 4.7 wombat version
+### 4.8 wombat version
 
 ```bash
 wombat version
@@ -317,8 +353,9 @@ Completion behavior:
 
 | Input | Candidates |
 |-------|-----------|
-| `wombat <TAB>` | `new build check run test fmt doc clean help version` |
+| `wombat <TAB>` | `new build install check run test fmt doc clean help version` |
 | `wombat build <TAB>` | directories containing `__ws__.toml` or `__pkg__.toml` |
+| `wombat install <TAB>` | directories containing `__ws__.toml` or `__pkg__.toml` |
 | `wombat build examples/<TAB>` | workspace or package directories inside `examples/` |
 | `wombat test <TAB>` | package directories and `*.kl` / `*.klc` files |
 | `wombat run <TAB>` | package directories and `*.kl` / `*.klc` files |
@@ -392,6 +429,7 @@ wombat run app --port 8080 --verbose
 
 - `wombat new <name>` creates a workspace or package and maintains `packages` automatically.
 - `wombat build [dir]` builds a workspace or a single package.
+- `wombat install [dir]` installs the built dist tree into the toolchain's `lib/` directory.
 - `wombat test [target]` runs tests without building.
 - `wombat run <target> [args...]` runs a file, artifact, or package.
 - `KOALA_PATH` is the single import lookup path; `wombat` injects the workspace `dist/` directory for child processes.

@@ -408,10 +408,13 @@ Object *kl_new_cfunc(char *name, NativeFunc fn, Object *owner);
  |  String related                                                           |
  +---------------------------------------------------------------------------*/
 
-/* A str: valid UTF-8 text, any invalid byte replaced by U+FFFD when it was made. Its length,
-   indexes and slices count characters (code points). The text is the bytes [start, end) of
-   `data` (a GC bytes block of `size` bytes), which a step-1 slice shares; it is not
-   0-terminated. */
+/*
+ * A str: valid UTF-8 text, any invalid byte replaced by U+FFFD when it was made. Its length,
+ * indexes and slices count characters (code points). The text is the bytes [start, end) of
+ * `data`. An owner str has a GC bytes block of size + 1 bytes with data[size] == '\0'
+ * (a permanent invariant); a step-1 slice is a view sharing the owner's block, so its text
+ * is not necessarily 0-terminated -- use kl_str_cstr() when a C string is needed.
+ */
 typedef struct _StringObject {
     OBJECT_HEAD
     char *data;
@@ -430,6 +433,11 @@ typedef struct _StringObject {
     uint32_t *offsets;
     size_t cached_char;
     size_t cached_byte;
+    /*
+     * lazily materialized NUL-terminated copy of a view's text (kl_str_cstr_slow),
+     * NULL until first needed; malloc'd like offsets and released by str_free
+     */
+    char *cstr;
 } StringObject;
 
 #define IS_STR(ob) IS_TYPE((ob), &str_type)
@@ -437,6 +445,28 @@ typedef struct _StringObject {
 #define STR_BUF(ob)    (((StringObject *)(ob))->data + ((StringObject *)(ob))->start)
 #define STR_LEN(ob)    (((StringObject *)(ob))->end - ((StringObject *)(ob))->start)
 #define STR_NCHARS(ob) (((StringObject *)(ob))->nchars)
+
+/*
+ * Materialize a view's text as a NUL-terminated C string, cached on the str
+ * (see kl_str_cstr). Called only when the buffer does not already end with
+ * '\0'; the copy is malloc'd and released by str_free when the GC frees the
+ * str, so the caller never frees it.
+ */
+char *kl_str_cstr_slow(Object *o);
+
+/*
+ * The str as a NUL-terminated C string for libc/POSIX APIs. An owner str
+ * already ends with '\0' (its buffer has one extra byte), and so does a view
+ * whose end falls on the owner's '\0': both return the buffer with no copy.
+ * Any other view materializes a copy once, cached on the str. The result
+ * stays valid as long as the str object is alive; no free is needed.
+ */
+static inline char *kl_str_cstr(Object *o)
+{
+    char *buf = STR_BUF(o);
+    if (buf[STR_LEN(o)] == '\0') return buf;
+    return kl_str_cstr_slow(o);
+}
 
 Object *kl_new_nstr(char *s, size_t len);
 
@@ -685,12 +715,18 @@ typedef struct _IntfObject {
         to_bool(args + index); \
     })
 
+/*
+ * The str argument as a NUL-terminated C string, safe for libc/POSIX APIs.
+ * A view materializes a cached copy on first use (see kl_str_cstr); the
+ * result needs no free and stays valid while the argument str is alive.
+ * For raw bytes with a length, use kl_arg_strobj with STR_BUF/STR_LEN.
+ */
 #define kl_arg_str(index) \
     ({ \
         ASSERT(index >= 0 && index < nargs); \
         Object *o = to_obj(args + index); \
         ASSERT(IS_STR(o)); \
-        STR_BUF(o); \
+        kl_str_cstr(o); \
     })
 
 #define kl_arg_strobj(index) \

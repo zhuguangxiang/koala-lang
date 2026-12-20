@@ -13,7 +13,7 @@ _wombat_ws_dirs() {
 
 _wombat() {
     local cur="${COMP_WORDS[COMP_CWORD]}"
-    local subcommands="new build check run test fmt doc clean help version"
+    local subcommands="new build install check run test fmt doc clean help version"
 
     # `wombat <TAB>`: complete the subcommand name.
     if [ "$COMP_CWORD" -eq 1 ]; then
@@ -29,6 +29,14 @@ _wombat() {
                 COMPREPLY=( $(compgen -W "-o --output --force" -- "$cur") )
             else
                 # Only directories that look like a workspace or package.
+                COMPREPLY=( $(compgen -W "$(_wombat_ws_dirs)" -- "$cur") )
+            fi
+            ;;
+        install)
+            # `wombat install [dir] [-o DIR] [--prefix DIR]`
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=( $(compgen -W "-o --output --prefix" -- "$cur") )
+            else
                 COMPREPLY=( $(compgen -W "$(_wombat_ws_dirs)" -- "$cur") )
             fi
             ;;

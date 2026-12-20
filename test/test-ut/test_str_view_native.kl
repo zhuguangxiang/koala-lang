@@ -1,0 +1,129 @@
+// RUN: koala --test %s
+
+import "std/fs"
+import "std/gc"
+import "std/os"
+import "std/ut"
+
+/// A str view shares the storage of a longer string and is not
+/// NUL-terminated at `end`; kl_arg_str/kl_str_cstr materialize a cached
+/// copy on first use so native code always sees a proper C string
+/// (issue #179: `wombat install` created ".../lib/x.so" as a directory
+/// because `Path.parent()` is a view and the tail leaked into mkdir).
+
+func cleanup_str_view() {
+    fs.remove_all("/tmp/kl_str_view_native")
+}
+
+@test
+func test_view_is_dir_exists_stat() {
+    cleanup_str_view()
+    ut.assert(fs.mkdir("/tmp/kl_str_view_native/lib"))
+
+    let full = "/tmp/kl_str_view_native/lib/x.so"
+    let dir = full.view(0, "/tmp/kl_str_view_native/lib".len())
+    ut.assert_eq(dir, "/tmp/kl_str_view_native/lib")
+
+    ut.assert(fs.is_dir(dir))
+    ut.assert(fs.exists(dir))
+    ut.assert_false(fs.is_file(dir))
+    ut.assert(fs.stat(dir)!.is_dir())
+    ut.assert_eq(fs.list_dir(dir).len(), 0)
+
+    // The tail past `end` must not leak into the native path.
+    ut.assert_false(fs.exists(full))
+
+    // A whole-string view behaves like the original string.
+    let whole = full.view(0, full.len())
+    ut.assert_false(fs.exists(whole))
+
+    cleanup_str_view()
+}
+
+@test
+func test_view_path_parent_mkdir() {
+    cleanup_str_view()
+
+    let dst = "/tmp/kl_str_view_native/toolchain/lib/libinst_a.so"
+    let parent = fs.Path(dst).parent().to_str()
+    ut.assert(fs.mkdir(parent))
+    ut.assert(fs.is_dir(parent))
+    ut.assert(fs.is_dir(fs.Path(dst).parent()))
+    ut.assert_false(fs.exists(dst))
+
+    cleanup_str_view()
+}
+
+@test
+func test_view_write_copy_read() {
+    cleanup_str_view()
+    ut.assert(fs.mkdir("/tmp/kl_str_view_native"))
+
+    let src_full = "/tmp/kl_str_view_native/src.txtTAIL"
+    let src = src_full.view(0, "/tmp/kl_str_view_native/src.txt".len())
+    ut.assert(fs.write_str(src, "hello"))
+    ut.assert_false(fs.exists(src_full))
+    ut.assert_eq(fs.size(src), 5)
+
+    let dst_full = "/tmp/kl_str_view_native/dst.txtTAIL"
+    let dst = dst_full.view(0, "/tmp/kl_str_view_native/dst.txt".len())
+    ut.assert(fs.copy(src, dst))
+    ut.assert_false(fs.exists(dst_full))
+
+    let buf = bytes(16)
+    ut.assert_eq(fs.read_bytes(dst, buf), 5)
+    ut.assert_eq(buf.view(0, 5).to_str(), "hello")
+
+    cleanup_str_view()
+}
+
+@test
+func test_view_env_and_which() {
+    let name = "KL_STR_VIEW_ENVtail".view(0, 15)
+    let value = "valuetail".view(0, 5)
+    os.setenv(name, value)
+    ut.assert_eq(os.getenv(name)!, "value")
+    os.unsetenv(name)
+    ut.assert(os.getenv(name) == nil)
+
+    let sh = "shXX".view(0, 2)
+    ut.assert(os.which(sh) != nil)
+}
+
+@test
+func test_view_split_sep() {
+    let sep = ",x".view(0, 1)
+    let parts = "a,b,c".split(sep)
+    ut.assert_eq(parts.len(), 3)
+    ut.assert_eq(parts[1], "b")
+}
+
+@test
+func test_view_cstr_lifetime() {
+    cleanup_str_view()
+    ut.assert(fs.mkdir("/tmp/kl_str_view_native/cache"))
+
+    let full = "/tmp/kl_str_view_native/cache/f.txtTAIL"
+    let path = full.view(0, "/tmp/kl_str_view_native/cache/f.txt".len())
+
+    // Repeated native calls on the same view stay consistent.
+    ut.assert(fs.write_str(path, "one"))
+    ut.assert(fs.exists(path))
+    ut.assert_eq(fs.read_str(path), "one")
+    ut.assert(fs.write_str(path, "two"))
+    ut.assert_eq(fs.size(path), 3)
+
+    // The cached copy must survive collections while the view is alive.
+    gc.collect()
+    ut.assert_eq(fs.read_str(path), "two")
+    ut.assert_false(fs.exists(full))
+
+    // Short-lived views: their cached copies are freed with them (ASan checks).
+    for i in range(200) {
+        let p = "/tmp/kl_str_view_native/cache/g.txtTAIL".view(0, "/tmp/kl_str_view_native/cache/g.txt".len())
+        ut.assert_false(fs.exists(p))
+    }
+    gc.collect()
+
+    cleanup_str_view()
+}

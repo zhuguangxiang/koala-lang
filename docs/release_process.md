@@ -113,3 +113,17 @@ gh api repos/zhuguangxiang/koala-lang/releases/tags/v0.545.0 \
 
 - issue 镜像与发布独立，流程见 `issues/issues.summary.md` 页首「发布到 GitHub（镜像）」。
 - 发布提交之外的遗留改动（工具、文档）单独按提交规范入库，不混入 `release:` 提交。
+
+## 附录：本地开发安装（install-debug.sh / install-release.sh）
+
+两个脚本把工具链安装到 `~/.local/lib/koala-X.Y/`（稳定符号链接 `koala` 指向它）。
+**包安装由 wombat 驱动，CMake 不再安装包**：
+
+1. `cmake --build . --target install` 只安装编译器、运行时与头文件；
+2. 脚本随后用刚装好的工具链执行
+   `wombat build std && wombat install std && wombat build koala && wombat install koala`，
+   `.klc` 与 native 库落入 `lib/{std,koala}/`；
+3. 期间 `KOALA_PATH` 临时指向源码 dist，保证首次安装时 wombat 自身的 import
+   也能解析；`wombat build` 会先重建旧版本工具链产出的 dist。
+
+`wombat install` 幂等：重复运行输出 `0 installed, N up to date`，不重复拷贝。

@@ -1506,6 +1506,7 @@ static void str_free(Object *self)
 {
     StringObject *s = (StringObject *)self;
     if (s->offsets) free(s->offsets);
+    if (s->cstr) free(s->cstr);
 }
 
 /* pub class str : Sequence & Comparable { ... } */
@@ -1697,6 +1698,34 @@ int64_t kl_str_char_index(Object *s, size_t offset)
     return str_char_index((StringObject *)s, offset);
 }
 
+/*
+ * Materialize a view's text as a NUL-terminated C string, cached on the str.
+ * Called by kl_str_cstr only when the buffer does not already end with '\0'.
+ * The copy is malloc'd (like offsets, so no GC allocation here) and released
+ * by str_free. Two threads racing on the same view publish with a CAS; the
+ * loser frees its own copy and uses the winner's.
+ */
+char *kl_str_cstr_slow(Object *o)
+{
+    StringObject *s = (StringObject *)o;
+    char *cstr = __atomic_load_n(&s->cstr, __ATOMIC_ACQUIRE);
+    if (cstr) return cstr;
+
+    size_t len = STR_LEN(s);
+    char *copy = malloc(len + 1);
+    if (!copy) panic("kl_str_cstr: malloc %zu bytes failed", len + 1);
+    memcpy(copy, STR_BUF(s), len);
+    copy[len] = '\0';
+
+    char *expected = NULL;
+    if (!__atomic_compare_exchange_n(&s->cstr, &expected, copy, 0,
+                                     __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
+        free(copy);
+        return expected;
+    }
+    return copy;
+}
+
 static Object *new_nstr(char *s, size_t len, int perm)
 {
     if (len == 0) {
@@ -1720,8 +1749,18 @@ static Object *new_nstr(char *s, size_t len, int perm)
     /* the allocation may collect: x is held only here */
     kl_gc_protect(&x);
 
-    /* TEMP: one more byte for a '\0', until no C caller relies on it */
-    char *data = perm ? gc_alloc_perm_bytes((int)len + 1) : gc_alloc_bytes((int)len + 1);
+    /*
+     * Invariant: an owner str's buffer has one extra byte holding '\0' at
+     * data[size], so kl_str_cstr can hand it to C APIs with no copy. Views
+     * share this block; a view not ending on the '\0' materializes a cached
+     * copy instead (kl_str_cstr_slow).
+     */
+    char *data;
+    if (perm) {
+        data = gc_alloc_perm_bytes((int)len + 1);
+    } else {
+        data = gc_alloc_bytes((int)len + 1);
+    }
     memcpy(data, s, len);
     data[len] = '\0';
     x->data = data;

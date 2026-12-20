@@ -1,0 +1,143 @@
+// RUN: koala %s --test
+
+import "koala/wombat" as wb
+import "std/fs"
+import "std/ut"
+
+// One second in nanoseconds.
+const SECOND = 1_000_000_000
+
+// A built workspace `inst`: package `a` with a native library, so the
+// install covers both `.klc` and `.so` artifacts. `prefix` is a fake
+// toolchain root; artifacts install into `<prefix>/lib/`.
+class _Workspace {
+    let root str
+    let dist str
+    let prefix str
+
+    func __init__() {
+        let tmp = fs.make_temp_dir("wombat_install")!
+        root = tmp.cat("inst").to_str()
+        dist = fs.Path(root).cat("dist").to_str()
+        prefix = tmp.cat("toolchain").to_str()
+
+        fs.mkdir(root)
+        fs.mkdir(fs.Path(root).cat("a").to_str())
+        fs.mkdir(fs.Path(root).cat("a").cat("native").to_str())
+
+        fs.write_str(fs.Path(root).cat("__ws__.toml").to_str(),
+                     "[workspace]\nname = \"inst\"\nversion = \"0.1.0\"\n" +
+                     "packages = [\"a\"]\n")
+        fs.write_str(fs.Path(root).cat("a").cat("__pkg__.toml").to_str(),
+                     "[package]\nname = \"inst/a\"\ndependencies = []\nnatives = []\n\n" +
+                     "[native]\nname = \"inst_a\"\nsources = [\"native/a.c\"]\n")
+        fs.write_str(fs.Path(root).cat("a").cat("a.kl").to_str(),
+                     "pub func one() int { return 1 }\n")
+        fs.write_str(fs.Path(root).cat("a").cat("native").cat("a.c").to_str(),
+                     "int inst_a_one(void) { return 1; }\n")
+
+        ut.assert_eq(wb.build_all(root, "dist"), 0)
+    }
+
+    func install() int {
+        return wb.install_all(root, "dist", prefix)
+    }
+
+    func artifact(name str) str {
+        if name.ends_with(".so") {
+            return fs.Path(dist).cat(name).to_str()
+        }
+        return fs.Path(dist).cat("inst").cat(name).to_str()
+    }
+
+    func installed(name str) str {
+        if name.ends_with(".so") {
+            return fs.Path(prefix).cat("lib").cat(name).to_str()
+        }
+        return fs.Path(prefix).cat("lib").cat("inst").cat(name).to_str()
+    }
+
+    func remove() {
+        fs.remove_all(fs.Path(root).parent())
+    }
+}
+
+@test
+func test_install_copies_artifacts() {
+    let ws = _Workspace()
+    ut.assert_eq(ws.install(), 0)
+    ut.assert_true(fs.exists(ws.installed("a.klc")))
+    ut.assert_true(fs.exists(ws.installed("libinst_a.so")))
+    ws.remove()
+}
+
+@test
+func test_install_up_to_date_is_skipped() {
+    let ws = _Workspace()
+    ut.assert_eq(ws.install(), 0)
+
+    // An installed copy newer than the dist artifact is left alone.
+    let klc = ws.installed("a.klc")
+    let newer = fs.stat(klc)!.mtime_ns + SECOND
+    fs.set_times(klc, newer, newer)
+
+    ut.assert_eq(ws.install(), 0)
+    ut.assert_eq(fs.stat(klc)!.mtime_ns, newer)
+    ws.remove()
+}
+
+@test
+func test_install_older_copy_is_refreshed() {
+    let ws = _Workspace()
+    ut.assert_eq(ws.install(), 0)
+
+    let klc = ws.installed("a.klc")
+    let old = fs.stat(klc)!.mtime_ns - SECOND
+    fs.set_times(klc, old, old)
+
+    ut.assert_eq(ws.install(), 0)
+    ut.assert_true(fs.stat(klc)!.mtime_ns != old)
+    ws.remove()
+}
+
+@test
+func test_install_rejects_stale_klc() {
+    let ws = _Workspace()
+
+    // A .klc whose header cannot match the running toolchain: the whole
+    // install aborts before anything is copied.
+    let bogus = fs.Path(ws.dist).cat("inst").cat("bogus.klc").to_str()
+    fs.write_str(bogus, "junk")
+
+    ut.assert_eq(ws.install(), 1)
+    ut.assert_false(fs.exists(ws.installed("a.klc")))
+    ut.assert_false(fs.exists(ws.installed("bogus.klc")))
+    ws.remove()
+}
+
+@test
+func test_install_without_dist_fails() {
+    let ws = _Workspace()
+    fs.remove_all(ws.dist)
+    ut.assert_eq(ws.install(), 1)
+    ws.remove()
+}
+
+@test
+func test_install_single_package() {
+    let tmp = fs.make_temp_dir("wombat_install_solo")!
+    let pkg = tmp.cat("solo").to_str()
+    fs.mkdir(pkg)
+    fs.write_str(fs.Path(pkg).cat("__pkg__.toml").to_str(),
+                 "[package]\nname = \"solo\"\ndependencies = []\nnatives = []\n")
+    fs.write_str(fs.Path(pkg).cat("solo.kl").to_str(),
+                 "pub func one() int { return 1 }\n")
+
+    ut.assert_eq(wb.build_all(pkg, "dist"), 0)
+
+    let prefix = tmp.cat("toolchain").to_str()
+    ut.assert_eq(wb.install_all(pkg, "dist", prefix), 0)
+    ut.assert_true(fs.exists(fs.Path(prefix).cat("lib").cat("solo.klc").to_str()))
+
+    fs.remove_all(tmp)
+}

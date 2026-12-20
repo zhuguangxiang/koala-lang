@@ -1,0 +1,98 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+import "std/fs"
+
+/// `wombat install [dir] [-o <dist>] [--prefix <dir>]`
+///
+/// Copy the built artifacts of a workspace or single package into
+/// `<prefix>/lib/`, the library directory of the installed toolchain.
+/// An empty `prefix` means the toolchain that owns the `koala` in PATH.
+///
+/// `wombat build` must have run first: a missing dist directory is an
+/// error. Every `.klc` must carry the running toolchain's version
+/// (`same_toolchain`); a mismatch aborts before anything is copied, so a
+/// stale dist can never overwrite a good installation.
+///
+/// A file whose installed copy is not older is skipped, like cmake's
+/// LAZY install. Native `.so` files are copied the same way.
+pub func install_all(src_dir str, output_dir str, prefix str) int {
+    let src_abs = fs.Path(src_dir).absolute().to_str()
+
+    let ws = load_workspace_or_package(src_abs)
+    if ws.packages.len() == 0 { return 1 }
+
+    let dist = resolve_output(ws, output_dir)
+    if !fs.is_dir(dist) {
+        printf("wombat install: no dist directory: {}\n", dist)
+        print("  run `wombat build` first")
+        return 1
+    }
+
+    var root = prefix
+    if root.empty() {
+        let tc = toolchain_prefix()
+        if tc == nil {
+            print("wombat install: koala not found in PATH; cannot locate the toolchain")
+            return 1
+        }
+        root = tc
+    }
+    let dest = fs.Path(root).cat("lib").to_str()
+
+    print("📦 Wombat Install Started...")
+    printf("  from: {}\n", dist)
+    printf("  to:   {}\n", dest)
+    print("")
+
+    // Collect the files first and check every .klc before copying, so a
+    // stale artifact aborts the whole install instead of half of it.
+    let files = list[str]()
+    let stale = list[str]()
+    for (dir, dirs, entries) in fs.walk(dist) {
+        for f in entries {
+            let rel = f.relative_to(dist)!.to_str()
+            files.append(rel)
+            if f.ext() == "klc" && !same_toolchain(f.to_str()) {
+                stale.append(rel)
+            }
+        }
+    }
+
+    if stale.len() > 0 {
+        print("wombat install: artifacts built by a different toolchain version:")
+        for rel in stale {
+            printf("  ❌️ {}\n", rel)
+        }
+        print("  run `wombat build --force` with the current toolchain first")
+        return 1
+    }
+
+    var installed = 0
+    var skipped = 0
+    for rel in files {
+        let src = fs.Path(dist).cat(rel).to_str()
+        let dst = fs.Path(dest).cat(rel).to_str()
+
+        if up_to_date(dst, [src]) {
+            skipped += 1
+            continue
+        }
+
+        if !fs.mkdir(fs.Path(dst).parent().to_str()) {
+            printf("wombat install: cannot create directory for {}\n", dst)
+            return 1
+        }
+        if !fs.copy(src, dst) {
+            printf("wombat install: cannot copy {} -> {}\n", src, dst)
+            return 1
+        }
+        printf("📦 Installed: {}\n", rel)
+        installed += 1
+    }
+
+    printf("wombat install: {} installed, {} up to date\n", installed, skipped)
+    return 0
+}

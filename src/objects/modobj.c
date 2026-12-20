@@ -698,7 +698,7 @@ static void dump_value(TValue *val)
     } else if (is_ref(val)) {
         Object *obj = to_obj(val);
         if (IS_STR(obj)) {
-            printf("\"%s\"", STR_BUF(obj));
+            printf("\"%.*s\"", (int)STR_LEN(obj), STR_BUF(obj));
         } else {
             printf("%p", obj);
         }

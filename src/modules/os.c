@@ -1103,7 +1103,7 @@ static TValue os_run(TValue *self, TValue *args, int nargs)
         TValue *item = kl_list_get(arg_list, i);
         Object *ob = to_obj(item);
         ASSERT(IS_STR(ob));
-        char *arg = STR_BUF(ob);
+        char *arg = kl_str_cstr(ob);
         vector_push_back(&vec, &arg);
     }
 

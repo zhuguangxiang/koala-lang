@@ -92,16 +92,7 @@ pub func build_all(src_dir str, output_dir str, force = false) int {
         return 1
     }
 
-    let base = fs.Path(ws.root).cat(ws.packages[0].dir_name).to_str()
-    var out = output_dir
-    if !fs.Path(out).is_absolute() {
-        if ws.packages.len() == 1 && !fs.exists(fs.Path(ws.root).cat("__ws__.toml").to_str()) {
-            out = fs.Path(base).cat(out).to_str()
-        } else {
-            out = fs.Path(ws.root).cat(out).to_str()
-        }
-    }
-    let out_abs = fs.Path(out).absolute().to_str()
+    let out_abs = resolve_output(ws, output_dir)
 
     if fs.exists(fs.Path(ws.root).cat("__ws__.toml").to_str()) {
         printf("🏗  Building Workspace: {} (v{})\n", ws.name, ws.version)
@@ -110,6 +101,24 @@ pub func build_all(src_dir str, output_dir str, force = false) int {
     }
 
     return build_workspace(ws, out_abs, force)
+}
+
+/// The absolute output directory of `ws`: `output_dir` itself when
+/// absolute, otherwise resolved against the workspace root — or against
+/// the package directory for a single package without `__ws__.toml`.
+/// `ws.packages` must not be empty. Shared by build and install.
+func resolve_output(ws Workspace, output_dir str) str {
+    let base = fs.Path(ws.root).cat(ws.packages[0].dir_name).to_str()
+
+    var out = output_dir
+    if !fs.Path(out).is_absolute() {
+        if ws.packages.len() == 1 && !fs.exists(fs.Path(ws.root).cat("__ws__.toml").to_str()) {
+            out = fs.Path(base).cat(out).to_str()
+        } else {
+            out = fs.Path(ws.root).cat(out).to_str()
+        }
+    }
+    return fs.Path(out).absolute().to_str()
 }
 
 /// Load a workspace if `__ws__.toml` exists, or a single-package

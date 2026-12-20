@@ -88,16 +88,18 @@ static TypeObject stat_type = {
     .objsize = sizeof(StatObject),
 };
 
-/* Extract the raw C string from a `Path | str` argument: a `str` is used
-   directly; a `Path` yields the string held in its single `path` field. */
+/*
+ * Extract the C string from a `Path | str` argument: a `str` is used
+ * directly; a `Path` yields the string held in its single `path` field.
+ */
 static char *_arg_path_str(TValue *args, int nargs, int index)
 {
     ASSERT(index >= 0 && index < nargs);
     Object *o = to_obj(args + index);
-    if (IS_STR(o)) return STR_BUF(o);
+    if (IS_STR(o)) return kl_str_cstr(o);
     ASSERT(IS_TYPE(o, &path_type));
     PathObject *pobj = (PathObject *)o;
-    return STR_BUF(to_obj(&pobj->path));
+    return kl_str_cstr(to_obj(&pobj->path));
 }
 
 typedef struct _FileObject {
