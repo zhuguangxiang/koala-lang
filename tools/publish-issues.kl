@@ -1,0 +1,200 @@
+#!/usr/bin/env koala
+
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+// Mirror the open issues of issues/issues.summary.md to GitHub Issues.
+// Run from the repo root:
+//
+//   koala tools/publish-issues.kl --dry   (preview only)
+//   koala tools/publish-issues.kl         (publish unpublished entries)
+//
+// The local number is kept as a "[#N]" prefix in the GitHub title; the
+// assigned GitHub number is recorded in issues/github-mapping.md, so a
+// rerun skips everything already published.
+
+import "std/fs"
+import "std/os"
+import "std/sys"
+
+const SUMMARY = "issues/issues.summary.md"
+const MAPPING = "issues/github-mapping.md"
+const BODY_TMP = "/tmp/gh-issue-body.md"
+
+const MAPPING_HEAD = "# GitHub Issue 映射表\n\n" +
+                     "本地编号 → GitHub 编号，由 `tools/publish-issues.kl` 维护，请勿手工编辑。\n\n" +
+                     "| 本地 | GitHub |\n|---|---|\n"
+
+/// One index entry: `## <num>. <title>` of the summary page.
+class Entry {
+    var num = 0
+    var title = ""
+}
+
+/// "owner/repo" derived from the origin remote, or "" when not GitHub.
+func repo_slug() str {
+    let res = os.output("git", ["remote", "get-url", "origin"])
+    if res == nil { return "" }
+    let (code, out, _) = res
+    if code != 0 { return "" }
+
+    let url = out.strip()
+    let at = url.index("github.com")
+    if at == -1 { return "" }
+
+    var slug = url.substr(at + "github.com".len() + 1, url.len())
+    if slug.ends_with(".git") {
+        slug = slug.substr(0, slug.len() - 4)
+    }
+    return slug
+}
+
+/// Every `## <num>. <title>` entry of the summary page, in page order.
+func load_entries() list[Entry] {
+    let entries = list[Entry]()
+    let text = fs.read_str(SUMMARY, 1_000_000)
+
+    for line in text.splitlines() {
+        if !line.starts_with("## ") { continue }
+
+        let rest = line.substr(3, line.len())
+        let dot = rest.index(". ")
+        if dot == -1 { continue }
+
+        let num = rest.substr(0, dot).to_int_or(-1)
+        if num == -1 { continue }
+
+        let e = Entry()
+        e.num = num
+        e.title = rest.substr(dot + 2, rest.len())
+        entries.append(e)
+    }
+    return entries
+}
+
+/// The mapping table as text, an empty table when the file is missing.
+func load_mapping() str {
+    if !fs.exists(MAPPING) { return MAPPING_HEAD }
+    return fs.read_str(MAPPING, 1_000_000)
+}
+
+/// Local numbers already present in the mapping table.
+func published_nums(mapping str) list[int] {
+    let nums = list[int]()
+    for line in mapping.splitlines() {
+        if !line.starts_with("|") { continue }
+        let cols = line.split("|")
+        if cols.len() < 3 { continue }
+
+        let num = cols[1].strip().to_int_or(-1)
+        if num != -1 { nums.append(num) }
+    }
+    return nums
+}
+
+/// Write the GitHub body of issue `num`: the detail page without its
+/// back-to-index line, plus a mirror footer. False when the page is
+/// missing or the body cannot be written.
+func make_body(num int, slug str) bool {
+    let path = "issues/issue-" + num.to_str() + ".md"
+    if !fs.exists(path) { return false }
+
+    let buf = Buffer()
+    for line in fs.read_str(path, 1_000_000).splitlines() {
+        if line.starts_with("← 返回") { continue }
+        buf.write_str(line)
+        buf.write_str("\n")
+    }
+
+    buf.write_str("\n---\n\n")
+    buf.write_str("> 镜像自仓库 [`" + path + "`](https://github.com/" + slug +
+                  "/blob/HEAD/" + path + ")，标题中的 `[#" + num.to_str() +
+                  "]` 为本地编号；本地 `issues/` 为准，请勿直接在 GitHub 上编辑。\n")
+    return fs.write_str(BODY_TMP, buf.to_str())
+}
+
+/// Create the GitHub issue; returns its number, or -1 on failure.
+func create_issue(title str) int {
+    let res = os.output("gh", ["issue", "create", "--title", title,
+                               "--body-file", BODY_TMP])
+    if res == nil { return -1 }
+    let (code, out, err) = res
+    if code != 0 {
+        printf("❌ gh issue create failed: {}\n", err.strip())
+        return -1
+    }
+
+    // The last stdout line is the issue URL.
+    let lines = out.strip().splitlines()
+    let url = lines[lines.len() - 1]
+    let parts = url.split("/")
+    return parts[parts.len() - 1].to_int_or(-1)
+}
+
+pub func main() {
+    var dry = false
+    for arg in sys.args()[1:] {
+        if arg == "--dry" { dry = true }
+    }
+
+    let slug = repo_slug()
+    if slug.empty() {
+        print("publish-issues: cannot derive owner/repo from the origin remote")
+        sys.exit(1)
+    }
+
+    let entries = load_entries()
+    var mapping = load_mapping()
+    let done = published_nums(mapping)
+
+    var published = 0
+    let failed = list[int]()
+
+    for e in entries {
+        if e.num in done { continue }
+
+        let title = "[#" + e.num.to_str() + "] " + e.title
+        if dry {
+            printf("would publish: {}\n", title)
+            published += 1
+            continue
+        }
+
+        if !make_body(e.num, slug) {
+            printf("❌ missing detail page for #{}\n", e.num)
+            failed.append(e.num)
+            continue
+        }
+
+        let gh_num = create_issue(title)
+        if gh_num == -1 {
+            failed.append(e.num)
+            continue
+        }
+
+        // A hand-seeded table may lack the final newline; keep rows apart.
+        if !mapping.ends_with("\n") { mapping = mapping + "\n" }
+        mapping = mapping + "| " + e.num.to_str() + " | " + gh_num.to_str() + " |\n"
+        fs.write_str(MAPPING, mapping)
+        printf("✅ #{} -> {}\n", e.num, gh_num)
+        published += 1
+
+        // Stay under GitHub's secondary rate limit for content creation.
+        os.system("sleep 2")
+    }
+
+    if dry {
+        printf("dry run: {} issue(s) would be published\n", published)
+        return
+    }
+
+    printf("publish-issues: {} published, {} failed\n", published, failed.len())
+    if failed.len() != 0 {
+        for num in failed {
+            printf("  ❌ local #{}\n", num)
+        }
+        sys.exit(1)
+    }
+}
