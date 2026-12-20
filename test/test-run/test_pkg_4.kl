@@ -19,7 +19,12 @@ func main() {
     let an z.Animal = Foo()
     z.test_pkg_foo(an)
     print(an.swim("Dolphin", 5))
+
+    // issue-157: a str view must not leak the parent's tail through %s
+    let s = "abcdef"
+    print(an.swim(s[1:3], 3))
 }
 
 // CHECK: Eagle 3
 // CHECK: <Dolphin is swimming, age 5>
+// CHECK: <bc is swimming, age 3>

@@ -30,10 +30,15 @@ TValue foo_swim_func(TValue *self, TValue *args, int nargs)
     ASSERT(kl_typeof(name) == &str_type);
     ASSERT(kl_typeof(age) == &int64_type);
 
-    char *_name = STR_BUF(to_obj(name));
+    Object *_name = to_obj(name);
     int _age = to_int64(age);
 
-    Object *s = kl_new_fmt_str("<%s is swimming, age %d>", _name, _age);
+    /*
+     * %.*s with STR_LEN: a str view shares the parent's buffer and has no
+     * '\0' of its own, so %s would read past the view into the parent.
+     */
+    Object *s = kl_new_fmt_str("<%.*s is swimming, age %d>", (int)STR_LEN(_name), STR_BUF(_name),
+                               _age);
     return obj_value(s);
 }
 
