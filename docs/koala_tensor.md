@@ -467,7 +467,7 @@ M0 示例 `err = x*w + b - y; w -= lr*(err*x).mean(); b -= lr*err.mean()`：eage
 
 **步骤**：
 
-1. 在 `issues/` 中登记一个总 issue，叫"Tensor V0 语言能力 spike"，编号从 `issues.summary.md` 页首的下一个可用编号开始，把上表作为 checkbox 清单。
+1. 在 `issues/` 中登记一个总 issue，叫"Tensor V0 语言能力 spike"，按 `issues.summary.md` 页首新规取 GitHub 编号（先 `gh issue create` 占号，详情页 `issue-gh-<N>.md`），把上表作为 checkbox 清单。
 2. 每项写一个十几行的玩具 `.kl` 文件，用 `koala` 运行验证，结论写进该 issue 的详情页。
 3. 有不可行项时，按退路修订本文对应章节，并在 §14 中记录。
 
