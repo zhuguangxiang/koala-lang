@@ -11,7 +11,8 @@
 > 168（debug 剖面保留命名局部：const-copy-prop 不转发 let 使用、isel 不把
 > 单使用命名局部钉进调用槽）。存量差异见 issues/issue-165、166（暂不处理）。
 > 结论先行：**不做 gdb 集成，也不做 JIT 调试**（`--debug` 强制解释器）；
-> `koala --debug` 提供内建 pdb 风格源码级调试器。
+> `koala --debug` 提供内建源码级调试器：pdb 风格命令，Delve 风格停下点
+> 显示 `> func() file:line`（函数名还原 `Class.method` 自然写法，gh-135）。
 > 编译侧 **opt 保留**，仅把寄存器分配换成「不复用槽位」的 simple RA，
 > 配合 `.klc` 局部名表，让命名局部可以按名查看。
 
@@ -256,6 +257,7 @@ v1 用一把全局调试互斥锁：停下的 G 拥有提示符，其他 G 到�
 | `s` / `n` / `finish` | 步入 / 步过 / 运行到当前帧返回 |
 | `bt` / `frame N` / `up` / `down` | koala 调用栈与帧切换 |
 | `p <名字>` / `p r<i>` / `p <global>` | 打印局部（名表）/寄存器/全局值 |
+| `p <obj>.<field>[.<field>...]` | 沿字段链取值（运行时类型成员表，见 §5.6） |
 | `l` | 列出当前行附近源码 |
 | `q` | 退出 |
 
@@ -278,6 +280,14 @@ opt 照开 + 不复用 RA，得到的是「**-O2 -g**」级体验：
    只有以 `--debug` 编译的用户代码获得完整语义。
 5. 关 inline/fusion/tail-call 后帧 1:1、行粒度干净，但 debug 模式
    性能低于正常模式——调试场景可接受。
+6. **字段查看**（issue-gh-138）：`p obj.field[.field...]` 沿字段链取值。
+   基名按局部/全局解析，随后每一级经运行时类型成员表
+   （`TypeObject.members` 名字 → `FieldObject.index` → 实例 `fields[index]`）
+   读取——用的是运行时元数据而非调试信息，故 opt 之后仍可用。方法体内
+   裸名若不是局部/全局，回退到 `self.<名字>`（与语言隐式 self 访问一致），
+   显示为 `self.x = ...` 以区别于局部；优先级 局部 > 全局 > self 字段。
+   报错细化：缺字段报 `no field 'z' on Point`，基名非对象报
+   `'n' is not an object`，仅真正的裸名缺失才提示 `(optimized away?)`。
 
 ## 6. 受影响文件
 

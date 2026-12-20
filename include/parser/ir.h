@@ -882,10 +882,10 @@ KlrValue *klr_build_local_var(KlrBuilder *bldr, TypeSpec *ts, char *name);
 KlrValue *klr_build_get_global(KlrBuilder *bldr, KlrValue *global);
 
 /* IR: set_global %global, %src */
-void klr_build_set_global(KlrBuilder *bldr, KlrValue *global, KlrValue *val);
+KlrValue *klr_build_set_global(KlrBuilder *bldr, KlrValue *global, KlrValue *val);
 
 /* IR: move %dst, %src */
-void klr_build_move(KlrBuilder *bldr, KlrValue *var, KlrValue *val);
+KlrValue *klr_build_move(KlrBuilder *bldr, KlrValue *var, KlrValue *val);
 
 KlrValue *klr_build_binary(KlrBuilder *bldr, KlrValue *lhs, KlrValue *rhs, OpCode op, char *name,
                            const char *op_name);
@@ -1212,7 +1212,7 @@ KlrValue *klr_build_set_field(KlrBuilder *bldr, KlrValue *obj, KlrValue *field, 
 
 KlrValue *klr_build_seq_get(KlrBuilder *bldr, KlrValue *obj, KlrValue *index, TypeSpec *ts,
                             char *name);
-void klr_build_seq_set(KlrBuilder *bldr, KlrValue *obj, KlrValue *index, KlrValue *val);
+KlrValue *klr_build_seq_set(KlrBuilder *bldr, KlrValue *obj, KlrValue *index, KlrValue *val);
 
 KlrValue *klr_build_len(KlrBuilder *bldr, KlrValue *obj, char *name);
 KlrValue *klr_build_hash(KlrBuilder *bldr, KlrValue *obj, char *name);
@@ -1220,7 +1220,7 @@ KlrValue *klr_build_fmt(KlrBuilder *bldr, KlrValue *obj, KlrValue *fmt);
 KlrValue *klr_build_str(KlrBuilder *bldr, KlrValue *obj, char *name);
 KlrValue *klr_build_slice_get(KlrBuilder *bldr, KlrValue *obj, KlrValue *index, TypeSpec *ts,
                               char *name);
-void klr_build_slice_set(KlrBuilder *bldr, KlrValue *obj, KlrValue *index, KlrValue *val);
+KlrValue *klr_build_slice_set(KlrBuilder *bldr, KlrValue *obj, KlrValue *index, KlrValue *val);
 KlrValue *klr_build_is(KlrBuilder *bldr, KlrValue *val, KlrValue *kls, TypeSpec *ts, char *name);
 KlrValue *klr_build_as(KlrBuilder *bldr, KlrValue *val, KlrValue *kls, TypeSpec *ts, char *name);
 KlrValue *klr_build_contains(KlrBuilder *bldr, KlrValue *obj, KlrValue *val, char *name);

@@ -1,0 +1,61 @@
+// RUN: printf 'b Point.__init__\nc\nn\nn\np x\np self.x\np self.y\np self.z\np _x\nc\n' | koala --debug %s | filecheck %s --check-prefix=INIT
+// RUN: printf 'n\np p.x\np p.y\np p.inner.x\np p.z\np n.x\np p.inner.z\nc\n' | koala --debug %s | filecheck %s --check-prefix=MAIN
+// RUN: printf 'b Point.touch\nc\np x\np self.x\nc\n' | koala --debug %s | filecheck %s --check-prefix=SHADOW
+
+// Debugger field inspection (issue-gh-138). p obj.field[.field...] reads fields
+// through the runtime type member table (A); a bare name that is not a
+// local/global falls back to self.<name> inside a method, labelled self.<name>
+// (B); a missing field / non-object base reports a precise error rather than
+// "optimized away?" (C). A local shadows a same-named self field.
+
+class Inner {
+    var x int
+    func __init__(x int) { self.x = x }
+}
+
+class Point {
+    var x int
+    var y int
+    var inner Inner
+    func __init__(_x int, _y int) {
+        x = _x
+        y = _y
+        self.inner = Inner(_x + 10)
+    }
+    func touch() int {
+        let x = 99
+        return x + self.x
+    }
+}
+
+func main() {
+    let p = Point(1, 2)
+    let n = 5
+    print(p.x + p.y + p.touch() + n)
+}
+
+// inside __init__ after x/y assigned: bare x falls back to self.x (B),
+// self.x / self.y read fields (A), self.z is a missing field (C), _x is the
+// parameter (a real local, no fallback)
+// INIT: self.x = 1
+// INIT: 1
+// INIT: 2
+// INIT: no field 'z' on Point
+// INIT: 1
+// INIT: 108
+
+// in main with p fully built: single fields, a two-level chain p.inner.x,
+// missing fields on Point and Inner, and a non-object base n (C)
+// MAIN: 1
+// MAIN: 2
+// MAIN: 11
+// MAIN: no field 'z' on Point
+// MAIN: 'n' is not an object
+// MAIN: no field 'z' on Inner
+// MAIN: 108
+
+// inside touch the local x (99) shadows the field self.x (1): p x reads the
+// local, p self.x reads the field
+// SHADOW: 99
+// SHADOW: 1
+// SHADOW: 108

@@ -11,11 +11,11 @@ func main() {
 }
 
 // the debugger stops at main's first statement, before it runs
-// CHECK: > {{.*}}test_debug_skeleton.kl(9)main()
+// CHECK: > main() {{.*}}test_debug_skeleton.kl:9
 // CHECK: let b = helper(3)
 // 'l' lists the source with a -> marker on the current line
 // CHECK: 9 ->
 // 'bt' shows the koala call stack, frame #0 is the stopped one
-// CHECK: #0 {{.*}}test_debug_skeleton.kl(9)main()
+// CHECK: #0 main() {{.*}}test_debug_skeleton.kl:9
 // 'c' continues: the program runs to completion with correct output
 // CHECK: 4

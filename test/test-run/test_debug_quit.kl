@@ -5,6 +5,6 @@ func main() {
 }
 
 // 'q' quits before the first statement runs: the program prints nothing
-// CHECK: > {{.*}}test_debug_quit.kl(4)main()
+// CHECK: > main() {{.*}}test_debug_quit.kl:4
 // CHECK: (kldb)
 // CHECK-NOT: never

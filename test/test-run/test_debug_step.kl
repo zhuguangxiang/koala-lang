@@ -24,30 +24,30 @@ func main() {
     print(b)
 }
 
-// STEP: > {{.*}}test_debug_step.kl(22)main()
-// STEP: > {{.*}}test_debug_step.kl(17)helper()
-// STEP: #0 {{.*}}test_debug_step.kl(17)helper()
-// STEP: #1 {{.*}}test_debug_step.kl(22)main()
-// STEP: > {{.*}}test_debug_step.kl(18)helper()
-// STEP: #0 {{.*}}test_debug_step.kl(18)helper()
-// STEP: #1 {{.*}}test_debug_step.kl(22)main()
+// STEP: > main() {{.*}}test_debug_step.kl:22
+// STEP: > helper() {{.*}}test_debug_step.kl:17
+// STEP: #0 helper() {{.*}}test_debug_step.kl:17
+// STEP: #1 main() {{.*}}test_debug_step.kl:22
+// STEP: > helper() {{.*}}test_debug_step.kl:18
+// STEP: #0 helper() {{.*}}test_debug_step.kl:18
+// STEP: #1 main() {{.*}}test_debug_step.kl:22
 // STEP: 5
 
-// NEXT: > {{.*}}test_debug_step.kl(22)main()
-// NEXT: > {{.*}}test_debug_step.kl(23)main()
-// NEXT: #0 {{.*}}test_debug_step.kl(23)main()
+// NEXT: > main() {{.*}}test_debug_step.kl:22
+// NEXT: > main() {{.*}}test_debug_step.kl:23
+// NEXT: #0 main() {{.*}}test_debug_step.kl:23
 // NEXT-NOT: #1
 // NEXT: 5
 
-// FINISH: > {{.*}}test_debug_step.kl(17)helper()
-// FINISH: > {{.*}}test_debug_step.kl(22)main()
-// FINISH: #0 {{.*}}test_debug_step.kl(22)main()
+// FINISH: > helper() {{.*}}test_debug_step.kl:17
+// FINISH: > main() {{.*}}test_debug_step.kl:22
+// FINISH: #0 main() {{.*}}test_debug_step.kl:22
 // FINISH: 5
 
-// RET: > {{.*}}test_debug_step.kl(17)helper()
-// RET: > {{.*}}test_debug_step.kl(18)helper()
-// RET: #0 {{.*}}test_debug_step.kl(18)helper()
-// RET: #1 {{.*}}test_debug_step.kl(22)main()
+// RET: > helper() {{.*}}test_debug_step.kl:17
+// RET: > helper() {{.*}}test_debug_step.kl:18
+// RET: #0 helper() {{.*}}test_debug_step.kl:18
+// RET: #1 main() {{.*}}test_debug_step.kl:22
 // RET: 5
 
 // BOTTOM: cannot finish: bottom frame

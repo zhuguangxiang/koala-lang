@@ -21,6 +21,17 @@ extern "C" {
 
 #define SET_IR_LOC(v, e) klr_set_loc(v, ps->filename, (e)->loc)
 
+/*
+ * Statement-level loc: a debugger stop point, attached only under -g.
+ * Without -g the lineinfo keeps the source-expression density used by
+ * exception tracebacks (issue-167 / issue-174).
+ */
+static void klr_set_dbginfo(ParserState *ps, KlrValue *val, Loc loc)
+{
+    if (!debug_info_enabled()) return;
+    klr_set_loc(val, ps->filename, loc);
+}
+
 // the module being generated: klr_lower_type() needs its symbol table to look up the generic
 // instances
 static ParserModule *gen_pm;
@@ -391,9 +402,7 @@ static void emit_ir_lambda(ParserState *ps, Expr *exp)
             KlrBuilder bldr;
             klr_builder_end(&bldr, scope->bb);
             KlrValue *ret_insn = klr_build_ret_void(&bldr);
-            if (debug_info_enabled()) {
-                klr_set_loc(ret_insn, ps->filename, lambda->body->loc);
-            }
+            klr_set_dbginfo(ps, ret_insn, lambda->body->loc);
         } else {
             build_return(ps, lambda->body->ir_val, lambda->body->loc);
         }
@@ -2956,7 +2965,10 @@ static void emit_ir_fields(ParserState *ps, ParserScope *scope, Vector *fields)
             KlrValue *_val = _build_obj_intf_upcast(ps, e->ir_val, var_sym->ts, "");
             if (!_val) _val = e->ir_val;
             klr_builder_end(&bldr, scope->bb);
-            klr_build_set_field(&bldr, self, var_sym->ir_val, _val);
+            KlrValue *store = klr_build_set_field(&bldr, self, var_sym->ir_val, _val);
+
+            // the field-default line is a debugger stop point (-g only, issue-174)
+            klr_set_dbginfo(ps, store, s->loc);
         }
     }
 }
@@ -2993,9 +3005,7 @@ static void build_return(ParserState *ps, KlrValue *exp_val, Loc loc)
 
     // the return line is a debugger stop point, emitted only under -g; without
     // it the lineinfo keeps the source-expression density used by tracebacks
-    if (debug_info_enabled()) {
-        klr_set_loc(ret_insn, ps->filename, loc);
-    }
+    klr_set_dbginfo(ps, ret_insn, loc);
 }
 
 /* A call of std/builtin's panic() or unreachable(): it never returns. */
@@ -3236,9 +3246,7 @@ static void emit_ir_return(ParserState *ps, Stmt *stmt)
         KlrBuilder bldr;
         klr_builder_end(&bldr, ps->scope->bb);
         KlrValue *ret_insn = klr_build_ret_void(&bldr);
-        if (debug_info_enabled()) {
-            klr_set_loc(ret_insn, ps->filename, stmt->loc);
-        }
+        klr_set_dbginfo(ps, ret_insn, stmt->loc);
         return;
     }
 
@@ -4119,11 +4127,9 @@ static void set_loop_ctrl_loc(ParserState *ps, KlrBasicBlock *bb, Loc loc)
 {
     // debug-only (-g): without it the lineinfo keeps the source-expression
     // density used by exception tracebacks, not debugger stop points
-    if (!debug_info_enabled()) return;
-
     KlrInsn *insn;
     insn_foreach(insn, bb) {
-        klr_set_loc((KlrValue *)insn, ps->filename, loc);
+        klr_set_dbginfo(ps, (KlrValue *)insn, loc);
     }
 }
 
@@ -4420,7 +4426,7 @@ static void emit_ir_block(ParserState *ps, Stmt *stmt)
     ps->scope->bb = last;
 }
 
-static void emit_ir_simple_assignment(ParserState *ps, Expr *lhs, Expr *rhs)
+static void emit_ir_simple_assignment(ParserState *ps, Expr *lhs, Expr *rhs, Loc loc)
 {
     // a class value assigned to a trait-typed target is made an interface value first
     // (an index store's own type is the index's, the value type is kept apart)
@@ -4432,33 +4438,44 @@ static void emit_ir_simple_assignment(ParserState *ps, Expr *lhs, Expr *rhs)
 
     KlrBuilder bldr;
     klr_builder_end(&bldr, ps->scope->bb);
+    KlrValue *store = NULL;
     KlrValue *val = lhs->ir_val;
     if (val->kind == KLR_VALUE_GLOBAL) {
-        klr_build_set_global(&bldr, val, rhs_val);
+        store = klr_build_set_global(&bldr, val, rhs_val);
     } else if (val->kind == KLR_VALUE_EXT_GLOBAL) {
-        klr_build_set_global(&bldr, val, rhs_val);
+        store = klr_build_set_global(&bldr, val, rhs_val);
     } else if (val->kind == KLR_VALUE_FIELD) {
         if (lhs->kind == EXPR_DOT_KIND) {
             Expr *obj = ((DotExpr *)lhs)->lhs;
             Symbol *sym = obj->sym;
-            klr_build_set_field(&bldr, obj->ir_val, val, rhs_val);
+            store = klr_build_set_field(&bldr, obj->ir_val, val, rhs_val);
         } else if (lhs->kind == EXPR_ID_KIND) {
             KlrValue *self = METHOD_SELF;
-            klr_build_set_field(&bldr, self, val, rhs_val);
+            store = klr_build_set_field(&bldr, self, val, rhs_val);
         } else {
             UNREACHABLE();
         }
     } else if (val->kind == KLR_VALUE_INDEX) {
         KlrIndexInfo *index_info = (KlrIndexInfo *)val;
         if (index_info->which == KLR_SEQ_SET) {
-            klr_build_seq_set(&bldr, index_info->obj, index_info->index, rhs_val);
+            store = klr_build_seq_set(&bldr, index_info->obj, index_info->index, rhs_val);
         } else if (index_info->which == KLR_SLICE_SET) {
-            klr_build_slice_set(&bldr, index_info->obj, index_info->index, rhs_val);
+            store = klr_build_slice_set(&bldr, index_info->obj, index_info->index, rhs_val);
         } else {
             UNREACHABLE();
         }
     } else {
-        klr_build_move(&bldr, val, rhs_val);
+        store = klr_build_move(&bldr, val, rhs_val);
+    }
+
+    /*
+     * the assignment line is a debugger stop point, emitted only under -g.
+     * A store whose RHS emits no insn of its own (`x = param`, `b = a`)
+     * otherwise carries no loc at all, leaving e.g. an __init__ body of
+     * plain field stores without any lineinfo (issue-174).
+     */
+    if (store) {
+        klr_set_dbginfo(ps, store, loc);
     }
 }
 
@@ -4485,26 +4502,32 @@ static void emit_ir_inplace_assignment(ParserState *ps, AssignStmt *s)
 
     KlrBuilder bldr;
     klr_builder_end(&bldr, ps->scope->bb);
+    KlrValue *store = NULL;
     KlrValue *var = lhs->ir_val;
     if (lhs->kind == EXPR_DOT_KIND) {
         DotExpr *dot = (DotExpr *)lhs;
         KlrValue *obj = lhs->arg;
         KlrValue *field = get_field_ir_value(dot->lhs->ts, dot->id.name);
-        klr_build_set_field(&bldr, obj, field, val);
+        store = klr_build_set_field(&bldr, obj, field, val);
     } else if (lhs->sym && lhs->sym->kind == SYM_VAR) {
         VarSymbol *var_sym = (VarSymbol *)lhs->sym;
         if (var_sym->scope == VAR_SCOPE_FIELD) {
             KlrValue *obj = lhs->arg;
-            klr_build_set_field(&bldr, obj, var_sym->ir_val, val);
+            store = klr_build_set_field(&bldr, obj, var_sym->ir_val, val);
         } else if (var_sym->scope == VAR_SCOPE_GLOBAL) {
-            klr_build_set_global(&bldr, lhs->arg, val);
+            store = klr_build_set_global(&bldr, lhs->arg, val);
         } else {
-            klr_build_move(&bldr, var, val);
+            store = klr_build_move(&bldr, var, val);
         }
     } else if (var->kind == KLR_VALUE_GLOBAL || var->kind == KLR_VALUE_EXT_GLOBAL) {
-        klr_build_set_global(&bldr, var, val);
+        store = klr_build_set_global(&bldr, var, val);
     } else {
-        klr_build_move(&bldr, var, val);
+        store = klr_build_move(&bldr, var, val);
+    }
+
+    // the inplace-assignment line is a debugger stop point (-g only, issue-174)
+    if (store) {
+        klr_set_dbginfo(ps, store, s->loc);
     }
 }
 
@@ -4521,7 +4544,7 @@ static void emit_ir_assignment(ParserState *ps, Stmt *stmt)
         lhs->ctx = EXPR_CTX_STORE;
         emit_ir_visit_expr(ps, lhs);
         if (!lhs->ir_val || !rhs->ir_val) return;
-        emit_ir_simple_assignment(ps, lhs, rhs);
+        emit_ir_simple_assignment(ps, lhs, rhs, stmt->loc);
     } else {
         if (!s->bin_exp) {
             rhs->ctx = EXPR_CTX_LOAD;
@@ -4536,17 +4559,23 @@ static void emit_ir_assignment(ParserState *ps, Stmt *stmt)
 
 // (a, b) = t: store 'val' into the target, a variable only (local, global or
 // a field through 'self')
-static void build_tuple_target_store(ParserState *ps, Expr *target, KlrValue *val)
+static void build_tuple_target_store(ParserState *ps, Expr *target, KlrValue *val, Loc loc)
 {
     KlrBuilder bldr;
     klr_builder_end(&bldr, ps->scope->bb);
+    KlrValue *store = NULL;
     KlrValue *var = target->ir_val;
     if (var->kind == KLR_VALUE_GLOBAL || var->kind == KLR_VALUE_EXT_GLOBAL) {
-        klr_build_set_global(&bldr, var, val);
+        store = klr_build_set_global(&bldr, var, val);
     } else if (var->kind == KLR_VALUE_FIELD) {
-        klr_build_set_field(&bldr, METHOD_SELF, var, val);
+        store = klr_build_set_field(&bldr, METHOD_SELF, var, val);
     } else {
-        klr_build_move(&bldr, var, val);
+        store = klr_build_move(&bldr, var, val);
+    }
+
+    // the tuple-assignment line is a debugger stop point (-g only, issue-174)
+    if (store) {
+        klr_set_dbginfo(ps, store, loc);
     }
 }
 
@@ -4587,7 +4616,7 @@ static void emit_ir_tuple_assign_literal(ParserState *ps, TupleAssignStmt *s)
         target->ctx = EXPR_CTX_STORE;
         emit_ir_visit_expr(ps, target);
         if (!target->ir_val) return;
-        build_tuple_target_store(ps, target, val);
+        build_tuple_target_store(ps, target, val, s->loc);
     }
 }
 
@@ -4628,7 +4657,7 @@ static void emit_ir_tuple_assign(ParserState *ps, Stmt *stmt)
         target->ctx = EXPR_CTX_STORE;
         emit_ir_visit_expr(ps, target);
         if (!target->ir_val) return;
-        build_tuple_target_store(ps, target, _val);
+        build_tuple_target_store(ps, target, _val, stmt->loc);
     }
 }
 

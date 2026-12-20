@@ -14,7 +14,7 @@ func main() {
 // An overlong source line (> 511 chars) arrives in chunks; 'l' must drain
 // the rest of it so the following lines keep their real line numbers and
 // the -> marker stays on the stopped line.
-// CHECK: > {{.*}}test_debug_long_line.kl(8)main()
+// CHECK: > main() {{.*}}test_debug_long_line.kl:8
 // CHECK: 8 -> let x = get()
 // CHECK: 10 {{.*}}let y = x + 1
 // CHECK: 11 {{.*}}print(y)

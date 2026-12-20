@@ -3,14 +3,14 @@
  * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
  */
 
+#include "debug.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "debug.h"
+#include "abstract.h"
 #include "excobj.h"
 #include "modobj.h"
-#include "abstract.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -184,12 +184,36 @@ static CodeObject *dbg_code_at_pc(ModuleObject *m, uint32_t pc)
         if (!IS_CODE(funcs[i])) continue;
 
         CodeObject *co = (CodeObject *)funcs[i];
-        if (pc < (uint32_t)co->start_pc || pc >= (uint32_t)co->start_pc + (uint32_t)co->num_insns) continue;
+        if (pc < (uint32_t)co->start_pc || pc >= (uint32_t)co->start_pc + (uint32_t)co->num_insns)
+            continue;
 
         if (!best || co->num_insns < best->num_insns) best = co;
     }
 
     return best;
+}
+
+/*
+ * the display form of a function name: the mangled 'Class$method' reads
+ * as the natural 'Class.method', the same form the 'b' command accepts.
+ * '$' and '.' are both one byte, so the copy keeps the length; an
+ * overlong name is truncated to the buffer.
+ */
+static const char *dbg_func_display(const char *name, char *buf, size_t size)
+{
+    size_t n = strlen(name);
+    if (n >= size) n = size - 1;
+
+    for (size_t i = 0; i < n; i++) {
+        if (name[i] == '$') {
+            buf[i] = '.';
+        } else {
+            buf[i] = name[i];
+        }
+    }
+    buf[n] = '\0';
+
+    return buf;
 }
 
 /* register a breakpoint at pc (already resolved); one record per pc */
@@ -204,8 +228,9 @@ static void dbg_add_bp(ModuleObject *m, uint32_t pc)
     int n = vector_size(&dbg.bps);
     for (int i = 0; i < n; i++) {
         if (bps[i].module == (Object *)m && bps[i].pc == pc) {
+            char namebuf[512];
             printf("breakpoint %d already at %s:%u in %s()\n", bps[i].num, bps[i].filename,
-                   bps[i].lineno, bps[i].funcname);
+                   bps[i].lineno, dbg_func_display(bps[i].funcname, namebuf, sizeof(namebuf)));
             return;
         }
     }
@@ -216,7 +241,18 @@ static void dbg_add_bp(ModuleObject *m, uint32_t pc)
     bp.pc = pc;
     bp.hits = 0;
 
+    CodeObject *co = dbg_code_at_pc(m, pc);
+
+    /*
+     * a pc whose function carries no lineinfo of its own (dbg_first_stmt_pc
+     * fell back to the entry pc) must not borrow the previous function's
+     * line: only trust a lineinfo inside the owning code object
+     */
     LineInfo *li = find_lineinfo(&m->lineinfos, pc);
+    if (li && co && (int)li->pc < co->start_pc) {
+        li = NULL;
+    }
+
     if (li) {
         bp.filename = li->filename;
         bp.lineno = li->lineno;
@@ -225,7 +261,6 @@ static void dbg_add_bp(ModuleObject *m, uint32_t pc)
         bp.lineno = 0;
     }
 
-    CodeObject *co = dbg_code_at_pc(m, pc);
     if (co) {
         bp.funcname = co->name;
     } else {
@@ -233,7 +268,10 @@ static void dbg_add_bp(ModuleObject *m, uint32_t pc)
     }
 
     vector_push_back(&dbg.bps, &bp);
-    printf("breakpoint %d at %s:%u in %s()\n", bp.num, bp.filename, bp.lineno, bp.funcname);
+
+    char namebuf[512];
+    printf("breakpoint %d at %s:%u in %s()\n", bp.num, bp.filename, bp.lineno,
+           dbg_func_display(bp.funcname, namebuf, sizeof(namebuf)));
 }
 
 /* the breakpoint record at (m, pc), NULL when none; called under dbg.lock */
@@ -310,7 +348,7 @@ static void dbg_step_begin(KoalaState *ks, CallFrame *cf, int mode)
 
     DbgStepReq *req = dbg_step_req(ks);
     if (!req) {
-        DbgStepReq fresh = {.ks = ks};
+        DbgStepReq fresh = { .ks = ks };
         vector_push_back(&dbg.steps, &fresh);
         /* push_back may reallocate: look the entry up again */
         req = dbg_step_req(ks);
@@ -360,18 +398,36 @@ static int dbg_step_check(KoalaState *ks, CallFrame *cf)
     return 0;
 }
 
-/* print "> file(line)func()" and the trimmed source line, pdb style */
-static void dbg_print_location(CallFrame *cf)
+/*
+ * the lineinfo of a frame's pc, NULL when the pc has none of its own:
+ * a module-wide find_lineinfo would borrow the previous function's last
+ * line for a prologue or a function whose body carries no lineinfo
+ */
+static LineInfo *dbg_frame_lineinfo(CallFrame *cf)
 {
     ModuleObject *m = (ModuleObject *)cf->module;
-    CodeObject *co = cf->code;
     LineInfo *li = find_lineinfo(&m->lineinfos, cf->pc);
+    if (li && (int)li->pc < cf->code->start_pc) return NULL;
+    return li;
+}
+
+/*
+ * print "> func() file:line" and the trimmed source line, Delve style:
+ * the function name reads first and file:line matches the compiler's
+ * diagnostic convention (clickable in terminals/editors)
+ */
+static void dbg_print_location(CallFrame *cf)
+{
+    CodeObject *co = cf->code;
+    LineInfo *li = dbg_frame_lineinfo(cf);
+    char namebuf[512];
+    const char *name = dbg_func_display(co->name, namebuf, sizeof(namebuf));
 
     if (li) {
-        printf("> %s(%d)%s()\n", li->filename, li->lineno, co->name);
+        printf("> %s() %s:%d\n", name, li->filename, li->lineno);
         print_source_line(li->filename, li->lineno);
     } else {
-        printf("> %s()\n", co->name);
+        printf("> %s()\n", name);
     }
 }
 
@@ -433,14 +489,15 @@ static void dbg_backtrace(KoalaState *ks)
 {
     int n = 0;
     for (CallFrame *cf = ks->cf; cf; cf = cf->back) {
-        ModuleObject *m = (ModuleObject *)cf->module;
         CodeObject *co = cf->code;
-        LineInfo *li = find_lineinfo(&m->lineinfos, cf->pc);
+        LineInfo *li = dbg_frame_lineinfo(cf);
+        char namebuf[512];
+        const char *name = dbg_func_display(co->name, namebuf, sizeof(namebuf));
 
         if (li) {
-            printf("  #%d %s(%d)%s()\n", n, li->filename, li->lineno, co->name);
+            printf("  #%d %s() %s:%d\n", n, name, li->filename, li->lineno);
         } else {
-            printf("  #%d %s()\n", n, co->name);
+            printf("  #%d %s()\n", n, name);
         }
         n++;
     }
@@ -560,8 +617,7 @@ static int dbg_mod_query_visit(Object *m, void *ud)
         return 1;
     }
 
-    if (plen > q->len && path[plen - q->len - 1] == '/' &&
-        !strcmp(path + plen - q->len, q->name)) {
+    if (plen > q->len && path[plen - q->len - 1] == '/' && !strcmp(path + plen - q->len, q->name)) {
         if (q->print) {
             printf("  %s\n", path);
             return 0;
@@ -611,8 +667,9 @@ static void dbg_cmd_b(CallFrame *cf, const char *arg)
         Breakpoint *bps = VECTOR_ITEMS(&dbg.bps, Breakpoint);
         int n = vector_size(&dbg.bps);
         for (int i = 0; i < n; i++) {
+            char namebuf[512];
             printf("  %d  %s:%u in %s()", bps[i].num, bps[i].filename, bps[i].lineno,
-                   bps[i].funcname);
+                   dbg_func_display(bps[i].funcname, namebuf, sizeof(namebuf)));
             if (bps[i].hits > 0) printf("  (hit %d times)", bps[i].hits);
             printf("\n");
         }
@@ -831,28 +888,18 @@ static void dbg_print_value(KoalaState *ks, CallFrame *cf, TValue *val)
 }
 
 /*
- * 'p <name>': a named local of the selected frame (debug name table), else a
- * global visible in its module (own or imported); 'p r<i>': a raw register
- * slot. A name in neither table was eliminated by opt (or never existed):
- * report it, never show a wrong value (docs/koala_debug.md §5).
+ * Resolve a base name to its value slot in the selected frame: a raw register
+ * r<i>, a named local (debug name table), or a global visible in the frame's
+ * module (own or imported). Returns NULL when the name is in neither table
+ * (eliminated by opt, or never existed).
  */
-static void dbg_cmd_p(KoalaState *ks, CallFrame *cf, const char *arg)
+static TValue *dbg_find_name(CallFrame *cf, const char *name)
 {
-    if (!*arg) {
-        printf("usage: p <name> | p r<i>\n");
-        return;
-    }
-
     /* raw slot: r<i> */
-    if (arg[0] == 'r' && dbg_all_digits(arg + 1)) {
-        int slot = atoi(arg + 1);
-        if (slot >= cf->nlocals) {
-            printf("no register r%d in %s() (%d slots)\n", slot, cf->code->name, cf->nlocals);
-            return;
-        }
-
-        dbg_print_value(ks, cf, &cf->locals[slot]);
-        return;
+    if (name[0] == 'r' && dbg_all_digits(name + 1)) {
+        int slot = atoi(name + 1);
+        if (slot < cf->nlocals) return &cf->locals[slot];
+        return NULL;
     }
 
     /* named local: simple RA keeps the slot stable for the whole function */
@@ -860,12 +907,9 @@ static void dbg_cmd_p(KoalaState *ks, CallFrame *cf, const char *arg)
     LocalName *lns = VECTOR_ITEMS(&co->local_names, LocalName);
     int n = vector_size(&co->local_names);
     for (int i = 0; i < n; i++) {
-        if (strcmp(lns[i].name, arg)) continue;
+        if (strcmp(lns[i].name, name)) continue;
 
-        if (lns[i].slot < (uint32_t)cf->nlocals) {
-            dbg_print_value(ks, cf, &cf->locals[lns[i].slot]);
-            return;
-        }
+        if (lns[i].slot < (uint32_t)cf->nlocals) return &cf->locals[lns[i].slot];
         break;
     }
 
@@ -878,14 +922,173 @@ static void dbg_cmd_p(KoalaState *ks, CallFrame *cf, const char *arg)
     int ng = vector_size(&m->globals);
     for (int i = 0; i < ng; i++) {
         GlobalObject *g = (GlobalObject *)gs[i];
-        if (strcmp(g->name, arg)) continue;
+        if (strcmp(g->name, name)) continue;
 
         ModuleObject *gm = (ModuleObject *)g->module;
-        dbg_print_value(ks, cf, &gm->values[g->index]);
+        return &gm->values[g->index];
+    }
+
+    return NULL;
+}
+
+/*
+ * Read one named field of an object value through its type's member table:
+ * TypeObject.members (name -> FieldObject) gives the index into the instance's
+ * fields[]. Quiet: returns NULL when the value is not a class instance or has
+ * no such field, the caller reports. Uses runtime metadata, not debug info,
+ * so it keeps working after opt (issue-gh-138).
+ */
+static TValue *dbg_field_value(TValue *val, const char *name)
+{
+    if (!is_ref(val) && !is_intf(val)) return NULL;
+
+    Object *obj = to_obj(val);
+    TypeObject *tp = OB_TYPE(obj);
+    if (!(tp->flags & TP_FLAGS_CLASS)) return NULL;
+
+    Object *member = stbl_find_obj(&tp->members, (char *)name);
+    if (!member || !IS_TYPE(member, &field_type)) return NULL;
+
+    FieldObject *field = (FieldObject *)member;
+    InstObject *inst = (InstObject *)obj;
+    if (field->index < 0 || (size_t)field->index >= inst->_nfields) return NULL;
+
+    return &inst->fields[field->index];
+}
+
+/*
+ * Walk the '.f1.f2...' chain of 'p base.f1.f2' (issue-gh-138 A). Each step
+ * reads a field of the current object; the first failing step is reported
+ * (not an object / no such field, issue-gh-138 C) and NULL returned. On
+ * success returns the final field's value slot. `path` tracks the dotted
+ * prefix of the current value for the not-an-object diagnostic.
+ */
+static TValue *dbg_walk_fields(TValue *val, const char *base, const char *chain)
+{
+    char path[512];
+    int plen = snprintf(path, sizeof(path), "%s", base);
+
+    const char *p = chain;
+    while (*p) {
+        const char *end = strchr(p, '.');
+        size_t len;
+        if (end) {
+            len = (size_t)(end - p);
+        } else {
+            len = strlen(p);
+        }
+
+        if (len == 0 || len >= 256) {
+            printf("invalid field expression '%s'\n", chain);
+            return NULL;
+        }
+
+        char name[256];
+        memcpy(name, p, len);
+        name[len] = '\0';
+
+        TValue *fv = dbg_field_value(val, name);
+        if (!fv) {
+            if (is_ref(val) || is_intf(val)) {
+                TypeObject *tp = OB_TYPE(to_obj(val));
+                printf("no field '%s' on %s\n", name, tp->name);
+            } else {
+                printf("'%s' is not an object\n", path);
+            }
+            return NULL;
+        }
+
+        /* extend the displayed path with the field just read */
+        if (plen + 1 + (int)len < (int)sizeof(path)) {
+            path[plen] = '.';
+            memcpy(path + plen + 1, name, len + 1);
+            plen += 1 + (int)len;
+        }
+
+        val = fv;
+        if (!end) break;
+        p = end + 1;
+    }
+
+    return val;
+}
+
+/*
+ * 'p <name>': a named local of the selected frame (debug name table), else a
+ * global visible in its module (own or imported); 'p r<i>': a raw register
+ * slot. A name in neither table was eliminated by opt (or never existed):
+ * report it, never show a wrong value (docs/koala_debug.md §5).
+ *
+ * 'p obj.field[.field...]' reads fields through the runtime type member table
+ * (issue-gh-138 A); a bare name that is not a local/global falls back to
+ * self.<name> inside a method, matching Koala's implicit self access
+ * (issue-gh-138 B).
+ */
+static void dbg_cmd_p(KoalaState *ks, CallFrame *cf, const char *arg)
+{
+    if (!*arg) {
+        printf("usage: p <name> | p r<i> | p <obj>.<field>\n");
         return;
     }
 
-    printf("no local or global named '%s' (optimized away?)\n", arg);
+    /* split the base name from the optional '.field' chain */
+    const char *dot = strchr(arg, '.');
+    char base[256];
+    if (dot) {
+        size_t blen = (size_t)(dot - arg);
+        if (blen == 0 || blen >= sizeof(base)) {
+            printf("invalid expression '%s'\n", arg);
+            return;
+        }
+        memcpy(base, arg, blen);
+        base[blen] = '\0';
+    } else {
+        snprintf(base, sizeof(base), "%s", arg);
+    }
+
+    TValue *val = dbg_find_name(cf, base);
+
+    /* explicit field chain: base must resolve, then walk the fields */
+    if (dot) {
+        if (!val) {
+            printf("no local or global named '%s' (optimized away?)\n", base);
+            return;
+        }
+
+        val = dbg_walk_fields(val, base, dot + 1);
+        if (val) dbg_print_value(ks, cf, val);
+        return;
+    }
+
+    if (val) {
+        dbg_print_value(ks, cf, val);
+        return;
+    }
+
+    /*
+     * bare name missed: inside a method a bare field name means self.<name>
+     * (implicit self access). Fall back to self's field, labelled so it is
+     * not mistaken for a local (issue-gh-138 B).
+     */
+    TValue *self = dbg_find_name(cf, "self");
+    if (self) {
+        TValue *fv = dbg_field_value(self, base);
+        if (fv) {
+            printf("self.%s = ", base);
+            dbg_print_value(ks, cf, fv);
+            return;
+        }
+    }
+
+    /* a raw register out of range keeps its specific diagnostic */
+    if (base[0] == 'r' && dbg_all_digits(base + 1)) {
+        char namebuf[512];
+        printf("no register r%d in %s() (%d slots)\n", atoi(base + 1),
+               dbg_func_display(cf->code->name, namebuf, sizeof(namebuf)), cf->nlocals);
+        return;
+    }
+
+    printf("no local or global named '%s' (optimized away?)\n", base);
 }
 
 /*

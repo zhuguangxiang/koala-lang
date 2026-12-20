@@ -1,0 +1,27 @@
+// RUN: sh -c "printf 'b 5\nc\ns\nc\n' | koala --debug %s" | filecheck %s
+
+func assign(a int, n int) int {
+    var b int
+    b = a
+    if n > 0 {
+        b = n
+    }
+    return b
+}
+
+func main() {
+    print(assign(7, 0))
+}
+
+// A pure move assignment (`b = a`, the RHS emits no insn of its own) is a
+// debugger stop point under -g (issue 174, same family as field stores).
+// -g is "-O2 -g" (docs/koala_debug.md): the branch reassignment keeps b
+// live, a dead `b = a; return b` move would be DCE'd away by design.
+// The command feed runs inside sh -c (issue 170).
+// CHECK: breakpoint 1 at {{.*}}test_debug_break_move.kl:5 in assign()
+// 'c' stops at the move assignment line
+// CHECK: > assign() {{.*}}test_debug_break_move.kl:5
+// 's' stops at the branch condition line
+// CHECK: > assign() {{.*}}test_debug_break_move.kl:6
+// 'c' runs to completion
+// CHECK: 7

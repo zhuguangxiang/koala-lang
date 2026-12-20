@@ -41,15 +41,15 @@ func main() {
 }
 
 // globals are visible by name; r0 of main is the not-yet-assigned `a`
-// GLOBAL: > {{.*}}test_debug_print.kl(38)main()
+// GLOBAL: > main() {{.*}}test_debug_print.kl:38
 // GLOBAL: 10
 // GLOBAL: nil
 // GLOBAL: Box(5)
 
 // two s land on helper's `let w` line (the unused local was optimized away);
 // x/y hold their values, w is not assigned yet, r0 is the parameter x
-// LOCAL: > {{.*}}test_debug_print.kl(31)helper()
-// LOCAL: > {{.*}}test_debug_print.kl(33)helper()
+// LOCAL: > helper() {{.*}}test_debug_print.kl:31
+// LOCAL: > helper() {{.*}}test_debug_print.kl:33
 // LOCAL: 3
 // LOCAL: 4
 // LOCAL: no local or global named 'unused' (optimized away?)
@@ -61,19 +61,19 @@ func main() {
 // p o runs Box.fmt (koala code) without stopping inside it; p g_bad reports
 // the panic raised by Bad.fmt and clears it, so `c` still finishes
 // OBJ: breakpoint 1 at {{.*}}test_debug_print.kl:40 in main()
-// OBJ: > {{.*}}test_debug_print.kl(40)main()
+// OBJ: > main() {{.*}}test_debug_print.kl:40
 // OBJ: Box(5)
 // OBJ: error: bad str
 // OBJ: Box(5)
 
 // up/down/frame select the frame for p; a is still nil in the caller while
 // helper runs; frame numbers follow bt, out-of-range and edges are reported
-// FRAME: > {{.*}}test_debug_print.kl(31)helper()
-// FRAME: > {{.*}}test_debug_print.kl(38)main()
+// FRAME: > helper() {{.*}}test_debug_print.kl:31
+// FRAME: > main() {{.*}}test_debug_print.kl:38
 // FRAME: nil
-// FRAME: > {{.*}}test_debug_print.kl(31)helper()
+// FRAME: > helper() {{.*}}test_debug_print.kl:31
 // FRAME: 3
-// FRAME: > {{.*}}test_debug_print.kl(38)main()
+// FRAME: > main() {{.*}}test_debug_print.kl:38
 // FRAME: no frame 9
 // FRAME: already at the outermost frame
 // FRAME: Box(5)

@@ -200,7 +200,7 @@ int ir_has_value(KlrInsn *insn)
  * In koala, all parameters are immutable local variables, it's checked by front-end.
  * This is not changed for Koala language.
  */
-void klr_build_move(KlrBuilder *bldr, KlrValue *var, KlrValue *val)
+KlrValue *klr_build_move(KlrBuilder *bldr, KlrValue *var, KlrValue *val)
 {
     if (!klr_is_local(var) && !klr_is_param(var)) {
         panic("'move %%x, %%v' requires a local/param var.");
@@ -220,6 +220,7 @@ void klr_build_move(KlrBuilder *bldr, KlrValue *var, KlrValue *val)
     init_oper(&insn->opers[0], insn, var, 1);
     init_oper(&insn->opers[1], insn, val, 0);
     klr_append_insn(bldr, insn);
+    return (KlrValue *)insn;
 }
 
 /*
@@ -274,7 +275,7 @@ KlrValue *klr_build_get_global(KlrBuilder *bldr, KlrValue *global)
  * set a global variable, %global is a global variable, %src is a reg value or
  * const
  */
-void klr_build_set_global(KlrBuilder *bldr, KlrValue *global, KlrValue *val)
+KlrValue *klr_build_set_global(KlrBuilder *bldr, KlrValue *global, KlrValue *val)
 {
     if (global->kind != KLR_VALUE_GLOBAL && global->kind != KLR_VALUE_EXT_GLOBAL) {
         panic("'set_global %%g, %%v' requires a global variable.");
@@ -291,6 +292,7 @@ void klr_build_set_global(KlrBuilder *bldr, KlrValue *global, KlrValue *val)
     init_oper(&insn->opers[0], insn, global, 1);
     init_oper(&insn->opers[1], insn, val, 0);
     klr_append_insn(bldr, insn);
+    return (KlrValue *)insn;
 }
 
 KlrValue *klr_build_binary(KlrBuilder *bldr, KlrValue *lhs, KlrValue *rhs, OpCode op, char *name,
@@ -810,7 +812,7 @@ KlrValue *klr_build_seq_get(KlrBuilder *bldr, KlrValue *obj, KlrValue *index, Ty
     return (KlrValue *)insn;
 }
 
-void klr_build_seq_set(KlrBuilder *bldr, KlrValue *obj, KlrValue *index, KlrValue *val)
+KlrValue *klr_build_seq_set(KlrBuilder *bldr, KlrValue *obj, KlrValue *index, KlrValue *val)
 {
     if (obj->kind != KLR_VALUE_INSN && obj->kind != KLR_VALUE_PARAM &&
         obj->kind != KLR_VALUE_CONST) {
@@ -838,6 +840,7 @@ void klr_build_seq_set(KlrBuilder *bldr, KlrValue *obj, KlrValue *index, KlrValu
     init_oper(&insn->opers[2], insn, val, 0);
 
     klr_append_insn(bldr, insn);
+    return (KlrValue *)insn;
 }
 
 KlrValue *klr_build_len(KlrBuilder *bldr, KlrValue *obj, char *name)
@@ -926,7 +929,7 @@ KlrValue *klr_build_slice_get(KlrBuilder *bldr, KlrValue *obj, KlrValue *index, 
     return (KlrValue *)insn;
 }
 
-void klr_build_slice_set(KlrBuilder *bldr, KlrValue *obj, KlrValue *index, KlrValue *val)
+KlrValue *klr_build_slice_set(KlrBuilder *bldr, KlrValue *obj, KlrValue *index, KlrValue *val)
 {
     if (obj->kind != KLR_VALUE_INSN && obj->kind != KLR_VALUE_PARAM &&
         obj->kind != KLR_VALUE_CONST) {
@@ -949,6 +952,7 @@ void klr_build_slice_set(KlrBuilder *bldr, KlrValue *obj, KlrValue *index, KlrVa
     init_oper(&insn->opers[2], insn, val, 0);
 
     klr_append_insn(bldr, insn);
+    return (KlrValue *)insn;
 }
 
 KlrValue *klr_build_is(KlrBuilder *bldr, KlrValue *val, KlrValue *kls, TypeSpec *ts, char *name)

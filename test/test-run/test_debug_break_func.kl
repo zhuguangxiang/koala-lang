@@ -14,10 +14,10 @@ func main() {
 // 'b helper' breaks at helper's first statement (line 4)
 // CHECK: breakpoint 1 at {{.*}}test_debug_break_func.kl:4 in helper()
 // 'c' stops inside the first helper call
-// CHECK: > {{.*}}test_debug_break_func.kl(4)helper()
-// CHECK: #0 {{.*}}test_debug_break_func.kl(4)helper()
-// CHECK: #1 {{.*}}test_debug_break_func.kl(9)main()
+// CHECK: > helper() {{.*}}test_debug_break_func.kl:4
+// CHECK: #0 helper() {{.*}}test_debug_break_func.kl:4
+// CHECK: #1 main() {{.*}}test_debug_break_func.kl:9
 // 'c' hits the same breakpoint in the second call
-// CHECK: > {{.*}}test_debug_break_func.kl(4)helper()
+// CHECK: > helper() {{.*}}test_debug_break_func.kl:4
 // 'q' quits before print: no program output
 // CHECK-NOT: 5

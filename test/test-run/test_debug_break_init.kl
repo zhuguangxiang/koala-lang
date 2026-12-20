@@ -1,0 +1,32 @@
+// RUN: sh -c "printf 'b 7\nb Point.__init__\nc\nbt\ns\nc\n' | koala --debug %s" | filecheck %s
+
+class Point {
+    var x int
+    var y int
+    func __init__(_x int, _y int) {
+        x = _x
+        y = _y
+    }
+}
+
+func main() {
+    let p = Point(1, 2)
+    print(p.x + p.y)
+}
+
+// Constructor breakpoints (issue 174): a plain field store (`x = _x`) carries
+// the assignment line under -g, so __init__ is breakable like any function.
+// The command feed runs inside sh -c (issue 170): a real shell keeps the
+// inner pipe private.
+// 'b 7' breaks at the first field store of __init__
+// CHECK: breakpoint 1 at {{.*}}test_debug_break_init.kl:7 in Point.__init__()
+// the dotted function form resolves to the same pc: dedup message
+// CHECK: breakpoint 1 already at {{.*}}test_debug_break_init.kl:7 in Point.__init__()
+// 'c' stops inside __init__ with its own line, not the caller's
+// CHECK: > Point.__init__() {{.*}}test_debug_break_init.kl:7
+// CHECK: #0 Point.__init__() {{.*}}test_debug_break_init.kl:7
+// CHECK: #1 main() {{.*}}test_debug_break_init.kl:13
+// 's' stops at the next field store
+// CHECK: > Point.__init__() {{.*}}test_debug_break_init.kl:8
+// 'c' runs to completion
+// CHECK: 3

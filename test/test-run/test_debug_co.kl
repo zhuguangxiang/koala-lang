@@ -56,13 +56,13 @@ func main() {
     print("sum:", r)
 }
 
-// CO: > {{.*}}test_debug_co.kl(49)main()
+// CO: > main() {{.*}}test_debug_co.kl:49
 // CO: breakpoint 1 at {{.*}}test_debug_co.kl:39 in worker()
-// CO: > {{.*}}test_debug_co.kl(39)worker()
-// CO: #0 {{.*}}test_debug_co.kl(39)worker()
+// CO: > worker() {{.*}}test_debug_co.kl:39
+// CO: #0 worker() {{.*}}test_debug_co.kl:39
 // CO-NOT: #1
 // CO: 21
-// CO: > {{.*}}test_debug_co.kl(40)worker()
+// CO: > worker() {{.*}}test_debug_co.kl:40
 // CO: GATE-OPEN
 // CO: 42
 // CO: B-LINE
