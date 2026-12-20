@@ -72,7 +72,7 @@ func main() {
 // CHECK: call @print [path = 'std/prelude', const], tuple(range(100, 200, 1)) std/builtin.tuple[std/builtin.range]
 // CHECK: ret void
 
-// CHECK: <z.BAR object at 0x{{[0-9a-f]+}}> 100 BAR
-// CHECK: <z.Point object at 0x{{[0-9a-f]+}}> 1 2 10
+// CHECK: z.BAR{x: 100, y: "BAR"} 100 BAR
+// CHECK: z.Point{x: 1, y: 2, z: 10} 1 2 10
 // CHECK: range(100, 200, 1)
 // CHECK: range(1, 2, 3)

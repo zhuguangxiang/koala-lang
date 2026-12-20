@@ -60,4 +60,4 @@ func main() {
 
 // CHECK: 100
 // CHECK: Node(100)
-// CHECK: <test_generic_bound.Pair object at 0x{{[0-9a-f]+}}>
+// CHECK: test_generic_bound.Pair{first: 0, second: nil}

@@ -1,0 +1,98 @@
+// RUN: koala %s | filecheck %s
+//
+// issue-gh-144: a class without its own fmt prints its Koala-visible fields in
+// declaration order, `module.Name{field: value, ...}`, instead of an address.
+// Types with no such field keep the identity form.
+
+class Empty {}
+
+class Point {
+    let x int
+    let y int
+
+    func __init__(_x int, _y int) {
+        x = _x
+        y = _y
+    }
+}
+
+class Named {
+    var name str
+    var age int
+    var ok bool
+    var ratio float64
+    var at Point
+
+    func __init__(_name str, _age int, _ok bool, _ratio float64, _at Point) {
+        name = _name
+        age = _age
+        ok = _ok
+        ratio = _ratio
+        at = _at
+    }
+}
+
+/* a field whose type has its own fmt uses that fmt, not the field expansion */
+class Loud {
+    var v int
+
+    func __init__(_v int) {
+        v = _v
+    }
+
+    func fmt(f Formatter) {
+        f.write_fmt("Loud({})", v)
+    }
+}
+
+class Holder {
+    var loud Loud
+    var items list[int]
+
+    func __init__(_loud Loud, _items list[int]) {
+        loud = _loud
+        items = _items
+    }
+}
+
+class Node {
+    var value int
+    var next Node?
+
+    func __init__(_value int) {
+        value = _value
+        next = nil
+    }
+}
+
+func main() {
+    print(Empty())
+    print(Point(1, 2))
+    print(Named("koala", 3, true, 1.5, Point(4, 5)))
+    print(Holder(Loud(7), [1, 2]))
+
+    /* a cycle stops at the object already being printed */
+    let a = Node(1)
+    let b = Node(2)
+    a.next = b
+    b.next = a
+    print(a)
+
+    /* a chain deeper than the limit collapses instead of overflowing */
+    let head = Node(0)
+    var curr = head
+    for i in range(1, 30) {
+        let n = Node(i)
+        curr.next = n
+        curr = n
+    }
+    print(head)
+}
+
+// CHECK: <test_default_fmt_fields.Empty object at 0x{{[0-9a-f]+}}>
+// CHECK-NEXT: test_default_fmt_fields.Point{x: 1, y: 2}
+// CHECK-NEXT: test_default_fmt_fields.Named{name: "koala", age: 3, ok: true, ratio: 1.5, at: test_default_fmt_fields.Point{x: 4, y: 5}}
+// CHECK-NEXT: test_default_fmt_fields.Holder{loud: Loud(7), items: [1, 2]}
+// CHECK-NEXT: test_default_fmt_fields.Node{value: 1, next: test_default_fmt_fields.Node{value: 2, next: test_default_fmt_fields.Node{...}}}
+// CHECK: test_default_fmt_fields.Node{value: 0, next: test_default_fmt_fields.Node{value: 1,
+// CHECK: test_default_fmt_fields.Node{...}

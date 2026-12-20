@@ -110,6 +110,6 @@ func main() {
     }
 }
 
-// CHECK: <test_stack.List object at 0x{{[0-9a-f]+}}>
+// CHECK: test_stack.List{head: test_stack.ListNode{value: 20, next: test_stack.ListNode{value: 10, next: nil}}, total: 2}
 // CHECK: popped:  20
 // CHECK: popped:  10

@@ -3,6 +3,7 @@
  * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
  */
 
+#include "abstract.h"
 #include "modobj.h"
 #include "str.h"
 
@@ -10,6 +11,34 @@
 extern "C" {
 #endif
 
+/*
+ * Cycle/depth guard of the default fmt (issue-gh-144). The stack holds the
+ * objects being expanded on this thread; fmt may run on any M thread, so the
+ * state is thread-local. Past the limit, or on an object already on the
+ * stack, the value collapses to `Name{...}` instead of recursing forever.
+ */
+#define FMT_MAX_DEPTH 16
+static __thread Object *fmt_stack[FMT_MAX_DEPTH];
+static __thread int fmt_depth;
+
+/* `module.Name`, the module prefix omitted for std/builtin (as _type_fmt does) */
+static void _fmt_type_name(Buffer *buf, TypeObject *tp)
+{
+    const char *path = kl_mo_path(tp->module);
+    if (strcmp(path, "std/builtin") != 0) {
+        buf_write_str(buf, path);
+        buf_write_char(buf, '.');
+    }
+    buf_write_str(buf, tp->name);
+}
+
+/*
+ * Default fmt of a class instance (issue-gh-144): expand the Koala-visible
+ * fields in declaration order as `module.Name{field: value, ...}`. Each value
+ * goes through kl_call_fmt, so a field with its own fmt uses it. Types without
+ * Koala-visible fields (native/opaque types, empty classes) keep the old
+ * identity form `<module.Name object at %p>`.
+ */
 static TValue _default_fmt(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 1);
@@ -17,10 +46,64 @@ static TValue _default_fmt(TValue *self, TValue *args, int nargs)
 
     TypeObject *tp = kl_typeof(self);
     ASSERT(tp);
-    ModuleObject *m = (ModuleObject *)tp->module;
 
     /* written into the formatter's buffer: no str object is made */
-    buf_write_fmt(&fmt->buf, "<%s.%s object at %p>", m->path, tp->name, (void *)self->obj);
+    if (!(tp->flags & TP_FLAGS_CLASS) || vector_empty(&tp->fields)) {
+        ModuleObject *m = (ModuleObject *)tp->module;
+        buf_write_fmt(&fmt->buf, "<%s.%s object at %p>", m->path, tp->name, (void *)self->obj);
+        return no_value;
+    }
+
+    Object *obj = to_obj(self);
+
+    /* already being expanded (a reference cycle), or nested too deep */
+    int seen = 0;
+    for (int i = 0; i < fmt_depth; i++) {
+        if (fmt_stack[i] == obj) {
+            seen = 1;
+            break;
+        }
+    }
+
+    if (seen || fmt_depth >= FMT_MAX_DEPTH) {
+        _fmt_type_name(&fmt->buf, tp);
+        buf_write_str(&fmt->buf, "{...}");
+        return no_value;
+    }
+
+    fmt_stack[fmt_depth++] = obj;
+
+    _fmt_type_name(&fmt->buf, tp);
+    buf_write_char(&fmt->buf, '{');
+
+    InstObject *inst = (InstObject *)obj;
+    int first = 1;
+
+    Object *ob;
+    vector_foreach(ob, &tp->fields) {
+        if (!ob) continue;
+
+        FieldObject *field = (FieldObject *)ob;
+        if (field->index < 0 || (size_t)field->index >= inst->_nfields) continue;
+
+        if (!first) buf_write_str(&fmt->buf, ", ");
+        first = 0;
+
+        buf_write_str(&fmt->buf, field->name);
+        buf_write_str(&fmt->buf, ": ");
+
+        TValue *fv = &inst->fields[field->index];
+
+        /* quote str fields so empty or whitespace text stays visible */
+        int quoted = (kl_typeof(fv) == &str_type);
+        if (quoted) buf_write_char(&fmt->buf, '"');
+        kl_call_fmt(fv, fmt);
+        if (quoted) buf_write_char(&fmt->buf, '"');
+    }
+
+    buf_write_char(&fmt->buf, '}');
+
+    fmt_depth--;
 
     return no_value;
 }

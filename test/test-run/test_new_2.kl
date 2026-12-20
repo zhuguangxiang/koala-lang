@@ -68,5 +68,5 @@ func main() {
 // CHECK: call @print [path = 'std/prelude'], %6 std/builtin.tuple[int64], ' ' str, '\n' str
 // CHECK: ret void
 
-// CHECK: <z.Point object at 0x{{[0-9a-f]+}}> 3 2
+// CHECK: z.Point{x: 3, y: 2} 3 2
 // CHECK: 300
