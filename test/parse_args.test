@@ -141,3 +141,10 @@
 // RUN: env KOALA_JIT_STATS=1 %koala -e 'func f(n int) int { return n + 1 }; print(f(1))' ++ --no-jit 2>&1 | filecheck %s --check-prefix=NOJIT
 // NOJIT: 2
 // NOJIT-NOT: jit stats
+
+// Case 24: tracebacks of -e code name it "<string>", not the temp file (issue-5).
+// RUN: %koala -e 'func main() { panic("boom") }' 2>&1 | filecheck %s --check-prefix=EVALTB
+// EVALTB-NOT: src-
+// EVALTB: File "<string>", line 1
+// EVALTB: Error: boom
+// EVALTB-NOT: src-
