@@ -203,6 +203,8 @@ wombat build examples/demo
 
 If any package fails to compile, `wombat build` stops immediately and exits non-zero. Later packages are not built.
 
+Incremental behavior: `.klc` artifacts are rebuilt when their sources, manifest or dependencies change, and must match the running toolchain version. Native `.so` libraries are rebuilt when their C sources, headers or manifest change, or when the toolchain's `libkoala.so` **content** changes: after a successful build each dist records the runtime's SHA-256 in `<dist>/.wombat/libkoala.so.sha256` (named after the library it fingerprints), so a byte-identical reinstall or clean relink of the toolchain does not force a rebuild. Without `sha256sum` (or `shasum` on macOS) the runtime's mtime is the fallback signal. `--force` rebuilds everything.
+
 ### 4.3 wombat install [dir] [-o|--output \<dir\>] [--prefix \<dir\>]
 
 Installs the built artifacts of a workspace or a single package into `<prefix>/lib/`, the library directory of the installed toolchain. Run `wombat build` first; `wombat install` does not build.
@@ -213,7 +215,7 @@ Installs the built artifacts of a workspace or a single package into `<prefix>/l
 | `-o` / `--output` | Dist directory to install from. Defaults to `./dist`, resolved like `wombat build`. |
 | `--prefix` | Toolchain prefix to install into. Defaults to the toolchain that owns the `koala` in PATH (`<prefix>/bin/koala`). |
 
-The whole dist tree is copied: `.klc` artifacts keep their package paths (`<prefix>/lib/<ws>/<pkg>.klc`), native `.so` files land directly in `<prefix>/lib/`.
+The whole dist tree is copied: `.klc` artifacts keep their package paths (`<prefix>/lib/<ws>/<pkg>.klc`), native `.so` files land directly in `<prefix>/lib/`. Hidden entries such as the `.wombat/` fingerprint directory are build metadata and are not installed.
 
 Safety and incremental behavior:
 

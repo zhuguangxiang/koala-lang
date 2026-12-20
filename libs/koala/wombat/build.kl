@@ -572,6 +572,85 @@ func toolchain_runtime_lib() str? {
     return fs.Path(prefix).cat("lib/libkoala.so").to_str()
 }
 
+// The runtime's SHA-256, resolved once per process.
+var rt_sha str? = nil
+var rt_sha_resolved = false
+
+/// The SHA-256 hex of the toolchain's `libkoala.so`, or nil when the
+/// library or a hashing tool is unavailable. `sha256sum` (coreutils) is
+/// tried first, then `shasum -a 256` (macOS). Cached for the lifetime of
+/// the process: one wombat run assumes a stable toolchain.
+func runtime_sha() str? {
+    if rt_sha_resolved { return rt_sha }
+    rt_sha_resolved = true
+
+    let rt = toolchain_runtime_lib()
+    if rt == nil { return nil }
+
+    var res = os.output("sha256sum", [rt])
+    if res == nil {
+        res = os.output("shasum", ["-a", "256", rt])
+    }
+    if res == nil { return nil }
+
+    let (code, out, _) = res
+    if code != 0 { return nil }
+
+    let fields = out.strip().split(" ")
+    if fields.len() == 0 { return nil }
+    rt_sha = fields[0]
+    return rt_sha
+}
+
+/// The runtime fingerprint of an output directory:
+/// `<out>/.wombat/libkoala.so.sha256`, named after the library whose
+/// SHA-256 it holds. One per dist: it records the libkoala.so content
+/// every native of the dist was built against.
+func runtime_sha_path(out_dir str) str {
+    return fs.Path(out_dir).cat(".wombat").cat("libkoala.so.sha256").to_str()
+}
+
+/// True when the runtime requires rebuilding spec's library: the dist's
+/// fingerprint is missing or differs from the current runtime SHA-256.
+/// A byte-identical reinstall or clean relink of libkoala.so only moves
+/// its mtime, so the content fingerprint — not the mtime — is the ABI
+/// signal. Without a hashing tool the old mtime comparison is the fallback.
+func runtime_changed(spec NativeSpec) bool {
+    let sha = runtime_sha()
+    if sha == nil {
+        let rt = toolchain_runtime_lib()
+        if rt == nil { return true }
+        return !up_to_date(native_out(spec), [rt])
+    }
+
+    let path = runtime_sha_path(spec.out_dir)
+    if !fs.exists(path) { return true }
+    return fs.read_str(path).strip() != sha
+}
+
+/// Record the runtime SHA after a successful build. The record claims
+/// that every native of the dist was built against it, so it is written
+/// only when the build covered the whole dist: a workspace build, or a
+/// single-package build into its own directory (the default dist). A
+/// single package aimed elsewhere with -o shares the dist with natives
+/// it did not build, and must not refresh the record.
+func write_runtime_sha(ws Workspace, output_dir str) {
+    let sha = runtime_sha()
+    if sha == nil { return }
+
+    let is_ws = fs.exists(fs.Path(ws.root).cat("__ws__.toml").to_str())
+    if !is_ws && !output_dir.starts_with(ws.root + "/") { return }
+
+    let path = runtime_sha_path(output_dir)
+    if fs.exists(path) {
+        if fs.read_str(path).strip() == sha { return }
+    }
+
+    let dir = fs.Path(output_dir).cat(".wombat").to_str()
+    if !fs.mkdir(dir) { return }
+    fs.write_str(path, sha + "\n")
+}
+
 /// Build one native library.
 ///
 /// Relative `sources` / `includes` are resolved against
@@ -663,6 +742,7 @@ func build_one_native(spec NativeSpec) int {
         printf("❌️ Failed artifact: {}\n\n", out)
         return 1
     }
+
     printf("✅ Generated artifact: {}\n\n", out)
     return 0
 }
@@ -700,6 +780,11 @@ func native_out(spec NativeSpec) str {
 
 /// The files the `.so` of `spec` is built from: its sources, the `.h`
 /// files of `native/` and of each include directory, and its manifest.
+///
+/// The runtime library is NOT an mtime input: a byte-identical reinstall
+/// or clean relink must not force a rebuild. Its content is tracked by
+/// `runtime_changed` through the dist's SHA-256 record (see
+/// `runtime_sha_path`).
 func native_inputs(spec NativeSpec) list[str] {
     let inputs = list[str]()
     for src in spec.sources {
@@ -719,15 +804,6 @@ func native_inputs(spec NativeSpec) list[str] {
     }
 
     if !spec.manifest.empty() { inputs.append(spec.manifest) }
-
-    // The runtime library is an input too: a native binds to its ABI at
-    // dlopen time, and a .so carries no version header to compare. A newer
-    // libkoala.so (even an ABI change within the same version) must rebuild
-    // the native when its own sources are unchanged. Reinstalling the same
-    // toolchain updates the library's mtime and rebuilds natives once;
-    // unlike .klc (checked by `same_toolchain`), there is no cheaper signal.
-    let rt = toolchain_runtime_lib()
-    if rt != nil { inputs.append(rt) }
     return inputs
 }
 
@@ -758,7 +834,8 @@ func build_workspace_native(ws Workspace, output_dir str, force bool) int {
         spec.ldflags = wn.ldflags
         spec.linkage = wn.linkage
 
-        if !force && up_to_date(native_out(spec), native_inputs(spec)) {
+        if !force && up_to_date(native_out(spec), native_inputs(spec)) &&
+           !runtime_changed(spec) {
             printf("⏭  Up to date: {}\n\n", native_out(spec))
             continue
         }
@@ -986,7 +1063,8 @@ func build_workspace(ws Workspace, output_dir str, force bool) int {
         var native_failed = false
         if !pkg.native_name.empty() {
             let spec = package_native_spec(pkg, ws, output_dir)
-            if !force && up_to_date(native_out(spec), native_inputs(spec)) {
+            if !force && up_to_date(native_out(spec), native_inputs(spec)) &&
+               !runtime_changed(spec) {
                 printf("⏭  Up to date: {}\n\n", native_out(spec))
             } else {
                 pkg_built = true
@@ -1009,6 +1087,7 @@ func build_workspace(ws Workspace, output_dir str, force bool) int {
 
     let total_failed = failed_pkgs.len()
     if total_failed == 0 {
+        write_runtime_sha(ws, output_dir)
         let fresh = order.len() - built
         printf("wombat build: {} built, {} up to date\n", built, fresh)
         return 0

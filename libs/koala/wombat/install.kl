@@ -54,6 +54,11 @@ pub func install_all(src_dir str, output_dir str, prefix str) int {
     for (dir, dirs, entries) in fs.walk(dist) {
         for f in entries {
             let rel = f.relative_to(dist)!.to_str()
+
+            // Hidden entries (e.g. the `.wombat/` runtime fingerprints)
+            // are build metadata, not artifacts.
+            if rel.starts_with(".") || rel.index("/.") != -1 { continue }
+
             files.append(rel)
             if f.ext() == "klc" && !same_toolchain(f.to_str()) {
                 stale.append(rel)

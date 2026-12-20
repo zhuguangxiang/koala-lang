@@ -1,0 +1,218 @@
+// RUN: koala %s --test
+
+// gh-136: the runtime ABI signal of a native library is the SHA-256 of
+// libkoala.so's content, not its mtime. One record per dist, named after
+// the library it fingerprints: dist/.wombat/libkoala.so.sha256. A fake
+// toolchain prefix (copies of the running toolchain's koala, koalac and
+// libkoala.so) lets these tests move the runtime's mtime without touching
+// the real installation.
+
+import "koala/wombat" as wb
+import "std/fs"
+import "std/os"
+import "std/ut"
+
+// One second in nanoseconds.
+const SECOND = 1_000_000_000
+
+// The fake toolchain prefix, shared by every test of this file. PATH is
+// prefixed with its bin/ so wombat resolves the fake prefix, while sh,
+// cc and the hashing tools still come from the original PATH.
+var _fake str? = nil
+
+func _fake_prefix() str? {
+    if _fake != nil { return _fake }
+
+    let res = os.output("sh", ["-c", "command -v koala"])
+    if res == nil { return nil }
+    let (code, out, _) = res
+    if code != 0 { return nil }
+    let real = fs.real_path(out.strip())
+    if real == nil { return nil }
+    let prefix = real.parent().parent()
+
+    let fake = fs.make_temp_dir("wombat_fp")!.cat("fake")
+    fs.mkdir(fake.cat("bin").to_str())
+    fs.mkdir(fake.cat("lib").to_str())
+
+    let bins = ["koala", "koalac"]
+    for name in bins {
+        let dst = fake.cat("bin").cat(name).to_str()
+        fs.copy(prefix.cat("bin").cat(name).to_str(), dst)
+        fs.chmod(dst, 0o755)
+    }
+    fs.copy(prefix.cat("lib/libkoala.so").to_str(),
+            fake.cat("lib/libkoala.so").to_str())
+
+    let old_path = os.getenv("PATH")
+    var new_path = fake.cat("bin").to_str()
+    if old_path != nil {
+        if !old_path.empty() { new_path = new_path + ":" + old_path }
+    }
+    os.setenv("PATH", new_path)
+
+    _fake = fake.to_str()
+    return _fake
+}
+
+// True when a SHA-256 tool is available; without one wombat falls back
+// to the mtime signal and the fingerprint assertions do not apply.
+func _has_sha_tool() bool {
+    if os.output("sha256sum", ["--version"]) != nil { return true }
+    return os.output("shasum", ["--version"]) != nil
+}
+
+// The SHA-256 hex of `path`, with the same tool fallback as wombat.
+func _sha256(path str) str {
+    var res = os.output("sha256sum", [path])
+    if res == nil { res = os.output("shasum", ["-a", "256", path]) }
+    let (code, out, _) = res!
+    ut.assert_eq(code, 0)
+    return out.strip().split(" ")[0]
+}
+
+// A built single-package fixture `fp` with one tiny native library.
+class _Package {
+    let root str
+    let dist str
+    let lib str
+    let sidecar str
+
+    func __init__() {
+        _fake_prefix()!
+
+        root = fs.make_temp_dir("wombat_fp_pkg")!.cat("fp").to_str()
+        fs.mkdir(root)
+        fs.mkdir(fs.Path(root).cat("native").to_str())
+
+        fs.write_str(fs.Path(root).cat("__pkg__.toml").to_str(),
+                     "[package]\nname = \"fp\"\ndependencies = []\nnatives = []\n\n" +
+                     "[native]\nname = \"fp_native\"\nsources = [\"native/fp.c\"]\n")
+        fs.write_str(fs.Path(root).cat("fp.kl").to_str(),
+                     "pub func answer() int { return 42 }\n")
+        fs.write_str(fs.Path(root).cat("native/fp.c").to_str(),
+                     "void fp_native_lib_init(void) {}\n")
+
+        dist = fs.Path(root).cat("dist").to_str()
+        lib = fs.Path(dist).cat("libfp_native.so").to_str()
+        sidecar = fs.Path(dist).cat(".wombat").cat("libkoala.so.sha256").to_str()
+
+        ut.assert_eq(build(), 0)
+    }
+
+    func build(force = false) int {
+        return wb.build_all(root, "dist", force)
+    }
+
+    func lib_mtime() int {
+        return fs.stat(lib)!.mtime_ns
+    }
+
+    func runtime_lib() str {
+        return fs.Path(_fake!).cat("lib/libkoala.so").to_str()
+    }
+
+    func remove() {
+        fs.remove_all(fs.Path(root).parent())
+    }
+}
+
+@test
+func test_first_build_records_runtime_sha() {
+    if !_has_sha_tool() { return }
+    let pkg = _Package()
+    ut.assert_true(fs.exists(pkg.lib))
+    ut.assert_true(fs.exists(pkg.sidecar))
+    ut.assert_eq(fs.read_str(pkg.sidecar).strip(), _sha256(pkg.runtime_lib()))
+    pkg.remove()
+}
+
+@test
+func test_unchanged_build_keeps_library() {
+    let pkg = _Package()
+    let before = pkg.lib_mtime()
+    ut.assert_eq(pkg.build(), 0)
+    ut.assert_eq(pkg.lib_mtime(), before)
+    pkg.remove()
+}
+
+@test
+func test_runtime_mtime_touch_keeps_library() {
+    if !_has_sha_tool() { return }
+    let pkg = _Package()
+    let before = pkg.lib_mtime()
+
+    // A reinstall or clean relink moves the runtime's mtime without
+    // changing its content: the library must stay up to date (gh-136).
+    let newer = before + SECOND
+    fs.set_times(pkg.runtime_lib(), newer, newer)
+
+    ut.assert_eq(pkg.build(), 0)
+    ut.assert_eq(pkg.lib_mtime(), before)
+    pkg.remove()
+}
+
+@test
+func test_sidecar_mismatch_rebuilds_library() {
+    if !_has_sha_tool() { return }
+    let pkg = _Package()
+    let before = pkg.lib_mtime()
+
+    // A different recorded SHA stands for a changed runtime: rebuild,
+    // then record the current SHA again.
+    fs.write_str(pkg.sidecar,
+                 "0000000000000000000000000000000000000000000000000000000000000000\n")
+    ut.assert_eq(pkg.build(), 0)
+    ut.assert_true(pkg.lib_mtime() != before)
+    ut.assert_eq(fs.read_str(pkg.sidecar).strip(), _sha256(pkg.runtime_lib()))
+    pkg.remove()
+}
+
+@test
+func test_missing_sidecar_rebuilds_library() {
+    if !_has_sha_tool() { return }
+    let pkg = _Package()
+    let before = pkg.lib_mtime()
+
+    fs.remove(pkg.sidecar)
+    ut.assert_eq(pkg.build(), 0)
+    ut.assert_true(pkg.lib_mtime() != before)
+    ut.assert_true(fs.exists(pkg.sidecar))
+    pkg.remove()
+}
+
+@test
+func test_force_rebuilds_library() {
+    let pkg = _Package()
+    let before = pkg.lib_mtime()
+    ut.assert_eq(pkg.build(force=true), 0)
+    ut.assert_true(pkg.lib_mtime() != before)
+    pkg.remove()
+}
+
+@test
+func test_foreign_output_keeps_record() {
+    if !_has_sha_tool() { return }
+    let pkg = _Package()
+
+    // A single package aimed at a foreign dist with -o shares it with
+    // natives it did not build: the record there must not be written.
+    let foreign = fs.make_temp_dir("wombat_fp_out")!.to_str()
+    ut.assert_eq(wb.build_all(pkg.root, foreign, false), 0)
+    let record = fs.Path(foreign).cat(".wombat").cat("libkoala.so.sha256").to_str()
+    ut.assert_false(fs.exists(record))
+
+    fs.remove_all(foreign)
+    pkg.remove()
+}
+
+@test
+func test_install_skips_fingerprint_dir() {
+    let pkg = _Package()
+    let fake = _fake_prefix()!
+    ut.assert_eq(wb.install_all(pkg.root, "dist", fake), 0)
+    ut.assert_true(fs.exists(fs.Path(fake).cat("lib/fp.klc").to_str()))
+    ut.assert_true(fs.exists(fs.Path(fake).cat("lib/libfp_native.so").to_str()))
+    ut.assert_false(fs.exists(fs.Path(fake).cat("lib/.wombat").to_str()))
+    pkg.remove()
+}
