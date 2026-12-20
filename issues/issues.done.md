@@ -114,6 +114,10 @@
 
 - [x] 已修复：`b <func>` / `b <file>:<line>` 先搜当前模块，未命中遍历其余已加载模块（kl_foreach_module，首命中生效）；方法名需 mangled 名（如 Res$use，已写入文档）；新增回归 test_debug_cross_module.kl，debug/release/asan 三套全过（lit 718/718） → [详情](done/issue-173.md)
 
+## 174. 字段赋值语句无行号信息：`__init__` 体内 `b <line>` 失败、`s` 步入显示调用方行号
+
+- [x] 已修复（2026-12-20）：赋值存储指令（set_field/move/set_global/seq_set 等）-g 下补语句 loc，inplace/元组/字段默认值同族一并覆盖；停下点/bt/断点登记不再借用相邻函数行；三套各 722/722 → [详情](done/issue-174.md)
+
 ## 175. `b` 支持模块名限定断点：`b <module>:<func>` / `b <module>:<line>` 精确搜索
 
 - [x] 已实现：模块限定断点精确搜索（完整路径精确优先、唯一 `/` 边界后缀次之，歧义列候选拒绝）；`b <module>:<line>` 按行号在该模块内解析；test_debug_cross_module.kl 扩展限定形式与报错断言，文档同步，debug/release/asan 三套全过（lit 718/718） → [详情](done/issue-175.md)
@@ -125,3 +129,20 @@
 ## 179. str view 传给 native fs 函数泄漏尾部：Path.parent() 令 mkdir/is_dir/copy 错乱
 
 - [x] 已修复并关闭（2026-12-20，方案 D：kl_str_cstr 视图按需物化 + str 缓存 cstr、str_free 释放；kl_arg_str 调用点零改动）；debug/release/ASan 719/719、test_install 6/6、install 幂等通过 → [详情](done/issue-179.md)
+
+## gh-135. 调试器停下点/bt 显示改 Delve 风格：func() file:line + $ 名字还原
+
+- [x] 已修复并关闭（2026-12-20，方案 A：停下点/bt 改 `> func() file:line`，mangled `$` 显示还原为 `.`，断点回执/b 列表/寄存器报错同步；文档与 12 个 lit 同步）；debug/release/asan 均 722/722 + C 全过 → [详情](done/issue-gh-135.md)
+
+## gh-136. wombat 以 libkoala.so mtime 作 ABI 信号：干净重链/重装即全量重建 native，内容未变也重建
+
+- [x] 已修复并关闭（2026-12-20，SHA-256 指纹：`<dist>/.wombat/libkoala.so.sha256` 每 dist 一份、文件名即内容所属库，外部 sha256sum/shasum，无工具回退 mtime；仅在覆盖整个 dist 的成功构建后写入；install 跳过隐藏条目；新增 8 用例指纹测试）；libs 252 全过 + debug/release/asan 722/722 + C 全过 → [详情](done/issue-gh-136.md)
+
+## gh-137. build-debug 后 native 每次全量重建：版本横幅 __DATE__/__TIME__ 破坏 libkoala.so 可复现
+
+- [x] 已修复并关闭（2026-12-20，args.c 横幅去掉 __DATE__/__TIME__、保留 build 号；两次干净重编字节一致 7e52929e…，二次 install 14/14 ⏭，三套回归全绿） → [详情](done/issue-gh-137.md)
+
+## gh-138. kldb `p` 仅名字查找：`self.x`/`p.x` 字段表达式与裸字段名不可打印，报错误导 optimized away
+
+- [x] 已修复并关闭（2026-12-20，A 字段链 + B 裸名 self 回退 + C 报错细化：`dbg_cmd_p` 拆 `dbg_find_name`/`dbg_field_value`/`dbg_walk_fields`，经 `TypeObject.members`→`FieldObject.index`→`fields[index]` 取值，opt 后仍可用；优先级 局部>全局>self 字段；新增 `test_debug_field.kl` 三组；文档 §4.5/§5.6）；debug/release/asan lit 各 723/723 + C 16/16/15 全过 → [详情](done/issue-gh-138.md)
+

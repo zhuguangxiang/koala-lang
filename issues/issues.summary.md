@@ -541,10 +541,6 @@
 
 - [ ] 复现确认：名表完好（`p x` 显示实值），仅该行无 lineinfo；`b <行>` 报 no line、首停跳过；与 issue-167 同类，修复待指令 → [详情](issue-172.md)
 
-## 174. 字段赋值语句无行号信息：`__init__` 体内 `b <line>` 失败、`s` 步入显示调用方行号
-
-- [ ] 待修复：字段赋值（OP_SET_FIELD 族）语句缺 loc，`__init__` 体无 lineinfo（issue-172 同族）；issue-173 验证中发现 → [详情](issue-174.md)
-
 ## 177. 调试器 `l` 无法解析相对源码路径：预编译外模块列源码失败
 
 - [ ] 未修复：lineinfo 存编译时相对路径、`dbg_list_source` 直接 fopen 无解析；测试已绕过（cross_module 移除 `l`），方向待讨论（A 过渡 / C 终态） → [详情](issue-177.md)
@@ -552,4 +548,10 @@
 ## 178. seq 字面量 `for` 单步幻影回退：融合比较分支（`jmp_int_lt`）丢 loc
 
 - [ ] 未修复：range/iterator 的 for 幻影本轮已修（irgen 补 loc + 孤儿 loc 过滤）；seq 字面量因 cgen 融合分支丢 loc 仍幻影，影响所有融合条件分支，待讨论 → [详情](issue-178.md)
+
+## gh-139. kldb 无赋值能力：`p p.y=3` 误报 no field，拟增独立 `set` 命令
+
+- [ ] 未实现：已选方案 A（独立 `set` + 字面量右值 + 类型校验，`p` 只读）；局部/全局类型校验来源待决 → [详情](issue-gh-139.md)
+
+
 
