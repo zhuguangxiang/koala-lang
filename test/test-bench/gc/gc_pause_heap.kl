@@ -1,0 +1,73 @@
+// gh-146 step 5.3 A1: cms pause vs live heap size (design docs/koala_gc_cms.md
+// §11.2 benchmark row). Run under the release build only (B2: release strips
+// VERIFY and the snapshot bitmap at compile time, so pauses are production
+// shaped). Cycles are trigger-driven by churn -- no explicit gc.collect, which
+// would force a synchronous full collection and hide the concurrent path.
+//
+// Env knobs: BENCH_LIVE (live Node count, default 20000), BENCH_ROUNDS (churn
+// rounds, default 400). KOALA_GC_DEBUG=stats gives per-cycle stw1/stw2/elapsed
+// on stderr; the runner (run_gc_bench.sh) parses them.
+//
+// Run: KOALA_GC_MODE=cms KOALA_GC_MAX=64M KOALA_THREADS=1 \
+//      build/release/bin/koala test/test-bench/gc/gc_pause_heap.kl
+
+import "std/os"
+import "std/gc"
+
+class Node {
+    var value int
+    var next Node?
+
+    func __init__(_value int) {
+        value = _value
+        next = nil
+    }
+}
+
+func env_int(key str, def int) int {
+    return (os.getenv(key) ?? "").to_int_or(def)
+}
+
+func main() {
+    var live_n = env_int("BENCH_LIVE", 20000)
+    var rounds = env_int("BENCH_ROUNDS", 400)
+
+    /* live chain: survives every cycle, gives the marker real work */
+    var live = list[Node]()
+    var prev Node? = nil
+    var i = 0
+    while i < live_n {
+        var n = Node(i)
+        n.next = prev
+        live.append(n)
+        prev = n
+        i += 1
+    }
+
+    /* churn: allocate temporaries, write references, drop them */
+    var r = 0
+    var sink = 0
+    while r < rounds {
+        var tmp = list[Node]()
+        var j = 0
+        while j < 4000 {
+            var t = Node(r * 4000 + j)
+            t.next = prev
+            tmp.append(t)
+            j += 1
+        }
+
+        /* overwrite live fields: barrier traffic on old objects */
+        var k = 0
+        while k < 200 {
+            live[k].next = tmp[k]
+            k += 1
+        }
+        sink += tmp.len()
+        r += 1
+    }
+
+    print("live:", live.len(), "sink:", sink)
+    print(gc.get_stats())
+    print("pause heap ok")
+}

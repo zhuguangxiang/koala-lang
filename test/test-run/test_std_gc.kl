@@ -11,7 +11,7 @@ let stats = gc.get_stats()
 print(stats)
 // CHECK: ({{[0-9]+}}, {{[0-9]+}}, {{[0-9]+}})
 // CHECK-NEXT: {{[0-9.]+K?B}}
-// CHECK-NEXT: {collections: 0, collected: 0, collected_size: 0B, elapsed_ms: 0.000, roots_ms: 0.000, scan_ms: 0.000, sweep_ms: 0.000}
+// CHECK-NEXT: {collections: 0, collected: 0, collected_size: 0B, elapsed_ms: 0.000, roots_ms: 0.000, scan_ms: 0.000, sweep_ms: 0.000, stw1_ms: 0.000, stw2_ms: 0.000, pressure_fallbacks: 0, buffer_fallbacks: 0}
 
 print(gc.max())
 // CHECK-NEXT: 1.5MB

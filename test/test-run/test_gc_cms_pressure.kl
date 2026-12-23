@@ -1,0 +1,51 @@
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=512K KOALA_THREADS=4 sh -c "timeout 60 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=512K KOALA_THREADS=1 sh -c "timeout 60 koala %s" | filecheck %s
+//
+// gh-146 trigger-model regression: a tiny heap (512K, far below min_trigger)
+// with concurrent mark running. Before the fix the over-max branch of the cms
+// allocation gate only collected from GC_DONE, so pressure during CO_MARK
+// panicked with "out of memory" instead of waiting for the full fallback.
+// Now the gate forces a full fallback and waits one collection; only still
+// over max afterwards is a true OOM. Workload stays class+list (step 6 scope).
+
+import "std/co"
+import "std/gc"
+
+func worker(n int) int {
+    var a = list[int]()
+    var i = 0
+    while i < 50 {
+        a.append(n * 100 + i)
+        i += 1
+    }
+    a[0] = n
+    a.insert(1, n + 1)
+    a.pop(0)
+    a.delete(0, 2)
+    a.reverse()
+    var s = 0
+    for v in a { s += v }
+    return s
+}
+
+func main() {
+    var ts = list[co.Task[int]]()
+    var k = 0
+    while k < 200 {
+        ts.append(co.spawn[int](worker, k))
+        k += 1
+    }
+    var shared = list[int]()
+    var j = 0
+    while j < 100 {
+        shared.append(j)
+        if j % 10 == 0 { gc.collect() }
+        j += 1
+    }
+    var sum = 0
+    for t in ts { sum += t.get()! }
+    for v in shared { sum += v }
+    print("sum:", sum)
+    print("stress ok")
+}
+// CHECK: stress ok

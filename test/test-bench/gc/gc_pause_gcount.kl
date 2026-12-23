@@ -1,0 +1,116 @@
+// gh-146 step 5.3 A2: cms pause vs suspended G count (design §11.2). Each
+// worker builds a local Node chain (stack roots), reports arrival, then parks
+// on its own Mutex whose lock main holds until the end. While the Gs stay
+// suspended, main churns to drive trigger-based cycles: cms STW-1 marks G
+// metadata only and the frozen stacks are scanned lazily via the claim channel
+// during CO_MARK; stw scans every stack inside the pause.
+//
+// Env knobs: BENCH_GS (suspended G count, default 500), BENCH_ROUNDS (churn
+// rounds, default 1200). Release build only (B2).
+//
+// Run: KOALA_GC_MODE=cms KOALA_GC_MAX=64M KOALA_THREADS=1 \
+//      build/release/bin/koala test/test-bench/gc/gc_pause_gcount.kl
+
+import "std/co"
+import "std/os"
+import "std/gc"
+
+class Node {
+    var value int
+    var next Node?
+
+    func __init__(_value int) {
+        value = _value
+        next = nil
+    }
+}
+
+func env_int(key str, def int) int {
+    return (os.getenv(key) ?? "").to_int_or(def)
+}
+
+var arrived = 0
+let arrived_lock = co.Mutex()
+
+func parked_worker(id int, gate co.Mutex) int {
+    /* stack roots: a local chain the lazy stack scan must cover */
+    var head Node? = nil
+    var i = 0
+    while i < 50 {
+        var n = Node(id * 50 + i)
+        n.next = head
+        head = n
+        i += 1
+    }
+
+    with arrived_lock { arrived += 1 }
+
+    /* park: main owns the lock until the benchmark ends */
+    gate.lock()
+    gate.unlock()
+
+    var s = 0
+    var p = head
+    while let x = p {
+        s += x.value
+        p = x.next
+    }
+    return s
+}
+
+func main() {
+    var gs = env_int("BENCH_GS", 500)
+    var rounds = env_int("BENCH_ROUNDS", 1200)
+
+    var gates = list[co.Mutex]()
+    var ts = list[co.Task[int]]()
+    var i = 0
+    while i < gs {
+        var g = co.Mutex()
+        g.lock()
+        gates.append(g)
+        ts.append(co.spawn[int](parked_worker, i, g))
+        i += 1
+    }
+
+    /* wait until every worker reported arrival, then let them all park */
+    var done = false
+    while !done {
+        with arrived_lock { done = arrived >= gs }
+        if !done { co.yield_now() }
+    }
+    var y = 0
+    while y < 100 {
+        co.yield_now()
+        y += 1
+    }
+
+    /* small live set + churn: cycles run while the Gs stay suspended */
+    var live = list[Node]()
+    var k = 0
+    while k < 2000 {
+        live.append(Node(k))
+        k += 1
+    }
+
+    var r = 0
+    while r < rounds {
+        var tmp = list[Node]()
+        var j = 0
+        while j < 2000 {
+            tmp.append(Node(j))
+            j += 1
+        }
+        live[r % 2000].next = tmp[0]
+        r += 1
+    }
+
+    /* release the gates and join */
+    for g in gates { g.unlock() }
+    var sum = 0
+    for t in ts { sum += t.get()! }
+
+    print("gs:", gs, "sum:", sum)
+    print(gc.get_stats())
+    print("pause gcount ok")
+}

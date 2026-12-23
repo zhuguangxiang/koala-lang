@@ -1,0 +1,52 @@
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=512K KOALA_THREADS=4 sh -c "timeout 60 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=512K KOALA_THREADS=1 sh -c "timeout 60 koala %s" | filecheck %s
+//
+// gh-146 B1 regression: tasks carry object args and return object results while
+// concurrent mark runs on a tiny heap (512K). Before the fix the CO_MARK gray
+// scan of a finished G's KoalaState read TaskStruct metadata (fn/args) that
+// release_exec had already freed, crashing intermittently under asan. STW-1 now
+// marks the metadata of every live G with the world stopped, and the gray scan
+// skips it during CO_MARK. Workload stays class+list (step 6 scope).
+
+import "std/co"
+import "std/gc"
+
+func worker(n int, seed list[int]) list[int] {
+    var a = list[int]()
+    var i = 0
+    while i < 30 {
+        a.append(seed[0] + n * 100 + i)
+        i += 1
+    }
+    a.insert(1, n)
+    a.delete(0, 2)
+    a.reverse()
+    return a
+}
+
+func main() {
+    var seed = list[int]()
+    seed.append(7)
+    var ts = list[co.Task[list[int]]]()
+    var k = 0
+    while k < 200 {
+        ts.append(co.spawn[list[int]](worker, k, seed))
+        k += 1
+    }
+    var j = 0
+    while j < 50 {
+        var junk = list[int]()
+        junk.append(j)
+        if j % 5 == 0 { gc.collect() }
+        j += 1
+    }
+    var sum = 0
+    for t in ts {
+        var r = t.get()!
+        for v in r { sum += v }
+    }
+    print("sum:", sum)
+    print("task meta ok")
+}
+// CHECK: sum: 57837600
+// CHECK: task meta ok

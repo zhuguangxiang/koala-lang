@@ -1,0 +1,143 @@
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=8M KOALA_THREADS=4 sh -c "timeout 120 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=8M KOALA_THREADS=1 sh -c "timeout 120 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=stw KOALA_GC_MAX=8M KOALA_THREADS=4 sh -c "timeout 120 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=stw KOALA_GC_MAX=8M KOALA_THREADS=1 sh -c "timeout 120 koala %s" | filecheck %s
+//
+// gh-153: large dict/list growth under cms. The entries/backing memcpy and the
+// resize rehash now poll safepoints in chunks, so an STW handshake may stop the
+// mutator MID-copy / MID-resize. The unpublished new block is rooted (shadow
+// stack) and every copied ref stays live in the old block until publish, so a
+// mid-copy stop must lose nothing. Int-only Part A makes entries_alloc the sole
+// GC allocation during growth, so async kicks land exactly in the init/copy
+// window; object values plus churn workers (Part B/C) add external kicks that
+// can land mid-resize. Readback sums verify no value was prematurely swept
+// (debug VERIFY / asan catch a lost ref too). cms and stw must agree.
+
+import "std/co"
+import "std/gc"
+
+class V {
+    var x int
+
+    func __init__(x int) {
+        self.x = x
+    }
+}
+
+func churn(n int) int {
+    var d = dict[int, list[int]]()
+    var i = 0
+    while i < 32 {
+        var v = list[int]()
+        v.append(n * 100 + i)
+        d[i] = v
+        i += 1
+    }
+    i = 0
+    while i < 32 {
+        if i % 2 == 0 { d.remove(i) }
+        i += 1
+    }
+    var s = 0
+    for k in d.keys() { s += d[k][0] }
+    return s
+}
+
+func main() {
+    /* Part A: int-only dict, 3 rounds of grow -> readback -> clear */
+    var total = 0
+    var expect = 0
+    var r = 0
+    while r < 3 {
+        var d = dict[int, int]()
+        var i = 0
+        while i < 40000 {
+            d[i] = r * 100000 + i
+            i += 1
+        }
+        var s = 0
+        for k in d.keys() { s += d[k] }
+        total += s
+        d.clear()
+        i = 0
+        while i < 40000 {
+            expect += r * 100000 + i
+            i += 1
+        }
+        gc.collect()
+        r += 1
+    }
+
+    /* Part B: object values + churn workers driving cycles mid-growth */
+    var ts = list[co.Task[int]]()
+    var k = 0
+    while k < 16 {
+        ts.append(co.spawn[int](churn, k))
+        k += 1
+    }
+    var m = dict[int, V]()
+    var j = 0
+    while j < 20000 {
+        m[j] = V(j)
+        j += 1
+    }
+    var ms = 0
+    for kk in m.keys() { ms += m[kk].x }
+    var mexpect = 0
+    j = 0
+    while j < 20000 {
+        mexpect += j
+        j += 1
+    }
+    m.clear()
+    gc.collect()
+
+    /* Part C: list backing growth while the workers keep the GC busy */
+    var a = list[int]()
+    var t = 0
+    while t < 120000 {
+        a.append(t)
+        t += 1
+    }
+    var lsum = 0
+    for v in a { lsum += v }
+    var aexpect = 0
+    t = 0
+    while t < 120000 {
+        aexpect += t
+        t += 1
+    }
+
+    var ws = 0
+    for tk in ts { ws += tk.get()! }
+    var wexpect = 0
+    k = 0
+    while k < 16 {
+        var i = 1
+        while i < 32 {
+            if i % 2 != 0 { wexpect += k * 100 + i }
+            i += 1
+        }
+        k += 1
+    }
+
+    if total != expect {
+        print("BAD DICT SUM")
+        return
+    }
+    if ms != mexpect {
+        print("BAD OBJ SUM")
+        return
+    }
+    if lsum != aexpect {
+        print("BAD LIST SUM")
+        return
+    }
+    if ws != wexpect {
+        print("BAD WORKER SUM")
+        return
+    }
+    print("dict grow ok")
+}
+
+// CHECK: dict grow ok

@@ -1,0 +1,281 @@
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=512K KOALA_THREADS=4 sh -c "timeout 60 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=512K KOALA_THREADS=1 sh -c "timeout 60 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=stw KOALA_GC_MAX=512K KOALA_THREADS=4 sh -c "timeout 60 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=stw KOALA_GC_MAX=512K KOALA_THREADS=1 sh -c "timeout 60 koala %s" | filecheck %s
+//
+// gh-146 step 6.3: collections GC-block SATB regression (§8.5, §10.4).
+// Stack / Queue / Deque element storage moved from malloc'd Vector/Ring to
+// scannable GC VALUES blocks (Stack: array+size, Queue/Deque: GcRing), swapped
+// via gc_wb_store_ptr and written through gc_wb_values_store / _move. Workers
+// storm a tiny heap (512K) with fill -> overwrite -> push_front/pop_front
+// (head wrap) -> insert/pop middle (flatten + move) -> pop both ends ->
+// readback -> clear -> refill, so every barrier path runs mid-mark. Object
+// values are read back after the storms: a prematurely swept value would
+// corrupt the sum (or crash under asan/VERIFY).
+//
+// Load shape follows 6.1: small containers plus explicit gc.collect() beats
+// raw allocation pressure. The element blocks now count into the GC heap and
+// an old block lives until sweep, so a big per-worker container overshoots a
+// 512K heap and dies with an out-of-memory panic instead of exercising the
+// barriers. 40 workers x (12 deque + 12 stack + 12 queue) with a collect every
+// 8 main ops stay clean under lit's full-suite CPU contention. cms and stw
+// must agree on the sentinel.
+
+import "std/co"
+import "std/gc"
+import "koala/collections" as coll
+
+func worker(n int) int {
+    var dq = coll.Deque[list[int]]()
+    var st = coll.Stack[list[int]]()
+    var q = coll.Queue[list[int]]()
+
+    /* fill: growth publishes a new block, the old one is shaded */
+    var i = 0
+    while i < 12 {
+        var a = list[int]()
+        a.append(n * 1000 + i)
+        dq.push_back(a)
+        var b = list[int]()
+        b.append(n * 1000 + i)
+        st.push(b)
+        var c = list[int]()
+        c.append(n * 1000 + i)
+        q.push(c)
+        i += 1
+    }
+
+    /* overwrite every deque slot: the old lists die mid-mark (C2 shade) */
+    i = 0
+    while i < dq.len() {
+        var nv = list[int]()
+        nv.append(dq[i][0] + 1)
+        dq[i] = nv
+        i += 1
+    }
+
+    /* push_front wraps the head, pop_front unwinds it: net zero */
+    i = 0
+    while i < 2 {
+        var f = list[int]()
+        f.append(n * 1000 + 200 + i)
+        dq.push_front(f)
+        i += 1
+    }
+    dq.pop_front()
+    dq.pop_front()
+
+    /* middle insert + pop: flatten and the move barrier, net zero */
+    var mid = list[int]()
+    mid.append(7)
+    dq.insert(5, mid)
+    dq.pop(5)
+
+    /* both ends: survivors are i = 1..10 holding n*1000+i+1 */
+    dq.pop_front()
+    dq.pop_back()
+    var s = 0
+    i = 0
+    while i < dq.len() {
+        s += dq[i][0]
+        i += 1
+    }
+    /* clear drops a block with live refs, then a fresh one is published */
+    dq.clear()
+    i = 0
+    while i < 6 {
+        var v = list[int]()
+        v.append(i)
+        dq.push_back(v)
+        i += 1
+    }
+    i = 0
+    while i < dq.len() {
+        s += dq[i][0]
+        i += 1
+    }
+
+    /* stack: pop 4, then push/pop 4 reuses the vacated slots (C2) */
+    i = 0
+    while i < 4 {
+        st.pop()
+        i += 1
+    }
+    i = 0
+    while i < 4 {
+        var t = list[int]()
+        t.append(n * 1000 + 100 + i)
+        st.push(t)
+        i += 1
+    }
+    i = 0
+    while i < 4 {
+        st.pop()
+        i += 1
+    }
+    while !st.empty() { s += st.pop()[0] }
+    i = 0
+    while i < 6 {
+        var v2 = list[int]()
+        v2.append(i)
+        st.push(v2)
+        i += 1
+    }
+    st.clear()
+    i = 0
+    while i < 6 {
+        var v3 = list[int]()
+        v3.append(i)
+        st.push(v3)
+        i += 1
+    }
+    while !st.empty() { s += st.pop()[0] }
+
+    /* queue: same shape; FIFO means the push/pop pair shifts the window */
+    i = 0
+    while i < 4 {
+        q.pop()
+        i += 1
+    }
+    i = 0
+    while i < 4 {
+        var t2 = list[int]()
+        t2.append(n * 1000 + 100 + i)
+        q.push(t2)
+        i += 1
+    }
+    i = 0
+    while i < 4 {
+        q.pop()
+        i += 1
+    }
+    while !q.empty() { s += q.pop()[0] }
+    i = 0
+    while i < 6 {
+        var v4 = list[int]()
+        v4.append(i)
+        q.push(v4)
+        i += 1
+    }
+    q.clear()
+    i = 0
+    while i < 6 {
+        var v5 = list[int]()
+        v5.append(i)
+        q.push(v5)
+        i += 1
+    }
+    while !q.empty() { s += q.pop()[0] }
+
+    return s
+}
+
+func main() {
+    var ts = list[co.Task[int]]()
+    var k = 0
+    while k < 40 {
+        ts.append(co.spawn[int](worker, k))
+        k += 1
+    }
+
+    /* main-owned containers storm while the workers drive GC cycles */
+    var md = coll.Deque[list[int]]()
+    var ms = coll.Stack[list[int]]()
+    var mq = coll.Queue[list[int]]()
+    var j = 0
+    while j < 48 {
+        var a = list[int]()
+        a.append(j)
+        md.push_back(a)
+        var b = list[int]()
+        b.append(j)
+        ms.push(b)
+        var c = list[int]()
+        c.append(j)
+        mq.push(c)
+        if j % 8 == 0 { gc.collect() }
+        j += 1
+    }
+    /* overwrite every main deque slot */
+    j = 0
+    while j < md.len() {
+        var nv = list[int]()
+        nv.append(md[j][0] + 1)
+        md[j] = nv
+        if j % 8 == 0 { gc.collect() }
+        j += 1
+    }
+    /* middle insert/pop and front push/pop pairs: net zero, all barrier paths */
+    j = 0
+    while j < 16 {
+        var m = list[int]()
+        m.append(j)
+        md.insert(3, m)
+        md.pop(3)
+        md.push_front(m)
+        md.pop_front()
+        if j % 8 == 0 { gc.collect() }
+        j += 1
+    }
+    var msum = 0
+    j = 0
+    while j < md.len() {
+        msum += md[j][0]
+        j += 1
+    }
+    md.clear()
+    while !ms.empty() { ms.pop() }
+    while !mq.empty() { mq.pop() }
+
+    var total = 0
+    for t in ts { total += t.get()! }
+
+    /* int-only mirror of the worker arithmetic */
+    var expect = 0
+    var n = 0
+    while n < 40 {
+        var i = 1
+        while i <= 10 {
+            expect += n * 1000 + i + 1
+            i += 1
+        }
+        i = 0
+        while i <= 7 {
+            expect += n * 1000 + i
+            i += 1
+        }
+        /* queue is FIFO: the push4/pop4 pair shifts the window, so the
+         * survivors are i = 8..11 plus the four pushed values 100..103 */
+        i = 8
+        while i <= 11 {
+            expect += n * 1000 + i
+            i += 1
+        }
+        i = 0
+        while i <= 3 {
+            expect += n * 1000 + 100 + i
+            i += 1
+        }
+        /* three refills of 0..5 */
+        expect += 45
+        n += 1
+    }
+    if total != expect {
+        print("BAD WORKER SUM")
+        return
+    }
+    /* main deque: 48 slots holding j+1 after the overwrite */
+    var mexpect = 0
+    var mj = 0
+    while mj < 48 {
+        mexpect += mj + 1
+        mj += 1
+    }
+    if msum != mexpect {
+        print("BAD MAIN SUM")
+        return
+    }
+    print("collections satb ok")
+}
+
+// CHECK: collections satb ok

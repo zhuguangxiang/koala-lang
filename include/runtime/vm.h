@@ -7,6 +7,7 @@
 #define _KOALA_VM_H_
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include "co/co_internal.h"
 #include "list.h"
 #include "object.h"
@@ -143,6 +144,16 @@ typedef struct _KoalaState {
     /* native temporary roots (shadowstack.h) */
     struct _ShadowStack *shadow;
 
+    /*
+     * CMS lazy stack scan (§5): gc_epoch is the collection snapshot cycle that
+     * already covered this G's stack; gc_scanning is a claim flag held (1) while
+     * the GC thread scans the stack. The scheduler switch-in channel and
+     * release_exec synchronize on gc_scanning so a running or freed stack is
+     * never scanned concurrently. Both stay 0 in stw mode.
+     */
+    _Atomic uint32_t gc_epoch;
+    _Atomic uint32_t gc_scanning;
+
     /* task, see co/co_g.c */
     TaskStruct task;
 
@@ -183,6 +194,34 @@ void kl_m_set_current(ThreadState *ts);
 
 /* current G */
 static inline KoalaState *__ks(void) { return kl_m_current()->current; }
+
+/*
+ * CMS GC-thread channel (§5, issue gh-150): claim one frozen G's stack for the
+ * GC thread (CAS gc_scanning 0->1). The caller holds sched.lock and has seen
+ * gc_epoch lag snap_epoch, but the switch-in channel (gc_stack_scan_switch_in)
+ * updates gc_epoch and gc_scanning without that lock: it may have covered this
+ * G and let it resume (or finish and recycle its stack) between that test and
+ * this CAS. Re-check the epoch after winning the claim -- holding the claim
+ * blocks switch-in, so the re-check is stable -- and drop a stale claim instead
+ * of handing a rewritten or recycled stack to the scanner. Mirrors the
+ * switch-in channel's own double-check. Returns 1 when the claim is held for
+ * the caller to scan, 0 otherwise.
+ */
+static inline int kl_g_claim_try(KoalaState *ks, uint32_t snap_epoch)
+{
+    uint32_t expected = 0;
+    if (!atomic_compare_exchange_strong_explicit(&ks->gc_scanning, &expected, 1,
+                                                 memory_order_acq_rel, memory_order_acquire)) {
+        return 0;
+    }
+
+    if (atomic_load_explicit(&ks->gc_epoch, memory_order_acquire) == snap_epoch) {
+        /* the switch-in channel covered this G in the race window */
+        atomic_store_explicit(&ks->gc_scanning, 0, memory_order_release);
+        return 0;
+    }
+    return 1;
+}
 
 #ifdef __cplusplus
 }

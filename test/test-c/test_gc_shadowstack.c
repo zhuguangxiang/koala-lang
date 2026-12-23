@@ -8,7 +8,7 @@
 #include "shadowstack.h"
 #include "testhelp.h"
 
-/* gc_mark_value skips type objects; gc.c references type_type */
+/* gc_mark_value skips type objects; gc_cms.c references type_type */
 TypeObject type_type;
 
 /* the roots: one G on a P */
@@ -42,6 +42,15 @@ void kl_p_mark(void (*mark)(void *))
 {
     KoalaState *ks;
     list_foreach(ks, task.all_link, &all_g) mark(ks);
+}
+
+/* cms-only claim channel: the scheduler is stubbed here, no frozen G to scan */
+int kl_g_claim_frozen(KoalaState **out, int max, uint32_t snap_epoch)
+{
+    (void)out;
+    (void)max;
+    (void)snap_epoch;
+    return 0;
 }
 
 static void init_root(void)

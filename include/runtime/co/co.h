@@ -48,6 +48,8 @@ extern "C" {
 #define KL_MAX_PROCS 256
 #endif
 
+struct _WBCache; /* per-P write barrier buffer, private to the collector */
+
 /* P: scheduling resources, held by one M */
 typedef struct _Processor {
     /* runnable G: the owner pushes at the bottom, the owner and thieves take
@@ -62,6 +64,11 @@ typedef struct _Processor {
     RegionPool regions;
     /* per-P GC span cache, written by the owner only */
     MCache mc;
+    /*
+     * per-P write barrier buffer (CMS, design §3.4), owner P writes;
+     * lazily allocated on first record.
+     */
+    struct _WBCache *wb;
     /* printed at exit with KOALA_CO_STATS */
     struct {
         uint64_t switches;
@@ -104,6 +111,13 @@ int kl_g_nlive(void);
 
 /* GC roots: mark every alive G */
 void kl_p_mark(void (*mark)(void *));
+
+/*
+ * CMS GC-thread channel (§5): under sched.lock, claim frozen stacks of alive G
+ * whose gc_epoch lags snap_epoch into out (max entries); returns the count. The
+ * caller scans out[] after unlocking, then releases each claim. See co_p.c.
+ */
+int kl_g_claim_frozen(KoalaState **out, int max, uint32_t snap_epoch);
 
 /* number of P in use */
 int kl_p_count(void);

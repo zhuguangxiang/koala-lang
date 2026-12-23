@@ -11,6 +11,7 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include "bytesobj.h"
+#include "gc.h"
 #include "listobj.h"
 #include "safepoint.h"
 #include "tupleobj.h"
@@ -74,12 +75,20 @@ typedef struct _Ipv4AddrObject {
     TValue octets;
 } Ipv4AddrObject;
 
+/* Trace the address bytes */
+static void _ipv4_addr_mark(Object *obj)
+{
+    Ipv4AddrObject *o = (Ipv4AddrObject *)obj;
+    gc_mark_value(&o->octets);
+}
+
 TypeObject ipv4_addr_type = {
     ._type = &type_type,
     ._nfields = 1,
     .name = "Ipv4Addr",
     .flags = TP_FLAGS_CLASS,
     .objsize = sizeof(Ipv4AddrObject),
+    ._mark = _ipv4_addr_mark,
 };
 
 typedef struct _Ipv6AddrObject {
@@ -87,12 +96,20 @@ typedef struct _Ipv6AddrObject {
     TValue octets;
 } Ipv6AddrObject;
 
+/* Trace the address bytes */
+static void _ipv6_addr_mark(Object *obj)
+{
+    Ipv6AddrObject *o = (Ipv6AddrObject *)obj;
+    gc_mark_value(&o->octets);
+}
+
 TypeObject ipv6_addr_type = {
     ._type = &type_type,
     ._nfields = 1,
     .name = "Ipv6Addr",
     .flags = TP_FLAGS_CLASS,
     .objsize = sizeof(Ipv6AddrObject),
+    ._mark = _ipv6_addr_mark,
 };
 
 // IpAddr carries three fields: the v4/v6 discriminator and one of the
@@ -105,12 +122,21 @@ typedef struct _IpAddrObject {
     TValue v6;
 } IpAddrObject;
 
+/* Trace whichever address object is populated; is_v4 is a bool */
+static void _ip_addr_mark(Object *obj)
+{
+    IpAddrObject *o = (IpAddrObject *)obj;
+    gc_mark_value(&o->v4);
+    gc_mark_value(&o->v6);
+}
+
 TypeObject ip_addr_type = {
     ._type = &type_type,
     ._nfields = 3,
     .name = "IpAddr",
     .flags = TP_FLAGS_CLASS,
     .objsize = sizeof(IpAddrObject),
+    ._mark = _ip_addr_mark,
 };
 
 typedef struct _SocketAddrObject {
@@ -119,12 +145,20 @@ typedef struct _SocketAddrObject {
     TValue port; // int
 } SocketAddrObject;
 
+/* Trace the address object; port is an int */
+static void _socket_addr_mark(Object *obj)
+{
+    SocketAddrObject *o = (SocketAddrObject *)obj;
+    gc_mark_value(&o->ip);
+}
+
 TypeObject socket_addr_type = {
     ._type = &type_type,
     ._nfields = 2,
     .name = "SocketAddr",
     .flags = TP_FLAGS_CLASS,
     .objsize = sizeof(SocketAddrObject),
+    ._mark = _socket_addr_mark,
 };
 
 // Build an Ipv4Addr from a 4-byte network-order address.

@@ -13,8 +13,9 @@ extern "C" {
 #endif
 
 /*
- * Open-addressing map backing dict ONLY (hashset and other users stay on
- * the generic chained HashMap in common/). Python-style compact layout:
+ * Open-addressing map backing dict and hashset (a set is a map whose value
+ * slot is unused). Other users stay on the generic chained HashMap in
+ * common/. Python-style compact layout:
  *
  *   indices: sparse open-addressing table of int32 dense indices,
  *            -1 = empty slot, -2 = tombstone;
@@ -46,13 +47,20 @@ typedef struct _DictMapEntry {
 } DictMapEntry;
 
 typedef struct _DictMap {
-    /* open-addressing index table, power-of-two sized (0 before 1st insert) */
+    /* logical GC host (the dict object): gc_wb_store_ptr checks its color
+     * when swapping the entries storage block (§8.5 C3) */
+    Object *owner;
+    /* open-addressing index table, power-of-two sized (0 before 1st insert).
+     * Pure int32, no references: malloc'd, never read by the GC. */
     int32_t *indices;
     int size;
     int mask;
     /* resize when nentries reaches this (2/3 of size) */
     int grow_at;
-    /* dense entry array in insertion order */
+    /* head of the scannable GC block holding the dense array (§8.5 C1);
+     * swapped via gc_wb_store_ptr, old block shaded and left to sweep */
+    void *entries_blk;
+    /* dense entry array in insertion order (points inside entries_blk) */
     DictMapEntry *entries;
     /* dense slots in use (live + tombstones) */
     int nentries;
@@ -67,9 +75,10 @@ typedef struct _DictMap {
     DictMapEqualFunc equal;
 } DictMap;
 
-void dictmap_init(DictMap *m, DictMapEqualFunc equal);
+void dictmap_init(DictMap *m, Object *owner, DictMapEqualFunc equal);
 
-/* Release the index table and the dense array; the map is zeroed after. */
+/* Release the index table; shade the live entries and leave the entries GC
+ * block to the sweep (never freed here, §8.5). The map is zeroed after. */
 void dictmap_fini(DictMap *m);
 
 static inline int dictmap_count(DictMap *m) { return m->count; }

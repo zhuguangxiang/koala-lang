@@ -11,6 +11,7 @@
 #include "args.h"
 #include "atom.h"
 #include "bytesobj.h"
+#include "co/co.h"
 #include "debug.h"
 #include "excobj.h"
 #include "gc.h"
@@ -18,7 +19,6 @@
 #include "jit/jit.h"
 #include "log.h"
 #include "modobj.h"
-#include "co/co.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -38,13 +38,21 @@ KOALA_NOINLINE_TLS void kl_m_set_current(ThreadState *ts) { __ts = ts; }
 static void kl_g_mark(Object *obj)
 {
     KoalaState *ks = (KoalaState *)obj;
-    TaskStruct *t = &ks->task;
-    gc_mark(t->fn);
-    for (int i = 0; i < t->nargs; i++) gc_mark_value(&t->args[i]);
-    gc_mark_value(&t->result);
-    gc_mark(t->group);
     /* ks->exc is mm-allocated, not a GC block */
-    if (ks->stack_base) gc_mark_stack(ks);
+    /*
+     * §5/B1-R: result/group outlive finish and are never freed, so mark them
+     * in every phase: a finished G leaves sched.all, and a later cycle reaches
+     * its ks only through the Task object's gray scan.
+     * §5/B1: fn/args/nargs and the stack are scanned only with the world
+     * stopped (stw FULL, cms STW-1/Remark/FULL): release_exec frees args
+     * concurrently during CO_MARK; the stack goes through the gc_epoch claim
+     * + dual channel there.
+     */
+    gc_g_mark_stable(ks);
+    if (!gc_is_co_mark()) {
+        gc_g_mark_meta(ks);
+        if (ks->stack_base) gc_mark_stack(ks);
+    }
 }
 
 /* Release what a collected G still holds; the GC frees the object itself */
@@ -114,6 +122,8 @@ int kl_run_first_g(char *path, char *verb, int (*body)(Object *m))
     kl_g_spawn_main(kl_new_cfunc("main", first_main, NULL), NULL, 0);
     /* after the first G: a worker with no G alive would leave at once */
     kl_m_start(nthreads);
+    /* every mutator is up: open the GC trigger gate (cms startup window) */
+    gc_ready();
     kl_p_schedule();
     return first.status;
 }
@@ -209,6 +219,16 @@ static int kl_fast_exit_enabled(void)
 
 void koala_finalize(void)
 {
+    /*
+     * GC at rest before ANY teardown (§3.1 exit window): static type cleanup,
+     * G release and the stop-count rebalance in kl_m_stop must never overlap a
+     * cycle. Quiescing after kl_fini_static_types left the marker reading type
+     * metadata this thread had already freed (asan heap-use-after-free in
+     * gc_mark_value <- instance_mark); quiescing only before kl_m_stop fixed
+     * the gh-151 exit hang but not that window. Shared by normal and fast exit.
+     */
+    gc_quiesce();
+
     /* print jit stats before gc_fini closes the std streams */
     kl_jit_fini();
 
@@ -225,7 +245,7 @@ void koala_finalize(void)
          * _free hook flushes output; C stdio is flushed when main returns.
          * Open fds are closed by the kernel, orphan children by init.
          */
-        gc_stop();
+        gc_fini_fast();
         kl_m_fini();
         fini_log();
         return;

@@ -545,6 +545,20 @@
 
 - [ ] 进行中（5c/8）：调研 + C 侧 + libs/koala/kldb 包 + 交互增强（4a help/前缀/alias、4b readline 行编辑/历史/Tab 命令名补全）+ 5a 断点管理（enable/disable/ignore/tbreak/info break）+ 5c 查看增强（info locals/args/frame、l <n>/l <file>:<n>、locals() 原语，v1 后备同步）完成；5b 条件断点、5d set（gh-139）、5e 局部名补全、display、6 协程均暂缓，P2 输入加固（R2/R3）/P3 A′ 决策文档列入跟踪；下一步 7 脚本/tty；732/732 + C 16/16 → [详情](issue-gh-141.md)
 
+## gh-148. 词法器把 +/- 吞进数字字面量：无空格 1+1 解析失败
+
+- [ ] 待修复：koala.l 五条数字规则带 `[+-]?` 前缀，二元 +/- 后紧跟数字无空格时符号被吞进字面量（`print(1+1)` 解析失败、`print(1 + 1)` 正常）；语法层已有一元 +/-，方案为删词法前缀 + INT64_MIN 特例迁移，等待确认 → [详情](issue-gh-148.md)
+
+## gh-149. 显式 gc.collect 挂起 G、不占住 M（cms M6 优化 B，已拍板暂缓）
+
+- [ ] 暂缓（2026-12-22 拍板）：可行性三前提 + 补充核实（M:P 静态 1:1 无 handoffp、工作窃取缓解占 M 影响）已留档；A 已解决主要矛盾，待「多 G 频繁 gc.collect 实际场景或 benchmark 佐证」再重启 → [详情](issue-gh-149.md)
+
+## gh-152. cms 全类型验收放开与 gc.snap_enabled 默认值翻转（决策 B，待拍板）
+
+- [ ] 待拍板（2026-12-23 拍板：独立 issue 跟踪，暂不解决）：gh-146 遗留的两个收尾决策——放开 §11.2 全类型 cms 验收 + `gc.snap_enabled` 默认 0→1；技术前提已具备（步骤 6 容器缺口全闭合、gc.c 退役），维持现状无功能损失（cms 仍 opt-in、白盒显式开快照）；**全量 cms 试跑已零失败**（2026-12-23 导出 KOALA_GC_MODE=cms：三套 gate lit 744/0/1 + C 18/18·18/18·17/17、0 ASan 报告，全量库 4408 断言 0 失败）；**co_perf 收益实测**（同日，留档 results-coperf-cms.md）：alloc_obj 单 P 1.80× 反超 Go、alloc_mt 1.5–1.9×（P=8 追平 Go），str_concat 代价场景慢 2× 已归因大块锁护送（判别实验：改 span 路径 cms 反超 1.25×，非 cms 本征）；**时延补测** cms 最大停顿普遍低一个数量级（alloc_mt P=8 21.9×、累计 125×），map 系反劣 2.7× 根因已证实另立 gh-153（已修复归档，见 issues.done.md） → [详情](issue-gh-152.md)
 
 
 
+## gh-154. return 脱离函数作用域致 parse_return 空指针 SIGSEGV（顶层 if/for/while 体内 return）
+
+- [ ] 已立单（2026-12-23 复现取证；**用户裁定暂不修复**）：顶层 `if true { return }`（及 for/while 体内 return）使 `parse_return`（parser.c:4114）对 `get_current_function()` 返回的 NULL 无条件解引用 `fn_sym->ret` → SIGSEGV（139，debug/release 皆现，gdb 栈坐实）；对照 `parse_break/continue` 有 `find_loop_scope` 判空守卫而 return 缺同类函数上下文守卫，irgen `build_return`（irgen.c:3001）同缺口；方案为镜像守卫干净报错「return statement must be inside a function.」+ 回归测试；关联 gh-40（关键字文案）/gh-44（break/continue 越界，潜伏）均不同 → [详情](issue-gh-154.md)

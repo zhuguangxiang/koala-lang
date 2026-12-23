@@ -116,6 +116,11 @@ static void park_unlock(KoalaState *ks)
 /* Free frames, args and region of a dead G, not on its own stack */
 void release_exec(Processor *p, KoalaState *ks)
 {
+    /*
+     * cms: the GC thread may hold a claim scanning this stack (§5); wait it out
+     * before the region is recycled, so it never reads a freed stack
+     */
+    gc_stack_wait_scan(ks);
     free_frames(ks->cf);
     ks->cf = NULL;
     free_frames(ks->cf_cache);
@@ -131,7 +136,8 @@ void release_exec(Processor *p, KoalaState *ks)
 void finish(KoalaState *ks, TValue result)
 {
     TaskStruct *t = &ks->task;
-    t->result = result;
+    /* seqlock publish: the GC may double-read result during CO_MARK (B1-R) */
+    gc_wb_store_one(&t->result, result);
     co_set_state(ks, KS_DONE);
     pthread_mutex_lock(&sched.lock);
     list_remove(&t->all_link);
@@ -283,6 +289,7 @@ static KoalaState *spawn_with_region(Object *fn, TValue *args, int nargs, Region
     co_bind_region(ks, r);
     co_set_call(ks, fn, args, nargs);
     co_set_state(ks, KS_RUNNING);
+    gc_g_spawn_epoch(ks);
     init_list(&ks->task.link);
     init_list(&ks->wait.link);
     pthread_mutex_init(&ks->task.lock, NULL);

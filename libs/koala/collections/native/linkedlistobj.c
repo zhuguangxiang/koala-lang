@@ -4,68 +4,124 @@
  */
 
 #include "collections/linkedlistobj.h"
+#include "abstract.h"
 #include "buffer.h"
 #include "gc.h"
 #include "rangeobj.h"
 #include "shadowstack.h"
-#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* One element node, private to this translation unit: nodes are an
- * implementation detail, `LinkedListObject` owns them through the sentinel
- * only. The embedded `List` link makes splicing O(1). */
+/*
+ * One element node, a GC object private to this translation unit (design §8.5):
+ * the collector may scan it concurrently with the mutator, so it is never
+ * freed by hand. `next`/`prev` are NULL at the ends, so a node's _mark can walk
+ * the chain without knowing the list's sentinel.
+ */
 typedef struct _LinkedListNode {
-    List link;
+    OBJECT_HEAD
     TValue value;
+    struct _LinkedListNode *next;
+    struct _LinkedListNode *prev;
 } LinkedListNode;
+
+static void ll_node_mark(Object *obj)
+{
+    LinkedListNode *node = (LinkedListNode *)obj;
+    gc_mark_value(&node->value);
+    gc_mark(node->next);
+}
+
+/* internal node type: not a Koala class, no methods and no _free */
+static TypeObject ll_node_type = {
+    ._type = &type_type,
+    .name = "LinkedListNode",
+    ._mark = ll_node_mark,
+};
 
 /*---------------------------------------------------------------------------+
  |  Node helpers                                                             |
  |                                                                           |
- |  All of them return NULL once the sentinel is reached, so callers never   |
- |  have to compare against `&ll->head` themselves.                          |
+ |  All of them return NULL at the end of the chain, so callers never have   |
+ |  to compare against a sentinel themselves.                                |
  +---------------------------------------------------------------------------*/
 
-static inline LinkedListNode *ll_first(LinkedListObject *ll)
-{
-    List *link = ll->head.next;
-    return (link == &ll->head) ? NULL : list_entry(link, LinkedListNode, link);
-}
+static inline LinkedListNode *ll_first(LinkedListObject *ll) { return ll->first; }
 
-static inline LinkedListNode *ll_last(LinkedListObject *ll)
-{
-    List *link = ll->head.prev;
-    return (link == &ll->head) ? NULL : list_entry(link, LinkedListNode, link);
-}
+static inline LinkedListNode *ll_last(LinkedListObject *ll) { return ll->last; }
 
 static inline LinkedListNode *ll_next(LinkedListObject *ll, LinkedListNode *node)
 {
-    List *link = node->link.next;
-    return (link == &ll->head) ? NULL : list_entry(link, LinkedListNode, link);
+    return node->next;
 }
 
 static inline LinkedListNode *ll_prev(LinkedListObject *ll, LinkedListNode *node)
 {
-    List *link = node->link.prev;
-    return (link == &ll->head) ? NULL : list_entry(link, LinkedListNode, link);
+    return node->prev;
 }
 
 static LinkedListNode *ll_new_node(TValue value)
 {
-    LinkedListNode *node = malloc(sizeof(LinkedListNode));
+    LinkedListNode *node = gc_alloc(sizeof(LinkedListNode));
+    INIT_OBJECT_HEAD(node, &ll_node_type, 0);
+    /* black-new during concurrent mark (§3.3): plain stores are safe */
     node->value = value;
-    init_list(&node->link);
+    node->next = NULL;
+    node->prev = NULL;
     return node;
+}
+
+/*
+ * Link `node` at the tail. Every published pointer goes through the barrier:
+ * it shades the old target (unless the owner is black) and release-publishes
+ * the new one, so a concurrent scanner sees a consistent chain.
+ */
+static void ll_link_back(LinkedListObject *ll, LinkedListNode *node)
+{
+    LinkedListNode *prev = ll->last;
+    node->prev = prev;
+    if (prev) {
+        gc_wb_store_ptr(prev, (void **)&prev->next, node);
+    } else {
+        gc_wb_store_ptr(ll, (void **)&ll->first, node);
+    }
+    gc_wb_store_ptr(ll, (void **)&ll->last, node);
+}
+
+/* Link `node` at the head. Mirror of ll_link_back. */
+static void ll_link_front(LinkedListObject *ll, LinkedListNode *node)
+{
+    LinkedListNode *next = ll->first;
+    node->next = next;
+    if (next) {
+        gc_wb_store_ptr(next, (void **)&next->prev, node);
+    } else {
+        gc_wb_store_ptr(ll, (void **)&ll->last, node);
+    }
+    gc_wb_store_ptr(ll, (void **)&ll->first, node);
+}
+
+/* Splice `node` in front of `at`. */
+static void ll_link_before(LinkedListObject *ll, LinkedListNode *at, LinkedListNode *node)
+{
+    LinkedListNode *prev = at->prev;
+    node->prev = prev;
+    node->next = at;
+    if (prev) {
+        gc_wb_store_ptr(prev, (void **)&prev->next, node);
+    } else {
+        gc_wb_store_ptr(ll, (void **)&ll->first, node);
+    }
+    gc_wb_store_ptr(at, (void **)&at->prev, node);
 }
 
 /* Append one element at the tail. O(1). */
 static void ll_append(LinkedListObject *ll, TValue value)
 {
-    list_push_back(&ll->head, &ll_new_node(value)->link);
+    ll_link_back(ll, ll_new_node(value));
     ++ll->len;
     ++ll->mod_count;
 }
@@ -73,18 +129,35 @@ static void ll_append(LinkedListObject *ll, TValue value)
 /* Prepend one element at the front. O(1). */
 static void ll_prepend(LinkedListObject *ll, TValue value)
 {
-    list_push_front(&ll->head, &ll_new_node(value)->link);
+    ll_link_front(ll, ll_new_node(value));
     ++ll->len;
     ++ll->mod_count;
 }
 
-/* Unlink `node` and release it. O(1). */
+/*
+ * Unlink `node`. O(1). The dropped value is shaded (SATB: the node leaves the
+ * chain, so its value must enter the snapshot), then the links are rewired
+ * through the barrier. The node itself is NOT freed: the sweep reclaims it.
+ */
 static void ll_unlink(LinkedListObject *ll, LinkedListNode *node)
 {
-    list_remove(&node->link);
+    gc_wb_shade(node, &node->value, 1);
+
+    LinkedListNode *prev = node->prev;
+    LinkedListNode *next = node->next;
+    if (prev) {
+        gc_wb_store_ptr(prev, (void **)&prev->next, next);
+    } else {
+        gc_wb_store_ptr(ll, (void **)&ll->first, next);
+    }
+    if (next) {
+        gc_wb_store_ptr(next, (void **)&next->prev, prev);
+    } else {
+        gc_wb_store_ptr(ll, (void **)&ll->last, prev);
+    }
+
     --ll->len;
     ++ll->mod_count;
-    free(node);
 }
 
 /* Node at `index`, which must satisfy 0 <= index < len.
@@ -125,7 +198,8 @@ static TValue _ll_init(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 0);
     LinkedListObject *ll = SELF_AS(linkedlist_type);
-    init_list(&ll->head);
+    ll->first = NULL;
+    ll->last = NULL;
     ll->len = 0;
     ll->mod_count = 0;
     return no_value;
@@ -151,7 +225,8 @@ Object *kl_new_linkedlist(void)
 {
     LinkedListObject *ll = gc_alloc_obj(ll);
     INIT_OBJECT_HEAD(ll, &linkedlist_type, 0);
-    init_list(&ll->head);
+    ll->first = NULL;
+    ll->last = NULL;
     ll->len = 0;
     ll->mod_count = 0;
     return (Object *)ll;
@@ -179,7 +254,10 @@ static TValue _ll_contains(TValue *self, TValue *args, int nargs)
     LinkedListObject *ll = SELF_AS(linkedlist_type);
 
     for (LinkedListNode *node = ll_first(ll); node; node = ll_next(ll, node)) {
-        TValue eq = ll_item_equal(&args[0], &node->value);
+        /* copy before the callback: __eq__ may run user code that rewires the
+         * chain under us */
+        TValue item = node->value;
+        TValue eq = ll_item_equal(&args[0], &item);
         if (is_error(&eq)) return error_value;
         if (to_bool(&eq)) return bool_value(true);
     }
@@ -204,7 +282,8 @@ static TValue _ll_index(TValue *self, TValue *args, int nargs)
 
     LinkedListNode *node = ll_node_at(ll, (size_t)start);
     for (int64_t i = start; i < end && node; ++i, node = ll_next(ll, node)) {
-        TValue eq = ll_item_equal(&args[0], &node->value);
+        TValue item = node->value;
+        TValue eq = ll_item_equal(&args[0], &item);
         if (is_error(&eq)) return error_value;
         if (to_bool(&eq)) return int64_value(i);
     }
@@ -230,7 +309,8 @@ static TValue _ll_count(TValue *self, TValue *args, int nargs)
     int64_t count = 0;
     LinkedListNode *node = ll_node_at(ll, (size_t)start);
     for (int64_t i = start; i < end && node; ++i, node = ll_next(ll, node)) {
-        TValue eq = ll_item_equal(&args[0], &node->value);
+        TValue item = node->value;
+        TValue eq = ll_item_equal(&args[0], &item);
         if (is_error(&eq)) return error_value;
         if (to_bool(&eq)) ++count;
     }
@@ -271,8 +351,10 @@ static TValue _ll_setitem(TValue *self, TValue *args, int nargs)
         return error_value;
     }
 
-    /* No structural change: existing iterators stay valid. */
-    ll_node_at(ll, (size_t)index)->value = args[1];
+    /* No structural change: existing iterators stay valid. The node is the scan
+     * unit, so overwriting its value shades the old one. */
+    LinkedListNode *node = ll_node_at(ll, (size_t)index);
+    gc_wb_store(node, &node->value, args[1]);
     return no_value;
 }
 
@@ -389,9 +471,9 @@ static TValue _ll_insert(TValue *self, TValue *args, int nargs)
 
     LinkedListNode *node = ll_new_node(args[1]);
     if (index == n) {
-        list_push_back(&ll->head, &node->link);
+        ll_link_back(ll, node);
     } else {
-        list_add_before(&ll_node_at(ll, (size_t)index)->link, &node->link);
+        ll_link_before(ll, ll_node_at(ll, (size_t)index), node);
     }
 
     ++ll->len;
@@ -406,7 +488,8 @@ static TValue _ll_remove(TValue *self, TValue *args, int nargs)
     LinkedListObject *ll = SELF_AS(linkedlist_type);
 
     for (LinkedListNode *node = ll_first(ll); node; node = ll_next(ll, node)) {
-        TValue eq = ll_item_equal(&args[0], &node->value);
+        TValue item = node->value;
+        TValue eq = ll_item_equal(&args[0], &item);
         if (is_error(&eq)) return error_value;
         if (to_bool(&eq)) {
             ll_unlink(ll, node);
@@ -452,14 +535,12 @@ static TValue _ll_clear(TValue *self, TValue *args, int nargs)
     ASSERT(nargs == 0);
     LinkedListObject *ll = SELF_AS(linkedlist_type);
 
-    LinkedListNode *node = ll_first(ll);
-    while (node) {
-        LinkedListNode *next = ll_next(ll, node);
-        free(node);
-        node = next;
-    }
-
-    init_list(&ll->head);
+    /* Drop the chain: the pointer barrier shades the first node, whose _mark
+     * walks `next` and so keeps the whole chain (and every value) in the
+     * snapshot. The nodes themselves are reclaimed by the sweep, never freed
+     * here. */
+    gc_wb_store_ptr(ll, (void **)&ll->first, NULL);
+    gc_wb_store_ptr(ll, (void **)&ll->last, NULL);
     ll->len = 0;
     ++ll->mod_count;
     return no_value;
@@ -555,7 +636,9 @@ static TValue _ll_fmt(TValue *self, TValue *args, int nargs)
         size_t i = 0;
         for (LinkedListNode *node = ll_first(ll); node; node = ll_next(ll, node), ++i) {
             if (i > 0) buf_write_str(&fmt->buf, ", ");
-            kl_call_fmt(&node->value, fmt);
+            /* copy before the callback: user code may rewire the chain */
+            TValue item = node->value;
+            kl_call_fmt(&item, fmt);
         }
     } else {
         /* Show the first LL_FMT_EDGE and the last LL_FMT_EDGE items. */
@@ -563,7 +646,8 @@ static TValue _ll_fmt(TValue *self, TValue *args, int nargs)
         for (LinkedListNode *node = ll_first(ll); node && i < LL_FMT_EDGE;
              node = ll_next(ll, node), ++i) {
             if (i > 0) buf_write_str(&fmt->buf, ", ");
-            kl_call_fmt(&node->value, fmt);
+            TValue item = node->value;
+            kl_call_fmt(&item, fmt);
         }
 
         buf_write_str(&fmt->buf, ", ..., ");
@@ -576,7 +660,8 @@ static TValue _ll_fmt(TValue *self, TValue *args, int nargs)
         size_t j = 0;
         for (LinkedListNode *node = tail; node; node = ll_next(ll, node), ++j) {
             if (j > 0) buf_write_str(&fmt->buf, ", ");
-            kl_call_fmt(&node->value, fmt);
+            TValue item = node->value;
+            kl_call_fmt(&item, fmt);
         }
     }
 
@@ -740,35 +825,27 @@ static MethodDef linkedlist_methods[] = {
     { NULL },
 };
 
-/* nodes are mm-allocated, private to the list; a zeroed list (no __init__) has no nodes */
+/*
+ * The nodes are GC objects: marking the chain ends is enough, each node's
+ * _mark scans its own value and next. `last` is marked too, so a node already
+ * published as the tail but not yet reachable from `first` mid-splice is still
+ * covered. No _free hook -- there is no non-GC resource left, the sweep
+ * reclaims the nodes.
+ */
 static void linkedlist_mark(Object *obj)
 {
     LinkedListObject *ll = (LinkedListObject *)obj;
-    if (!ll->head.next) return;
-    for (LinkedListNode *node = ll_first(ll); node; node = ll_next(ll, node)) {
-        gc_mark_value(&node->value);
-    }
+    gc_mark(ll->first);
+    gc_mark(ll->last);
 }
 
-static void linkedlist_free(Object *obj)
-{
-    LinkedListObject *ll = (LinkedListObject *)obj;
-    if (!ll->head.next) return;
-    LinkedListNode *node = ll_first(ll);
-    while (node) {
-        LinkedListNode *next = ll_next(ll, node);
-        free(node);
-        node = next;
-    }
-    init_list(&ll->head);
-    ll->len = 0;
-}
-
-/* the iterator holds a node pointer, so the owner must outlive it */
+/* the iterator holds a node pointer, so both the owner and the cursor node
+ * must outlive it */
 static void linkedlist_iter_mark(Object *obj)
 {
     LinkedListIterObject *iter = (LinkedListIterObject *)obj;
     gc_mark(iter->owner);
+    gc_mark(iter->cur);
 }
 
 /* pub class LinkedList[T] : MutableSequence[T] { ... } */
@@ -778,7 +855,6 @@ TypeObject linkedlist_type = {
     .flags = TP_FLAGS_CLASS,
     .objsize = sizeof(LinkedListObject),
     ._mark = linkedlist_mark,
-    ._free = linkedlist_free,
     .methdefs = linkedlist_methods,
 };
 

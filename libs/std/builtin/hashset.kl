@@ -3,18 +3,19 @@
  * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
  */
 
-/// A hashset is a mutable, unordered collection of unique elements,
-/// backed by a hash table.
+/// A hashset is a mutable collection of unique elements, backed by the same
+/// open-addressing map as `dict`.
 ///
 /// It implements `MutableSet`, providing membership tests, insertion, removal,
-/// and set algebra. Iteration order is unspecified.
+/// and set algebra. Iteration follows insertion order; re-adding an element
+/// that is already present keeps its original position.
 pub class hashset[T] : MutableSet[T] {
 
     /// Create an empty hash set, or populate from `items` if provided.
     @native
     pub func __init__(items Iterable[T]? = nil) {}
 
-    /// Return an iterator over the elements. Order is unspecified.
+    /// Return an iterator over the elements, in insertion order.
     pub func iter(step = 1) Iterator[T] = HashSetIter[T](self, step)
 
     /// Return the number of elements.
@@ -82,12 +83,12 @@ pub class hashset[T] : MutableSet[T] {
     @native
     pub func __sub__(other Iterable[T]) hashset[T] {}
 
-    /// Return a list of all elements. Order is unspecified.
+    /// Return a list of all elements, in insertion order.
     @native
     pub func to_list() list[T] {}
 }
 
-/// Iterator over hashset elements. Order is unspecified.
+/// Iterator over hashset elements, in insertion order.
 class HashSetIter[T] : Iterator[T] {
 
     /// Initialize the HashSetIter with the given hashset and step size.

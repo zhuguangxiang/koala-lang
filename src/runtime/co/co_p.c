@@ -63,6 +63,30 @@ void kl_p_mark(void (*mark)(void *))
     list_foreach(ks, task.all_link, &sched.all) mark(ks);
 }
 
+/*
+ * CMS GC-thread channel (§5): under sched.lock, claim the frozen stacks of alive
+ * G whose snapshot epoch lags `snap_epoch` (CAS gc_scanning 0->1) and collect the
+ * claimed G into out. The lock pairs with finish()/release_exec: a G claimed here
+ * cannot be freed until the GC releases the claim, so the caller may scan out[]
+ * after unlocking without racing a recycled stack. Running G carry the current
+ * epoch (scanned at STW-1) and are skipped. Returns the number claimed.
+ */
+int kl_g_claim_frozen(KoalaState **out, int max, uint32_t snap_epoch)
+{
+    int n = 0;
+    pthread_mutex_lock(&sched.lock);
+    KoalaState *ks;
+    list_foreach(ks, task.all_link, &sched.all) {
+        if (n >= max) break;
+        if (atomic_load_explicit(&ks->gc_epoch, memory_order_acquire) == snap_epoch) continue;
+        if (!ks->stack_base) continue;
+        /* claim + stale-epoch re-check (issue gh-150), see kl_g_claim_try */
+        if (kl_g_claim_try(ks, snap_epoch)) out[n++] = ks;
+    }
+    pthread_mutex_unlock(&sched.lock);
+    return n;
+}
+
 /*---------------------------------------------------------------------------+
  |   Run queues                                                              |
  +---------------------------------------------------------------------------*/
@@ -195,6 +219,8 @@ void schedule(ThreadState *ts)
             next->ts = ts;
             ts->current = next;
             p->stats.switches++;
+            /* cms: cover the resumed G's stack before it runs (§5 switch-in channel) */
+            gc_stack_scan_switch_in(next);
             FiberContext dead;
             kl_g_ctx_switch(&dead, &next->task.ctx);
             panic("sched: a G returned into schedule");

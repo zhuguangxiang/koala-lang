@@ -4,7 +4,7 @@
  */
 
 /*
- * The koala `std/gc` module: python-like gc interface over runtime/gc.c.
+ * The koala `std/gc` module: python-like gc interface over runtime/gc_cms.c.
  *
  * Debug output is the module's own, independent of the koala log level and
  * built into every version. It is printed to stderr through GCHooks.
@@ -12,9 +12,9 @@
 
 #include "gc.h"
 #include <strings.h>
+#include "abstract.h"
 #include "dictobj.h"
 #include "gcmodule.h"
-#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -69,11 +69,11 @@ static void gcmod_on_collect(const GCStats *stats)
     gcmod_format_size(used, sizeof(used), gc_used());
     fprintf(stderr,
             "gc: collection #%zu: scanned %zu, freed %zu (%s), alive %zu (%s), "
-            "old %zu, perm %zu, used %s, %.3f ms (roots %.3f, scan %.3f, sweep %.3f), "
-            "total %.3f ms\n",
+            "old %zu, perm %zu, used %s, %.3f ms (roots %.3f, scan %.3f, sweep %.3f, "
+            "stw1 %.3f, stw2 %.3f), fallback %d, total %.3f ms\n",
             stats->collections, last->scanned, last->freed, freed, last->alive, alive, last->old,
-            gc_perm_count(), used, last->elapsed_ms, last->roots_ms, last->scan_ms,
-            last->sweep_ms, stats->elapsed_ms);
+            gc_perm_count(), used, last->elapsed_ms, last->roots_ms, last->scan_ms, last->sweep_ms,
+            last->stw1_ms, last->stw2_ms, last->fallback, stats->elapsed_ms);
 }
 
 void gc_set_debug(int flags)
@@ -177,6 +177,20 @@ static TValue gcmod_get_stats(TValue *self, TValue *args, int nargs)
     if (is_error(&ret)) return ret;
     snprintf(buf, sizeof(buf), "%.3f", stats.sweep_ms);
     ret = gcmod_dict_set(&dict, "sweep_ms", buf);
+    if (is_error(&ret)) return ret;
+
+    /* cms pause sums and fallback counts, all 0 in stw mode (step 5.0) */
+    snprintf(buf, sizeof(buf), "%.3f", stats.stw1_ms);
+    ret = gcmod_dict_set(&dict, "stw1_ms", buf);
+    if (is_error(&ret)) return ret;
+    snprintf(buf, sizeof(buf), "%.3f", stats.stw2_ms);
+    ret = gcmod_dict_set(&dict, "stw2_ms", buf);
+    if (is_error(&ret)) return ret;
+    snprintf(buf, sizeof(buf), "%zu", stats.pressure_fallbacks);
+    ret = gcmod_dict_set(&dict, "pressure_fallbacks", buf);
+    if (is_error(&ret)) return ret;
+    snprintf(buf, sizeof(buf), "%zu", stats.buffer_fallbacks);
+    ret = gcmod_dict_set(&dict, "buffer_fallbacks", buf);
     if (is_error(&ret)) return ret;
     return dict;
 }

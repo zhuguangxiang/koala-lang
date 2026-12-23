@@ -27,8 +27,16 @@ extern "C" {
 #define GC_SPAN_SIZE       ((uintptr_t)1 << GC_SPAN_SHIFT)
 #define GC_ARENA_SIZE      ((uintptr_t)4 << 20)
 #define GC_SPANS_PER_ARENA ((int)(GC_ARENA_SIZE / GC_SPAN_SIZE))
-#define GC_NUM_CLASSES     32
-#define GC_SMALL_MAX       2048
+/*
+ * gh-155: GC_SMALL_MAX raised from 2048 so high-churn string/bytes workloads
+ * stay on the lock-free span path instead of the per-block malloc large path.
+ * 21760 is the largest 128-aligned class keeping >=3 slots per 64KB span
+ * (worst tail waste ~25%), and keeps the class count (186) within
+ * GCSpan.sizeclass's uint8_t. Span slots are zeroed by gc_span_alloc_slot, so
+ * the nil semantics the large (calloc) path provided hold across the new range.
+ */
+#define GC_NUM_CLASSES     186
+#define GC_SMALL_MAX       21760
 #define GC_SLOT_HDR        16
 
 /* size class of a payload of `size` bytes, -1 if larger than GC_SMALL_MAX */
@@ -50,10 +58,20 @@ typedef struct _GCSpan {
     /* index of the next never used slot */
     uint16_t bump;
     uint8_t sizeclass;
-    /* the P owning the span, -1 in a central or an empty list */
+    /* the P owning the span, -1 in a central or an empty list,
+     * -2 while the GC sweeper holds it detached (§7.1)
+     */
     int16_t owner;
     /* free slots (header address), the next one at slot + GC_SLOT_HDR */
     void *freelist;
+    /*
+     * Collection cycle in which this span was last swept. The concurrent
+     * sweeper and sweep-on-take skip a span whose sweep_epoch equals the
+     * current gc.cycle (already swept this cycle); a lagging stamp means the
+     * span still holds garbage to reclaim (design §7.2). Re-stamped every
+     * cycle, so a 32-bit equality comparison is wrap-safe.
+     */
+    uint32_t sweep_epoch;
 } GCSpan;
 
 typedef struct _GCArena {
@@ -95,8 +113,14 @@ static inline GCSpan *gc_span_of(void *addr)
     return &arena->metas[(a - (uintptr_t)arena) >> GC_SPAN_SHIFT];
 }
 
-/* a span of the class `sc` with free slots, owned by `owner` */
-GCSpan *gc_span_get(GCSpanHeap *h, int sc, int owner);
+/*
+ * a span of the class `sc` with free slots, owned by `owner`. `epoch` is the
+ * caller's current collection cycle: an empty span taken here is stamped
+ * with it (nothing to sweep, §7.2). A partial span is detached as-is, even
+ * with a lagging sweep_epoch: the caller sweeps it before use (sweep-on-take,
+ * §7.1); this file never sweeps or re-stamps a partial span
+ */
+GCSpan *gc_span_get(GCSpanHeap *h, int sc, int owner, uint32_t epoch);
 /* give back a span: to the empty, partial or full list as its nfree says */
 void gc_span_put(GCSpanHeap *h, GCSpan *s);
 

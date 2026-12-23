@@ -1,0 +1,306 @@
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=512K KOALA_THREADS=4 sh -c "timeout 60 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=512K KOALA_THREADS=1 sh -c "timeout 60 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=stw KOALA_GC_MAX=512K KOALA_THREADS=4 sh -c "timeout 60 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=stw KOALA_GC_MAX=512K KOALA_THREADS=1 sh -c "timeout 60 koala %s" | filecheck %s
+//
+// gh-146 step 6.2: hashset now shares dict's DictMap, so its elements live in
+// a scannable GC block swapped via gc_wb_store_ptr and every mutation carries
+// the §10.2 SATB barriers. Before this step the set used the chained HashMap
+// with one malloc per element, which the collector could not scan at all.
+//
+// Coverage: add / duplicate-add / remove / clear / len / iteration, plus all
+// seven algebra APIs (update, |, &, -, sym_diff, is_subset, is_superset)
+// against each of the three source kinds -- hashset fast path, sequence, and
+// iterator. Workers storm a tiny heap (512K) with insert -> dup-insert ->
+// remove-half (tombstone + shrink) -> readback -> clear -> refill, so every
+// barrier path runs mid-mark. Sums are read back afterwards: a prematurely
+// swept element would corrupt them (or crash under asan/VERIFY).
+//
+// Load shape follows 6.1: small sets plus explicit gc.collect() beat raw
+// allocation pressure. The dense block now counts into the GC heap and the
+// old block lives until sweep, so oversized per-worker sets would overshoot
+// 512K and die with an out-of-memory panic instead of exercising barriers.
+//
+// Part B uses class elements whose hash() allocates and mutates a side dict,
+// exercising the callback boundary (copy + protect before hash/equal) on the
+// sequence merge path, where hash() really is re-invoked.
+
+import "std/co"
+import "std/gc"
+
+var side = dict[int, list[int]]()
+
+class E {
+    var id int
+
+    func __init__(i int) {
+        self.id = i
+    }
+
+    func hash() int {
+        /* allocate + resize another dict inside the hash callback */
+        var tmp = list[int]()
+        tmp.append(self.id)
+        side[self.id] = tmp
+        side.remove_or(self.id / 7, tmp)
+        return self.id
+    }
+
+    func __eq__(other E) bool {
+        return self.id == other.id
+    }
+}
+
+func sum_of(s hashset[int]) int {
+    var t = 0
+    for v in s { t += v }
+    return t
+}
+
+func keep_all(x int) bool {
+    return true
+}
+
+/* A Filter is Iterable but has neither len nor __getitem__, so it reaches the
+ * iterator branch of the algebra APIs (a list or range would take the sequence
+ * branch). Filters are single-pass: every call needs a fresh one. */
+func iter_src(xs list[int]) Filter[int] {
+    return filter(xs, keep_all)
+}
+
+func worker(n int) int {
+    var s = hashset[int]()
+    var i = 0
+    while i < 24 {
+        s.add(n * 1000 + i)
+        i += 1
+    }
+    /* duplicate adds must be rejected and must not grow the set */
+    i = 0
+    while i < 24 {
+        s.add(n * 1000 + i)
+        i += 1
+    }
+    if s.len() != 24 { return -1 }
+    /* remove the even offsets: tombstone shade + shrink resize swaps blocks */
+    i = 0
+    while i < 24 {
+        if i % 2 == 0 { s.remove(n * 1000 + i) }
+        i += 1
+    }
+    var sum = sum_of(s)
+    /* clear shades the live elements, then a fresh block is published */
+    s.clear()
+    if !s.empty() { return -1 }
+    i = 0
+    while i < 12 {
+        s.add(i)
+        i += 1
+    }
+    return sum + sum_of(s)
+}
+
+func main() {
+    var ts = list[co.Task[int]]()
+    var k = 0
+    while k < 48 {
+        ts.append(co.spawn[int](worker, k))
+        k += 1
+    }
+
+    /* main-owned set storms while the workers drive GC cycles */
+    var m = hashset[int]()
+    var j = 0
+    while j < 64 {
+        m.add(j)
+        if j % 8 == 0 { gc.collect() }
+        j += 1
+    }
+    var other = hashset[int]()
+    j = 0
+    while j < 64 {
+        if j % 3 == 0 { other.add(j) }
+        j += 1
+    }
+    if sum_of(m) != 2016 {
+        print("BAD MAIN SUM")
+        return
+    }
+    if sum_of(other) != 693 {
+        print("BAD OTHER SUM")
+        return
+    }
+
+    /* algebra, hashset source (fast path) */
+    if sum_of(m | other) != 2016 {
+        print("BAD UNION")
+        return
+    }
+    if sum_of(m & other) != 693 {
+        print("BAD INTERSECT")
+        return
+    }
+    if sum_of(m - other) != 1323 {
+        print("BAD DIFF")
+        return
+    }
+    if sum_of(m.sym_diff(other)) != 1323 {
+        print("BAD SYMDIFF")
+        return
+    }
+    if !other.is_subset(m) || m.is_subset(other) {
+        print("BAD SUBSET")
+        return
+    }
+    if !m.is_superset(other) || other.is_superset(m) {
+        print("BAD SUPERSET")
+        return
+    }
+    gc.collect()
+
+    /* algebra, sequence source (duplicates must collapse) */
+    var lst = list[int]()
+    j = 0
+    while j < 64 {
+        lst.append(j)
+        lst.append(j)
+        j += 1
+    }
+    if sum_of(m | lst) != 2016 {
+        print("BAD SEQ UNION")
+        return
+    }
+    if sum_of(m & lst) != 2016 {
+        print("BAD SEQ INTERSECT")
+        return
+    }
+    if !(m - lst).empty() {
+        print("BAD SEQ DIFF")
+        return
+    }
+    if !m.sym_diff(lst).empty() {
+        print("BAD SEQ SYMDIFF")
+        return
+    }
+    if !m.is_subset(lst) || !m.is_superset(lst) {
+        print("BAD SEQ RELATION")
+        return
+    }
+    gc.collect()
+
+    /* algebra, iterator source */
+    if sum_of(m | iter_src(lst)) != 2016 {
+        print("BAD ITER UNION")
+        return
+    }
+    if sum_of(m & iter_src(lst)) != 2016 {
+        print("BAD ITER INTERSECT")
+        return
+    }
+    if !(m - iter_src(lst)).empty() {
+        print("BAD ITER DIFF")
+        return
+    }
+    if !m.sym_diff(iter_src(lst)).empty() {
+        print("BAD ITER SYMDIFF")
+        return
+    }
+    if !m.is_subset(iter_src(lst)) || !m.is_superset(iter_src(lst)) {
+        print("BAD ITER RELATION")
+        return
+    }
+
+    /* update() from each source kind */
+    var u1 = hashset[int]()
+    u1.update(other)
+    var u2 = hashset[int]()
+    u2.update(lst)
+    var u3 = hashset[int]()
+    u3.update(iter_src(lst))
+    if sum_of(u1) != 693 || sum_of(u2) != 2016 || sum_of(u3) != 2016 {
+        print("BAD UPDATE")
+        return
+    }
+    /* to_list snapshots every element exactly once */
+    if m.to_list().len() != 64 {
+        print("BAD TO_LIST")
+        return
+    }
+    m.clear()
+    gc.collect()
+
+    var total = 0
+    for t in ts { total += t.get()! }
+
+    /* int-only mirror of the worker arithmetic (odd survivors + refill) */
+    var expect = 0
+    var n = 0
+    while n < 48 {
+        var i = 1
+        while i < 24 {
+            expect += n * 1000 + i
+            i += 2
+        }
+        var r = 0
+        while r < 12 {
+            expect += r
+            r += 1
+        }
+        n += 1
+    }
+    if total != expect {
+        print("BAD WORKER SUM")
+        return
+    }
+
+    /* Part B: class elements, hash callback storms, merge fast path */
+    var src = hashset[E]()
+    var b = 0
+    while b < 100 {
+        src.add(E(b))
+        b += 1
+    }
+    var dst = hashset[E]()
+    dst.update(src)
+    var bs = 0
+    for e in dst { bs += e.id }
+    if bs != 4950 {
+        print("BAD MERGE SUM")
+        return
+    }
+    /* sequence merge re-invokes hash(), so the callback boundary is live */
+    var elst = list[E]()
+    b = 0
+    while b < 100 {
+        elst.append(E(b))
+        b += 1
+    }
+    var dst2 = hashset[E]()
+    dst2.update(elst)
+    var bs2 = 0
+    for e in dst2 { bs2 += e.id }
+    if bs2 != 4950 {
+        print("BAD SEQ MERGE SUM")
+        return
+    }
+    if (dst | src).len() != 100 || (dst & src).len() != 100 {
+        print("BAD CLASS ALGEBRA")
+        return
+    }
+    if !(dst - src).empty() || !dst.sym_diff(src).empty() {
+        print("BAD CLASS DIFF")
+        return
+    }
+    if !dst.is_subset(src) || !dst.is_superset(src) {
+        print("BAD CLASS RELATION")
+        return
+    }
+    gc.collect()
+    /* deterministic checksum line: cms and stw must print byte-identical
+     * output, so the stress runner can compare the two modes (sentinel
+     * equivalence, same shape as test_gc_cms_pressure.kl's "sum:" line) */
+    print("sum:", total + bs + bs2)
+    print("hashset satb ok")
+}
+
+// CHECK: hashset satb ok

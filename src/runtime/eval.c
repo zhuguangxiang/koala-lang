@@ -6,6 +6,7 @@
 #include <math.h>
 #include "abstract.h"
 #include "debug.h"
+#include "gc.h"
 #include "jit/jit.h"
 #include "opcode_only.h"
 #include "safepoint.h"
@@ -592,6 +593,20 @@ void kl_jit_make_intf(TValue *dst, TValue *src, int idx)
     TValue v = *src;
     v.itab = vector_get_ptr(&tp->itables, idx);
     *dst = v;
+}
+
+/*
+ * OP_SET_FIELD: the same store the interpreter performs, through the write
+ * barrier (CMS step 2.2). to_obj yields the payload for both ref and intf;
+ * the instance is the scan unit, so it is the barrier's blk argument. No
+ * safepoint between the store and the barrier record.
+ */
+void kl_jit_set_field(TValue *obj, TValue *val, int off)
+{
+    Object *o = to_obj(obj);
+    InstObject *inst = (InstObject *)o;
+    ASSERT(off >= 0 && off < NR_FIELDS(inst));
+    gc_wb_store(inst, &inst->fields[off], *val);
 }
 
 /* OP_DYNAMIC_CAST: box *src into the trait named by the pool string `name_str`.

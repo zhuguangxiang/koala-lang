@@ -1,0 +1,182 @@
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=512K KOALA_THREADS=4 sh -c "timeout 60 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=512K KOALA_THREADS=1 sh -c "timeout 60 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=stw KOALA_GC_MAX=512K KOALA_THREADS=4 sh -c "timeout 60 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=stw KOALA_GC_MAX=512K KOALA_THREADS=1 sh -c "timeout 60 koala %s" | filecheck %s
+//
+// gh-146 step 6.1: dict entries GC-block SATB regression (§8.5 C1/M3, §10.2).
+// The dense entries array is now a scannable GC block swapped via
+// gc_wb_store_ptr; overwrite/delete/resize/clear shade the old refs while
+// concurrent mark scans the block. Workers storm a tiny heap (512K) with
+// insert -> overwrite -> delete-half (tombstone + shrink) -> readback ->
+// clear -> refill, so every barrier path runs mid-mark. Object values are
+// read back after the storms: a prematurely swept value would corrupt the
+// sum (or crash under asan/VERIFY).
+//
+// Load shape: small dicts plus explicit gc.collect() beats raw allocation
+// pressure. The entries array now counts into the GC heap (10312 B for a
+// cap-256 block) and the old block lives until sweep, so a big per-worker
+// dict overshoots a 512K heap and the run dies with an out-of-memory panic
+// instead of exercising the barriers -- especially under lit's full-suite
+// CPU contention, where the GC thread falls behind the mutators. 48 workers
+// x 24 entries with a collect every 8 main-dict ops drive ~16 collections
+// per run at 512K and stay clean at 32-way parallel load, inside the stress
+// script's 512K baseline and its 512K-2M random range.
+//
+// Part B adds class keys whose hash()
+// mutates a side dict (grow + shrink) and allocates, exercising the §10.2
+// callback boundary (copy + protect before hash/equal) during update()
+// merge. cms and stw must agree on the sentinel.
+
+import "std/co"
+import "std/gc"
+
+var side = dict[int, list[int]]()
+
+class K {
+    var id int
+
+    func __init__(i int) {
+        self.id = i
+    }
+
+    func hash() int {
+        /* allocate + resize another dict inside the hash callback */
+        var tmp = list[int]()
+        tmp.append(self.id)
+        side[self.id] = tmp
+        side.remove_or(self.id / 7, tmp)
+        return self.id
+    }
+
+    func __eq__(other K) bool {
+        return self.id == other.id
+    }
+}
+
+func worker(n int) int {
+    var d = dict[int, list[int]]()
+    var i = 0
+    while i < 24 {
+        var v = list[int]()
+        v.append(n * 1000 + i)
+        d[i] = v
+        i += 1
+    }
+    /* overwrite: the old value lists die mid-mark (shade on replace) */
+    i = 0
+    while i < 24 {
+        var nv = list[int]()
+        nv.append(n * 1000 + i + 1)
+        d[i] = nv
+        i += 1
+    }
+    /* delete half: tombstone shade + shrink resize swaps the block */
+    i = 0
+    while i < 24 {
+        if i % 2 == 0 { d.remove(i) }
+        i += 1
+    }
+    var s = 0
+    for k in d.keys() { s += d[k][0] }
+    /* clear shades the live entries, then a fresh block is published */
+    d.clear()
+    i = 0
+    while i < 12 {
+        var v2 = list[int]()
+        v2.append(i)
+        d[i] = v2
+        i += 1
+    }
+    for k in d.keys() { s += d[k][0] }
+    return s
+}
+
+func main() {
+    var ts = list[co.Task[int]]()
+    var k = 0
+    while k < 48 {
+        ts.append(co.spawn[int](worker, k))
+        k += 1
+    }
+
+    /* main-owned dict storms while the workers drive GC cycles */
+    var m = dict[int, list[int]]()
+    var j = 0
+    while j < 64 {
+        var mv = list[int]()
+        mv.append(j)
+        m[j] = mv
+        if j % 8 == 0 { gc.collect() }
+        j += 1
+    }
+    j = 0
+    while j < 64 {
+        var mv2 = list[int]()
+        mv2.append(j + 1)
+        m[j] = mv2
+        j += 1
+    }
+    j = 0
+    while j < 64 {
+        if j % 3 == 0 { m.remove(j) }
+        if j % 8 == 0 { gc.collect() }
+        j += 1
+    }
+    var ms = 0
+    for kk in m.keys() { ms += m[kk][0] }
+    m.clear()
+
+    var total = 0
+    for t in ts { total += t.get()! }
+
+    /* int-only mirror of the worker arithmetic (odd survivors + refill) */
+    var expect = 0
+    var n = 0
+    while n < 48 {
+        var i = 1
+        while i < 24 {
+            expect += n * 1000 + i + 1
+            i += 2
+        }
+        var r = 0
+        while r < 12 {
+            expect += r
+            r += 1
+        }
+        n += 1
+    }
+    if total != expect {
+        print("BAD WORKER SUM")
+        return
+    }
+    /* main dict mirror: survivors j % 3 != 0 hold j + 1 */
+    var mexpect = 0
+    var mj = 0
+    while mj < 64 {
+        if mj % 3 != 0 { mexpect += mj + 1 }
+        mj += 1
+    }
+    if ms != mexpect {
+        print("BAD MAIN SUM")
+        return
+    }
+
+    /* Part B: class keys, hash callback storms, update() merge fast path */
+    var src = dict[K, int]()
+    var b = 0
+    while b < 100 {
+        src[K(b)] = b
+        b += 1
+    }
+    var dst = dict[K, int]()
+    dst.update(src)
+    var bs = 0
+    for kk in dst.keys() { bs += dst[kk] }
+    if bs != 4950 {
+        print("BAD MERGE SUM")
+        return
+    }
+    print("dict satb ok")
+}
+
+// CHECK: dict satb ok

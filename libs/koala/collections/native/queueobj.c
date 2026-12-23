@@ -4,36 +4,29 @@
  */
 
 #include "collections/queueobj.h"
-#include "gc.h"
 #include "abstract.h"
+#include "gc.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* Elements are stored by value (TValue); the ring's buffer holds them, and
- * `ring.size` is the number of live elements. */
-#define QUEUE_ELEM_SIZE ((int)sizeof(TValue))
 
 /* Queues longer than QUEUE_FMT_MAX only show QUEUE_FMT_EDGE items at each end. */
 #define QUEUE_FMT_MAX  10
 #define QUEUE_FMT_EDGE 4
 
 /* Number of live elements. */
-static inline int _queue_size(QueueObject *q) { return ring_size(&q->ring); }
+static inline int _queue_size(QueueObject *q) { return gcring_size(&q->ring); }
 
 /* Pointer to the live element at `index`, 0 <= index < _queue_size(). */
-static inline TValue *_queue_at(QueueObject *q, int index)
-{
-    return (TValue *)ring_get_ptr(&q->ring, index);
-}
+static inline TValue *_queue_at(QueueObject *q, int index) { return gcring_at(&q->ring, index); }
 
 // __init__()
 static TValue _queue_init(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 0);
     QueueObject *q = SELF_AS(queue_type);
-    ring_init(&q->ring, QUEUE_ELEM_SIZE);
+    gcring_init(&q->ring, (Object *)q);
     return no_value;
 }
 
@@ -50,7 +43,7 @@ static TValue _queue_empty(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 0);
     QueueObject *q = SELF_AS(queue_type);
-    return bool_value(ring_empty(&q->ring));
+    return bool_value(gcring_empty(&q->ring));
 }
 
 // push(v T)
@@ -58,7 +51,7 @@ static TValue _queue_push(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 1);
     QueueObject *q = SELF_AS(queue_type);
-    ring_push_back(&q->ring, &args[0]);
+    gcring_push_back(&q->ring, args[0]);
     return no_value;
 }
 
@@ -69,7 +62,7 @@ static TValue _queue_pop(TValue *self, TValue *args, int nargs)
     QueueObject *q = SELF_AS(queue_type);
 
     TValue value = nil_value;
-    if (ring_pop_front(&q->ring, &value)) {
+    if (gcring_pop_front(&q->ring, &value)) {
         raise_exc_str("pop from empty queue");
         return error_value;
     }
@@ -83,7 +76,7 @@ static TValue _queue_peek(TValue *self, TValue *args, int nargs)
     ASSERT(nargs == 0);
     QueueObject *q = SELF_AS(queue_type);
 
-    TValue *front = ring_peek_front(&q->ring);
+    TValue *front = gcring_peek_front(&q->ring);
     if (!front) {
         raise_exc_str("peek from empty queue");
         return error_value;
@@ -97,8 +90,8 @@ static TValue _queue_clear(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 0);
     QueueObject *q = SELF_AS(queue_type);
-    /* Keep the buffer, drop the elements. */
-    ring_clear(&q->ring);
+    /* Drop the storage block: the barrier shades it and the sweep reclaims it. */
+    gcring_clear(&q->ring);
     return no_value;
 }
 
@@ -116,20 +109,24 @@ static TValue _queue_fmt(TValue *self, TValue *args, int nargs)
     if (size <= QUEUE_FMT_MAX) {
         for (int i = 0; i < size; ++i) {
             if (i > 0) buf_write_str(&fmt->buf, ", ");
-            kl_call_fmt(_queue_at(q, i), fmt);
+            /* copy before the callback: user code may swap the storage block */
+            TValue item = *_queue_at(q, i);
+            kl_call_fmt(&item, fmt);
         }
     } else {
         /* Show the first QUEUE_FMT_EDGE and the last QUEUE_FMT_EDGE items. */
         for (int i = 0; i < QUEUE_FMT_EDGE; ++i) {
             if (i > 0) buf_write_str(&fmt->buf, ", ");
-            kl_call_fmt(_queue_at(q, i), fmt);
+            TValue item = *_queue_at(q, i);
+            kl_call_fmt(&item, fmt);
         }
 
         buf_write_str(&fmt->buf, ", ..., ");
 
         for (int i = size - QUEUE_FMT_EDGE; i < size; ++i) {
             if (i > size - QUEUE_FMT_EDGE) buf_write_str(&fmt->buf, ", ");
-            kl_call_fmt(_queue_at(q, i), fmt);
+            TValue item = *_queue_at(q, i);
+            kl_call_fmt(&item, fmt);
         }
     }
 
@@ -143,18 +140,15 @@ static MethodDef queue_methods[] = {
     { "clear", _queue_clear },   { "fmt", _queue_fmt }, { NULL },
 };
 
-/* elements live in a mm-allocated ring, private to the queue */
+/*
+ * The elements live in a GC VALUES block, which the collector scans itself
+ * (whole capacity, unused slots are nil): marking the block is enough. No _free
+ * hook -- there is no non-GC resource left, the sweep reclaims the block.
+ */
 static void queue_mark(Object *obj)
 {
     QueueObject *q = (QueueObject *)obj;
-    int size = _queue_size(q);
-    for (int i = 0; i < size; ++i) gc_mark_value(_queue_at(q, i));
-}
-
-static void queue_free(Object *obj)
-{
-    QueueObject *q = (QueueObject *)obj;
-    ring_fini(&q->ring);
+    gc_mark(q->ring.array);
 }
 
 /* pub class Queue[T] { ... } */
@@ -164,7 +158,6 @@ TypeObject queue_type = {
     .flags = TP_FLAGS_CLASS,
     .objsize = sizeof(QueueObject),
     ._mark = queue_mark,
-    ._free = queue_free,
     .methdefs = queue_methods,
 };
 
@@ -172,7 +165,7 @@ Object *kl_new_queue(void)
 {
     QueueObject *q = gc_alloc_obj(q);
     INIT_OBJECT_HEAD(q, &queue_type, 0);
-    ring_init(&q->ring, QUEUE_ELEM_SIZE);
+    gcring_init(&q->ring, (Object *)q);
     return (Object *)q;
 }
 

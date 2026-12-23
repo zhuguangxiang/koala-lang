@@ -18,6 +18,7 @@
  * writes them from C.
  */
 
+#include "gc.h"
 #include "zlib_shim.h"
 
 typedef struct _DecompressObject {
@@ -45,19 +46,29 @@ static TypeObject decompress_type;
 
 static TValue _empty_bytes(void) { return obj_value(kl_bytes_from_data(NULL, 0)); }
 
-/* Refresh a `bytes` field from its accumulator. The accumulator keeps its
- * contents, so `unused_data` really accumulates across calls. */
-static void _publish(Buffer *buf, TValue *field)
+/*
+ * Refresh `unused_data` from its accumulator. The accumulator keeps its
+ * contents, so the field really accumulates across calls. This runs on an
+ * already published object, so the overwrite goes through the SATB barrier:
+ * the previous bytes must stay alive for the rest of the cycle (§8.5).
+ * Build the value first - allocation may reach a safepoint, and the barrier
+ * store itself must be safepoint-free (§3.1).
+ */
+static void _publish(DecompressObject *d)
 {
-    *field = obj_value(kl_bytes_from_data((uint8_t *)buf->buf, (uint32_t)buf->len));
+    Buffer *buf = &d->unused;
+    TValue bytes = obj_value(kl_bytes_from_data((uint8_t *)buf->buf, (uint32_t)buf->len));
+    gc_wb_store(d, &d->unused_data, bytes);
 }
 
 /* Publish the input the last call did not consume. CPython keeps the leftover
  * in this attribute rather than inside the engine, so a caller that feeds the
- * tail back - the documented loop - resumes exactly where it stopped. */
+ * tail back - the documented loop - resumes exactly where it stopped. Like
+ * _publish this overwrites a published field, hence the barrier. */
 static void _set_tail(DecompressObject *d, const uint8_t *p, size_t n)
 {
-    d->unconsumed_tail = obj_value(kl_bytes_from_data((uint8_t *)p, (uint32_t)n));
+    TValue bytes = obj_value(kl_bytes_from_data((uint8_t *)p, (uint32_t)n));
+    gc_wb_store(d, &d->unconsumed_tail, bytes);
 }
 
 static void _end_stream(DecompressObject *d)
@@ -169,7 +180,7 @@ static TValue _decompress_data(TValue *self, TValue *args, int nargs)
      * it to `unused_data` and returns b"". */
     if (d->eof.ival != 0) {
         if (!zlib_buf_write(&d->unused, in, n)) return error_value;
-        _publish(&d->unused, &d->unused_data);
+        _publish(d);
         return _empty_bytes();
     }
 
@@ -253,7 +264,7 @@ static TValue _decompress_data(TValue *self, TValue *args, int nargs)
                 FINI_BUF(out);
                 return error_value;
             }
-            _publish(&d->unused, &d->unused_data);
+            _publish(d);
         }
         _set_tail(d, NULL, 0);
     } else {
@@ -364,7 +375,7 @@ static TValue _decompress_copy(TValue *self, TValue *args, int nargs)
         !zlib_buf_write(&copy->dict, BUF_STR(d->dict), BUF_LEN(d->dict))) {
         return error_value;
     }
-    _publish(&copy->unused, &copy->unused_data);
+    _publish(copy);
 
     return obj_value(obj);
 }
@@ -380,13 +391,22 @@ static TValue _decompress_close(TValue *self, TValue *args, int nargs)
 }
 
 static MethodDef decompress_methods[] = {
-    { "__init__", _decompress_init },
-    { "decompress", _decompress_data },
-    { "flush", _decompress_flush },
-    { "copy", _decompress_copy },
-    { "_close", _decompress_close },
-    { NULL, NULL },
+    { "__init__", _decompress_init }, { "decompress", _decompress_data },
+    { "flush", _decompress_flush },   { "copy", _decompress_copy },
+    { "_close", _decompress_close },  { NULL, NULL },
 };
+
+/*
+ * Trace the two bytes buffers; `eof` is a bool. A static type is traced
+ * only through its own _mark, so without this hook the buffers are swept
+ * while the Decompress object is still reachable.
+ */
+static void _decompress_mark(Object *obj)
+{
+    DecompressObject *d = (DecompressObject *)obj;
+    gc_mark_value(&d->unused_data);
+    gc_mark_value(&d->unconsumed_tail);
+}
 
 static TypeObject decompress_type = {
     ._type = &type_type,
@@ -395,6 +415,7 @@ static TypeObject decompress_type = {
     .flags = TP_FLAGS_CLASS,
     .objsize = sizeof(DecompressObject),
     .methdefs = decompress_methods,
+    ._mark = _decompress_mark,
     ._free = _decompress_free,
 };
 

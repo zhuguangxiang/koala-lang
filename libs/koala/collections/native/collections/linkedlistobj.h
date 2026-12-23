@@ -6,22 +6,27 @@
 #ifndef _KOALA_LINKEDLIST_OBJECT_H_
 #define _KOALA_LINKEDLIST_OBJECT_H_
 
-#include "list.h"
 #include "object.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+/* Opaque element node: a GC object private to linkedlistobj.c (design §8.5). */
+typedef struct _LinkedListNode LinkedListNode;
+
 typedef struct _LinkedListObject {
     OBJECT_HEAD
-    /* Sentinel: `head.next` is the first node, `head.prev` is the last one.
-     * An empty list has `head.next == head.prev == &head`. */
-    List head;
+    /* NULL-terminated doubly-linked chain of GC-allocated nodes: `first` and
+     * `last` are NULL when empty. Nodes are never freed by hand -- unlinking
+     * only rewires the links (through the pointer barrier) and shades the
+     * dropped value, the sweep reclaims the node itself. */
+    LinkedListNode *first;
+    LinkedListNode *last;
     /* Cached length, so len()/empty()/index normalization are O(1). */
     size_t len;
     /* Structural modification counter. Iterators snapshot it and raise on
-     * mismatch, turning "use after free" into a clean panic. */
+     * mismatch, turning "use after unlink" into a clean panic. */
     uint32_t mod_count;
 } LinkedListObject;
 

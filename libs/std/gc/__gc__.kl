@@ -30,8 +30,9 @@ pub func get_count() (int, int, int) {}
 
 /// Return the statistics accumulated over all collections:
 /// `collections`, `collected` blocks, `collected_size` in a readable unit,
-/// and the summed timings in milliseconds: `elapsed_ms`, `roots_ms`,
-/// `scan_ms`, `sweep_ms`.
+/// the summed timings in milliseconds: `elapsed_ms`, `roots_ms`, `scan_ms`,
+/// `sweep_ms`, `stw1_ms`, `stw2_ms` (the two cms pauses, 0 in stw mode), and
+/// the cms full-fallback counts `pressure_fallbacks`, `buffer_fallbacks`.
 @native
 pub func get_stats() dict[str, str] {}
 

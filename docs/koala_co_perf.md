@@ -1,6 +1,6 @@
 # Koala vs Go 协程与 JIT 性能对比报告（release JIT）
 
-> 日期：2026-12-09（map 系重测刷新：dictmap / fast-exit 落地，见 §13.5–13.6；上一版 2026-12-08 见 git 历史）；2026-12-11 GC span 分配器刷新见 §14；2026-12-17 NOSCAN + 透明大页刷新见 §15
+> 日期：2026-12-09（map 系重测刷新：dictmap / fast-exit 落地，见 §13.5–13.6；上一版 2026-12-08 见 git 历史）；2026-12-11 GC span 分配器刷新见 §14；2026-12-17 NOSCAN + 透明大页刷新见 §15；2026-12-23 CMS 并发 GC 收益实测见 §16
 > 对比对象：Koala（**M:N 调度**）vs Go 1.26.8（`GOMAXPROCS(1)`）
 > 测试环境：Linux x86_64，22 核，31 GB RAM，`vm.max_map_count=1048576`
 > Koala 口径：**仅 release 构建 + JIT**；计算基准开 `--domtree --unroll --recursive-self-inline` 全优化。不再列 debug / 解释器。
@@ -28,6 +28,8 @@
 | **原生/runtime 负载** | alloc 慢 1.75×（span 后，旧 2.62×）；map_ops 慢 1.14× / map_fill 略胜（1.04×），map_del 反超 1.12×；str_concat ≈平手 | 胜 | Go 领先（alloc 经 span 收敛、map 经 dictmap 收敛，见 §13/§14） |
 
 **一句话**：栈模型优化（#140/#141/#142）后切换与 Go 平手、真 parked RSS 差距维持 1.7×，但固定栈预留的页表使总内存仍差 3.6×；创建纯 spawn 慢约 2.5×（旧「5–6×」系口径不对等，见 §6）；JIT 全优化在 fib/ack 胜 Go，纯循环平手，tak 与 alloc Go 胜；map 差距经 dictmap（M2）由 2.8× 收至 1.31×、map_del 已反超 1.37×，str_concat 经 S1 零拷贝后 Koala 反超（本次 1.60×）。
+
+> **2026-12-23 刷新（§16）**：启用 CMS 并发 GC（`KOALA_GC_MODE=cms`，opt-in）后，GC 主导负载大幅收敛——alloc_obj 单 P 对 Go 由落后转**反超 1.32×**、alloc_mt P=8 **追平 Go**（stw 落后 1.75×）、GC 停顿降 ~100×（70.9ms→0.7ms）；map 系/纯计算无回归。str_concat 现慢 2× 已归因大块路径锁护送（可修错配，判别实验改 span 路径后 cms 反超 stw 1.25×），见 §16.4。
 
 ---
 
@@ -404,4 +406,176 @@ hyperfine -N --warmup 3 --min-runs 10 \
     "env GOMAXPROCS=1 /tmp/alloc_obj_go"
 # noop 基线：空 main 的 .klc / Go 二进制，同参数测量后从均值中扣除
 ```
+
+---
+
+## 16. CMS 并发 GC 收益实测（2026-12-23）
+
+> 背景：gh-146（CMS 并发 GC）已结案、旧 `gc.c` 退役，cms 为 opt-in（`KOALA_GC_MODE=cms`，默认仍 stw）；全类型验收放开与快照默认值翻转待拍板（gh-152）。本节为拍板前的收益实证：同会话 **stw / cms / Go 三方交错 A/B**。
+> **口径**：release JIT 全优化预编译 `.klc`（`--domtree --unroll --recursive-self-inline --strip-lineinfo`），hyperfine `-N` 同一调用内三方交替（控制漂移），单 P 基准 `--warmup 3 --min-runs 10`、alloc_mt `--warmup 2 --min-runs 10`；Go 1.26.8 AOT，`GOMAXPROCS` 对齐 `KOALA_THREADS`；22 核 / 31 GB（会话期桌面占用 ~14 GB）。noop 基线（ms）：stw 5.3 / cms 5.7 / Go 3.3。
+> **跨会话警示**：本会话 stw 绝对值与 §14.2/§15.2 会话不可直接比（机器负载 + 触发模型重构后基线已变）；**同会话交错的 cms/stw 比值可归因**。
+> **正确性**：7 基准输出 stw/cms/Go 三方逐位一致（§12.3 预期值 + alloc_mt 1000012000000）。
+> 完整数据与归因留档：[`results-coperf-cms.md`](../test/test-bench/gc/results-coperf-cms.md)。
+
+### 16.1 单 P 主基准（纯计算 ms，均值扣各模式 noop）
+
+| bench | stw | cms | Go | cms/stw | cms vs Go |
+|---|---|---|---|---|---|
+| alloc_obj 1M | 89.2 | **49.5** | 65.2 | **1.80× 提速** | **Koala 1.32× 胜**（stw 为 Go 1.37× 胜） |
+| alloc_list 2M | 48.6 | 46.4 | 21.3 | 1.05× ≈持平 | Go 2.18× |
+| map_ops 1M | 198.9 | 192.1 | 116.0 | 1.04× ≈持平 | Go 1.66× |
+| map_fill 1M | 124.6 | 112.4 | 85.0 | 1.11× 略胜 | Go 1.32× |
+| map_del 1M | 190.0 | 183.3 | 177.4 | 1.04× ≈持平 | ≈平手 1.03× |
+| str_concat 20000 | 14.1 | **28.2** | 15.8 | **2.00× 变慢**（gh-155 已修，见 §16.4.1） | Go 1.78× |
+
+> 原始墙钟均值（ms，含启动）：alloc_obj 94.5/55.2/68.5；alloc_list 53.9/52.1/24.7；map_ops 204.2/197.8/119.3；map_fill 129.9/118.2/88.3；map_del 195.3/189.0/180.7；str_concat 19.4/33.9/19.1（顺序 stw/cms/Go）。
+
+### 16.2 alloc_mt 垃圾密集并发（全程墙钟均值 ms，含启动；§14.2 口径）
+
+| P | stw | cms | Go | cms/stw | cms vs Go |
+|---|---|---|---|---|---|
+| 1 | 153.8 | **82.4** | 63.2 | **1.87×** | Go 1.30× |
+| 2 | 130.2 | **68.2** | 57.6 | **1.91×** | Go 1.18× |
+| 4 | 108.5 | **70.8** | 60.0 | **1.53×** | Go 1.18× |
+| 8 | 113.2 | **70.2** | 64.7 | **1.61×** | **≈平手 1.08×**（stw 为 Go 1.75×） |
+
+cms 在 P≥2 后趋于 ~70 ms 平台（GC 线程/内存带宽为限），相对 stw 领先保持 1.5–1.9×；对 Go 从 stw 的 1.75× 落后收至 P=8 基本追平。
+
+### 16.3 GC stats 归因（`KOALA_GC_DEBUG=stats`）
+
+- **alloc_mt P=8**：stw **27 周期**、累计 GC **70.9 ms 全部停世界**（每周期停住全部 8 mutator）；cms **4 周期**、总停顿 **stw1 0.6 + stw2 0.1 = 0.7 ms**（~100×），~56 ms 并发清扫与 mutator 重叠。cms 周期少而大（并发清扫跟得上，触发节奏更稀）是 1.6× 的直接来源。
+- **alloc_obj 单 P**：stw 6 周期 GC 累计 91.7 ms（≈其全部墙钟，保留集逐周期增大、标记清扫全停世界）；cms 4 周期 49.1 ms 且大部分并发重叠 → 1.80×。
+- **str_concat 单 P**：stw 24 周期 GC 累计仅 1.2 ms、used 恒 ~200 KB（存活集 ~22 对象，stw 的最优情形）；cms 23 周期 GC 线程累计 22.8 ms、used 峰值 10.7 MB——见 §16.4。
+
+> **单 P 路径差异（公平性注记）**：两模式单 P 回收路径确实不同——**stw 单 P 在调用线程内联回收**（`gc_collect`，gc_cms.c:2427：调用者即整个世界，直接 `_do_collect`，无 ticket、无 STW 握手）；**cms 单 P 仍走 GC 线程**（设计 §2.1，gc_cms.c:2423 注释明示 "cms always uses the GC thread (even single P)"；minor 触发经 `gc_cms_kick` 异步唤醒，显式 collect 走 ticket 等待；GC 线程在 `gc_init` 无条件创建）。实证：`strace -f` 下 cms 单 P alloc_obj 的 166 次 `sched_yield`（来自 `gc_co_sweep`）**全部出自非主线程 TID**（主线程仅写 stdout），即并发清扫确由 GC 线程在独立核执行。故单 P 对比是「模式 vs 模式」（各走各的生产路径），alloc_obj 1.80× 是 GC 线程与 mutator 跨核重叠 + 周期更少更大的兑现，不是同路径参数差。
+
+**停顿时延矩阵（2026-12-23 补测，`KOALA_GC_DEBUG=stats` 每配置 3 轮取最坏；pause 口径：cms=stw1+stw2/周期，stw=整周期 elapsed；单位 ms）**
+
+| bench | P | stw pause_max | cms pause_max | cms/stw | stw pause_sum/run | cms pause_sum/run |
+|---|---|---|---|---|---|---|
+| alloc_obj | 1 | 15.760 | **0.694** | **22.7× 优** | 37.36 | 0.83 |
+| alloc_list | 1 | 3.054 | 2.489 | 1.2× 优 | 5.24 | 4.41 |
+| map_ops | 1 | 2.267 | **6.045** ⚠️ | **0.37× 劣** | 5.03 | 12.14 |
+| map_fill | 1 | 2.227 | **5.956** ⚠️ | 0.37× 劣 | 4.58 | 12.28 |
+| map_del | 1 | 2.314 | **6.311** ⚠️ | 0.37× 劣 | 8.24 | 18.20 |
+| str_concat | 1 | 0.334 | 0.086 | 3.9× 优 | 1.03 | 0.54 |
+| str_span | 1 | 0.537 | 0.083 | 6.5× 优 | 5.42 | 0.52 |
+| alloc_mt | 1 | 1.988 | 0.203 | 9.8× 优 | 55.64 | 0.71 |
+| alloc_mt | 2 | 4.043 | 0.233 | 17.4× 优 | 64.44 | 0.51 |
+| alloc_mt | 4 | 4.638 | 0.249 | 18.6× 优 | 66.30 | 0.40 |
+| alloc_mt | 8 | 6.763 | **0.309** | **21.9× 优** | 66.09 | 0.53 |
+
+> 全部输出逐位正确、f1/f2 回退全 0。**cms 最大停顿普遍低一个数量级**（alloc_obj 22.7×、alloc_mt P=8 21.9×，累计停顿 125×）；连吞吐回归的 str_concat 停顿也更低（3.9×）——cms 的第一收益是停顿延迟，与 §16.2 吞吐红利互为印证。
+
+**⚠️ map 系例外（gh-153，根因已证实）**：cms pause_max 反劣 stw 2.7×（6.0 vs 2.3ms）。stw1 随堆线性增长（1.69→6.03ms，≈0.15ms/MB）而 roots 恒 ~0.005ms、stw2 恒 ~0.02ms → 时间花在 **STW-1 握手等待 mutator 到达安全点**：dict entries 翻倍 memcpy 是触发分配后紧跟的**无安全点轮询 C 段**（dictmap.c 增长分支：entries_alloc 触发 kick → memcpy → publish），GC 线程被迫等它跑完。gdb 实证：4 次大 memcpy（2.5/5/10/20MB，恰对应 4 个周期）时 GC 线程均阻塞在 `futex_wait(&gc.nstopped)`（rdi=gc+3080），mutator 栈 `__memcpy_avx ← dictmap_set ← _dict_insert`。stw 单 P 内联回收免疫（分配点同步停）；stw 多 P 原理同暴露。属安全点粒度缺口（时延缺陷、非正确性 bug）。**已修复（gh-153，2026-12-23）**：dictmap.c/listobj.c 扩容 memcpy/init/resize 分块（4096 条）+ 块间安全点轮询，未 publish 新块经 shadow-stack 挂根保证中途停安全。复测 map 系 cms pause_max 6.045/5.956/6.311 → **0.822/0.463/0.252ms**（≤1ms，由反劣 2.7× 转为反超 stw 3–9×），map_ops stw1 握手 6.03→0.06ms；吞吐持平、三套 gate 全绿。alloc_list 残差 ~2.2ms 在 stw2 remark（另题）。详见 [gh-153](../issues/done/issue-gh-153.md) 与 results-coperf-cms.md §3.2。
+
+### 16.4 str_concat 回归归因与判别实验（可修错配，非 cms 本征）
+
+**机制**（代码 + strace + taskset 实证）：
+
+1. **字符串走大块路径**：`gc_alloc_bytes → gc_alloc_block`，`GC_SMALL_MAX=2048`；str_concat 串长 1..20000，>2KB 的 ~18000 次分配（≈99% churn 字节）每次 = calloc + **全局 gc.lock 挂 large_list**。大块路径本为「少量大对象」（list backing）设计，此负载把它变成高频小大块流。
+2. **批量清扫锁护送（主因）**：`gc_co_sweep_large` 每批持 gc.lock 扫 ≤64 节点/取 ≤8 垃圾，放锁 free 后 `sched_yield()` 再来一批；CO_SWEEP 期 mutator 继续分配，每条 >2KB 串抢同一把锁 → futex 护送。strace：cms **16847 次 futex + 2203 次 sched_yield**，stw 仅 **6 次 futex、0 yield**（stw 清扫停世界，零争用）。
+3. **浮动垃圾放大**：CO_MARK/CO_SWEEP 期新生块盖当前戳本轮跳过但留在 large_list，used 200KB→10.7MB、链表数千节点，每周期锁内按 64 节点/批重走 → 批数/yield/争用窗口线性放大。
+4. **抢核为叠加因素**：taskset 单核 cms 70ms vs stw 10ms（7×）；22 核不限核仍 2×（锁护送与核数无关）；P=4 仍 1.39×（单 mutator 任务，护送依旧）。
+5. **真单核对照（反证「单 P 不需要 cms」）**：taskset 单核下 alloc_obj stw 86.0 / cms **66.8ms（1.29× 仍胜）**、span churn 变体 stw 27.6 / cms **24.3ms（1.13× 仍胜）**——cms 单 P 收益不依赖跨核重叠：单核 alloc_obj cms 仅 **2 周期**（major=live-based 晚触发）vs stw **6 周期**早触发小堆全走，更少更大的周期 + take 式清扫 + 时间片交错已足够。注意 cms 相位计时为墙钟，单核下含 mutator 时间片，非串行成本。单核唯一灾难场景仍是大块路径（str_concat 7×）。
+
+**判别实验**：同型 churn 负载改走 span 路径——50 轮 × 2000 次拼接（串长 ≤2000 ≤ GC_SMALL_MAX，总 churn 100MB，输出 100000 三方一致）：
+
+| 变体 | stw | cms | Go | cms/stw |
+|---|---|---|---|---|
+| 原 str_concat（99% 大块路径） | 14.1 | 28.2 | 15.8 | 0.50×（慢 2×） |
+| span 路径变体（同型 churn） | 30.6 | **24.5** | 16.2 | **1.25× 反超** |
+
+> 口径注：原行为纯计算（扣 noop，§16.1），变体行为全程墙钟均值（含启动，未扣 noop）——**各行内部 cms/stw 比值同口径可比**，跨行绝对值不可比。变体周期数相同（14/14），cms used 恒 ~400KB 无浮垃圾膨胀。**结论：把串分配从大块路径挪回 span 路径，回归即消失并转为收益**——慢的是大块路径协议被高频小串打穿，不是并发 GC 本身。
+
+**优化候选**（已实施，见 §16.4.1；原立 [gh-155](../issues/done/issue-gh-155.md)）：① bytes/串走 span 尺寸类（提高 GC_SMALL_MAX 或增类），消除每串 gc.lock；② 大块出生改 per-P 链/无锁挂接；③ 清扫批自适应 yield（仅争用时让出）。
+
+### 16.4.1 gh-155 修复后复测（2026-12-24，str_concat cms≥stw）
+
+**三处改动（①+②+③组合）**：① `GC_SMALL_MAX` 2048→**21760**、`GC_NUM_CLASSES` 32→**186**（`gcspan.c` 类循环 640..21760 step 128），串/bytes 落 per-P span 无锁快路径，消除每串 calloc+gc.lock；21760 是保持每 64KB span ≥3 槽的最大 128 对齐类（最坏尾部碎片 ~25%），186 类仍在 `sizeclass` 的 uint8_t 内，`gc_span_alloc_slot` 本就 memset 槽位故 nil 语义不变。② 常规大块出生改挂 P 私有 `MCache.large_births`（不抢 gc.lock，perm/root/无 P 线程仍走全局锁路径），`gc_flush_mcaches` 在每个 STW 点、任何堆遍历前归并进 `large_list`，5 处 STW 断言点补出生链空断言；`gc_co_sweep_large` 的 yield 稀释为每 8 批一次。③ **复测中发现的二次回归**：①把高 churn 串全挪进 span 后，小存活集⇒live-based trigger 极小⇒每周期 `MADV_DONTNEED` 空 span、复用再 fault，引发页错误风暴（madvise 1899 次、system 32–39ms、绝对时间反涨 stw 44 / cms 50ms）；把 `gc_post_collect` 空 span 保留 floor 由固定 4MB 改为 `max(4MB, max_size/16)`，1G 默认堆保留 64MB 热 span（madvise 1899→7），小堆（压力 512K–2M）维持 4MB 行为不变。
+
+**残余差距诊断（②后①前）**：futex 栈聚合显示争用从 gc.lock 转移到 glibc malloc arena（GC 线程跨线程 free `_int_free` 1640 + mutator calloc `lll_lock_wait` 1278）；jemalloc 更差（75.6ms）、跳过 libc free 两模式均 ~78ms（非复用块页错误）⇒ ①消除 libc malloc 路径是正解。
+
+**复测**（release JIT，hyperfine -w5 -r60，noop 6.3ms；**新会话，绝对值与 §16.1 不可跨会话比，同会话 cms/stw 比值可归因**）：
+
+| 场景 | stw | cms | cms/stw |
+|---|---|---|---|
+| str_concat 单 P（墙钟） | 20.9±4.3 | **20.3±4.4** | **1.03× 反超** |
+| str_concat 4P（墙钟） | 21.7±4.1 | **21.5±3.7** | 1.01× 反超 |
+
+GC stats（cms 单 P）：22 周期、GC 线程累计 **2.43ms**（原 23.2→②6.8→①+③2.43）、单周期 0.081ms；strace futex **292**（原 16405）、yield 440（原 2166）、madvise 7；stw 绝对值未回归。**门槛**：7 基准 4P cms≡stw 逐位一致、三套 gate 全绿（lit 745/0/1、C 18/18·18/18·17/17、0 ASan）、压力 debug 0/90·asan 0/720（40 次）、基准矩阵停顿/吞吐无回归。详见 [issue-gh-155](../issues/done/issue-gh-155.md)「实施与验证」、`test/test-bench/gc/results-coperf-cms.md` §5。
+
+### 16.4.2 GC 占用时间（2026-12-24，gh-155 后，`KOALA_GC_DEBUG=stats` 单次）
+
+GC 占用分两个口径：**GC 累计 CPU 时间**（gc_ms = Σ 每周期 elapsed；cms 由 GC 线程并发执行、与 mutator 重叠，stw 全程阻塞 mutator）与 **mutator 被阻塞的停顿时间**（pause_ms：cms = Σ(stw1+stw2) 仅两次握手，stw = Σelapsed 整周期）。pause% = pause_ms / 进程墙钟。
+
+单 P（P=1）：
+
+| bench | 模式 | 周期 | GC累计 ms | 阻塞停顿 ms | pause_max ms | 墙钟 ms | 停顿占比 |
+|---|---|---|---|---|---|---|---|
+| alloc_obj | stw | 6 | 37.39 | 37.39 | 9.36 | 97.7 | **38.3%** |
+| alloc_obj | cms | 4 | 36.20 | **4.52** | 2.51 | 79.3 | **5.7%** |
+| alloc_list | stw | 5 | 4.23 | 4.23 | 1.94 | 58.7 | 7.2% |
+| alloc_list | cms | 4 | 10.94 | 2.17 | 0.74 | 54.9 | 4.0% |
+| map_ops | stw | 5 | 4.51 | 4.51 | 2.09 | 247.2 | 1.8% |
+| map_ops | cms | 4 | 11.57 | **0.57** | 0.23 | 249.0 | **0.2%** |
+| map_fill | stw | 5 | 4.48 | 4.48 | 2.28 | 123.5 | 3.6% |
+| map_fill | cms | 4 | 10.24 | 0.52 | 0.15 | 134.3 | 0.4% |
+| map_del | stw | 7 | 8.03 | 8.03 | 2.12 | 221.3 | 3.6% |
+| map_del | cms | 5 | 20.84 | 2.71 | 1.28 | 238.4 | 1.1% |
+| str_concat | stw | 24 | 0.67 | 0.67 | 0.13 | 17.5 | 3.8% |
+| str_concat | cms | 23 | 2.56 | 0.55 | 0.06 | 19.2 | 2.9% |
+
+alloc_mt 垃圾密集并发：
+
+| P | 模式 | 周期 | GC累计 ms | 阻塞停顿 ms | pause_max ms | 墙钟 ms | 停顿占比 |
+|---|---|---|---|---|---|---|---|
+| 1 | stw | 31 | 54.45 | 54.45 | 2.95 | 128.7 | **42.3%** |
+| 1 | cms | 20 | 56.31 | **0.46** | 0.07 | 71.9 | **0.6%** |
+| 4 | stw | 44 | 53.71 | 53.71 | 2.21 | 96.7 | **55.5%** |
+| 4 | cms | 5 | 58.37 | **0.64** | 0.25 | 75.4 | **0.9%** |
+
+- **GC 累计 CPU 时间 cms≈stw**（部分略多：cms 并发标记 + WB remark 重扫，如 map_del 20.8 vs 8.0、alloc_mt P=4 58.4 vs 53.7）——cms 不是"少干活"，而是**把回收搬离 mutator 关键路径**，用少量额外 CPU 换阻塞停顿大幅下降。
+- **mutator 阻塞停顿 cms≪stw**：alloc_obj 37.4→4.5ms（**8.3×**）、alloc_mt P=4 53.7→0.64ms（**84×**）、map_ops 4.5→0.57ms（8×）；pause_max 同步更低（alloc_mt 0.07–0.25ms vs stw 2.2–2.9ms）。
+- **停顿占墙钟比是核心收益**：stw 在分配密集负载下 GC 阻塞 **38–55%** 墙钟（alloc_mt P=4 过半时间停在 GC），cms 降到 **<1–6%**。这正是 cms 吞吐提速（alloc_obj 1.71×、alloc_mt 1.2–1.7×，§16.4.1 / results-coperf-cms.md §6）的来源。f1/f2 全 0。
+- 原始数据 `/tmp/gh155/gctime/*.stats`、汇总 `/tmp/gh155/gctime_table.txt`，脚本 `/tmp/gh155/gc_time.sh`。
+
+### 16.5 结论
+
+1. **GC 主导负载收益显著**：alloc_obj 单 P 1.80×（对 Go 由落后转反超 1.32×）、alloc_mt 1.5–1.9×（P=8 追平 Go）；**停顿降 ~100×**（alloc_mt P=8 累计 70.9ms→0.7ms）——cms 的第一收益是停顿延迟，吞吐是额外红利，与 issue-149「STW 停顿占 alloc_obj 对 Go 差距 ~2/3」的归因吻合。
+2. **非 GC 主导负载无回归**：map 系/alloc_list ±5–11% 持平或略胜；纯计算（fib/ack/tak/loop）不涉及 GC，不受影响。
+3. **唯一回归场景已修（gh-155，2026-12-24）**：str_concat 型「高 churn + 小存活集」慢 2× 已归因大块路径锁护送（§16.4），经①串/bytes 走 span 尺寸类（GC_SMALL_MAX 2048→21760）+②大块出生 per-P 无锁挂链+③空 span 保留阈值随 max_size 缩放（消除 MADV_DONTNEED 页错误风暴）修复，复测单 P cms/stw **1.03× 反超**、4P 1.01×（§16.4.1），GC 线程累计 23.2→2.43ms、futex 16405→292；7 基准 cms≡stw 逐位一致、三套 gate+压力门槛全绿。**cms 至此无已知回归场景**。
+4. **定位**：cms 保持 opt-in（默认 stw），极低 churn 负载 stw 近乎免费、无场景被迫吃亏；全量 cms 试跑零失败（三套 gate + 4408 断言，见 gh-152）。放开全类型验收（决策 B）待拍板。
+5. **单 P 也应走 cms（§2.1 决策获数据支持）**：多核单 P alloc_obj 1.80× / alloc_mt P=1 1.87×（跨核重叠）；**真单核仍领先 1.29× / 1.13×**（更少更大周期 + take 式清扫，§16.4 第 5 点）。「单 P → 内联 stw 回退」会丢掉最大实测收益，而唯一输的场景（大块路径错配）与 P 数无关、可另修——不需要按 P 数分叉回收路径。
+
+### 16.6 复现
+
+```bash
+source env.sh
+export LD_LIBRARY_PATH=$PWD/build/release/lib:$LD_LIBRARY_PATH
+K=$PWD/build/release/bin/koala
+OPTS="--domtree --unroll --recursive-self-inline --strip-lineinfo"
+$K -c $OPTS -o /tmp/alloc_obj.klc bench/alloc_obj.kl
+go build -o /tmp/alloc_obj_go bench/go/alloc_obj.go
+# 三方同调用交错（stw/cms/Go），单 P；alloc_mt 换 KOALA_THREADS/GOMAXPROCS=1/2/4/8
+hyperfine -N --warmup 3 --min-runs 10 \
+    "env KOALA_THREADS=1 KOALA_GC_MODE=stw KOALA_JIT=1 $K /tmp/alloc_obj.klc" \
+    "env KOALA_THREADS=1 KOALA_GC_MODE=cms KOALA_JIT=1 $K /tmp/alloc_obj.klc" \
+    "env GOMAXPROCS=1 /tmp/alloc_obj_go"
+# GC stats 归因：KOALA_GC_DEBUG=stats 单跑，数周期与 stw1/stw2/total
+# strace 锁护送：strace -c -f -e trace=sched_yield,futex ...（§16.4）
+# span 路径判别变体（§16.4）：50 轮 × 2000 拼接，串 ≤2KB
+cat > /tmp/str_span.kl <<'KL'
+func main() {
+    var t = 0
+    for r in range(0, 50) {
+        var s = ""
+        for i in range(0, 2000) { s = s + "x" }
+        t += s.len()
+    }
+    print(t)
+}
+KL
+```
+
 

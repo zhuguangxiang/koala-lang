@@ -64,20 +64,27 @@ if(NOT CMAKE_BUILD_TYPE STREQUAL DebugASAN)
     set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_wsdeque_tsan)
 endif()
 
-# gc.c is compiled into the test: libkoala needs symbols of the koala binary.
+# gc_cms.c is compiled into the test (stw mode pinned below): libkoala needs
+# symbols of the koala binary. gcwb.c provides the barrier buffer exchange.
 add_executable(test_gc test_gc.c
-    ${PROJECT_SOURCE_DIR}/src/runtime/gc.c
-    ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c)
+    ${PROJECT_SOURCE_DIR}/src/runtime/gc_cms.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gcwb.c)
 target_link_libraries(test_gc koala_common pthread m)
 add_test(NAME c_gc COMMAND test_gc)
+# stw-semantics assertions (single-P caller collection, frozen world in
+# on_collect): pin the mode so an exported KOALA_GC_MODE=cms cannot skew them
+set_tests_properties(c_gc PROPERTIES ENVIRONMENT "KOALA_GC_MODE=stw")
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_gc)
 
-# shadow stack: native temporary roots, gc.c compiled into the test.
+# shadow stack: native temporary roots, gc_cms.c compiled into the test.
 add_executable(test_gc_shadowstack test_gc_shadowstack.c
-    ${PROJECT_SOURCE_DIR}/src/runtime/gc.c
-    ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c)
+    ${PROJECT_SOURCE_DIR}/src/runtime/gc_cms.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gcwb.c)
 target_link_libraries(test_gc_shadowstack koala_common pthread m)
 add_test(NAME c_gc_shadowstack COMMAND test_gc_shadowstack)
+set_tests_properties(c_gc_shadowstack PROPERTIES ENVIRONMENT "KOALA_GC_MODE=stw")
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_gc_shadowstack)
 
 # span allocator of small GC blocks, compiled into the test.
@@ -85,6 +92,23 @@ add_executable(test_gc_span test_gc_span.c ${PROJECT_SOURCE_DIR}/src/runtime/gcs
 target_link_libraries(test_gc_span koala_common pthread m)
 add_test(NAME c_gc_span COMMAND test_gc_span)
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_gc_span)
+
+# write-barrier buffer exchange (WBCache, issue gh-146 step 1), compiled into
+# the test; gcwb.c only needs pthread and libc.
+add_executable(test_gcwb test_gcwb.c ${PROJECT_SOURCE_DIR}/src/runtime/gcwb.c)
+target_link_libraries(test_gcwb koala_common pthread m)
+add_test(NAME c_gcwb COMMAND test_gcwb)
+set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_gcwb)
+
+# write-barrier primitives (issue gh-146 step 2.1). gc_cms.c is included
+# white-box by the test (to drive its phase/colors), so it is not compiled
+# separately here; gcspan.c and gcwb.c provide the allocator and buffer exchange.
+add_executable(test_gc_cms test_gc_cms.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gcwb.c)
+target_link_libraries(test_gc_cms koala_common pthread m)
+add_test(NAME c_gc_cms COMMAND test_gc_cms)
+set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_gc_cms)
 
 # G stack and context primitives: compiled into the test with the
 # arch-specific sources.
@@ -100,31 +124,34 @@ target_link_libraries(test_fiber_deep koala_common m)
 add_test(NAME c_fiber_deep COMMAND test_fiber_deep)
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_fiber_deep)
 
-# scheduler: the co sources and gc.c are compiled into the test,
+# scheduler: the co sources and gc_cms.c are compiled into the test,
 # which provides its own M (kl_m_current) instead of linking the VM.
 add_executable(test_proc test_proc.c ${KOALA_CO_SOURCES}
-    ${PROJECT_SOURCE_DIR}/src/runtime/gc.c
-    ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c)
+    ${PROJECT_SOURCE_DIR}/src/runtime/gc_cms.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gcwb.c)
 target_link_libraries(test_proc koala_common pthread m)
 add_test(NAME c_proc COMMAND test_proc)
+set_tests_properties(c_proc PROPERTIES ENVIRONMENT "KOALA_GC_MODE=stw")
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_proc)
 
 # scheduler under AddressSanitizer: the same sources as test_proc, instrumented
-# so heap/stack/global overflows in the co code and gc.c are caught.
+# so heap/stack/global overflows in the co code and gc_cms.c are caught.
 # ASan cannot be combined with TSan, so this is separate from test_wsdeque_tsan.
 # -O0 (as in DebugASAN): at -O1 GCC infers schedule() noreturn and emits
 # __asan_handle_no_return on the mmap'd scheduler stack, which ASan misreads as a
 # stack-buffer-overflow (sanitizers issue #189). -O0 avoids that inference.
 add_executable(test_proc_asan test_proc.c ${KOALA_CO_SOURCES}
-    ${PROJECT_SOURCE_DIR}/src/runtime/gc.c
-    ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c)
+    ${PROJECT_SOURCE_DIR}/src/runtime/gc_cms.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gcspan.c
+    ${PROJECT_SOURCE_DIR}/src/runtime/gcwb.c)
 target_compile_options(test_proc_asan PRIVATE
     -fsanitize=address -fno-omit-frame-pointer -O0)
 target_link_options(test_proc_asan PRIVATE -fsanitize=address)
 target_link_libraries(test_proc_asan koala_common pthread m)
 add_test(NAME c_proc_asan COMMAND test_proc_asan)
 set_tests_properties(c_proc_asan PROPERTIES
-    ENVIRONMENT "ASAN_OPTIONS=halt_on_error=1")
+    ENVIRONMENT "ASAN_OPTIONS=halt_on_error=1;KOALA_GC_MODE=stw")
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_proc_asan)
 
 add_executable(test_inline_cost test_inline_cost.c)

@@ -72,13 +72,16 @@ _Static_assert(sizeof(GCHeader) == 16, "GCHeader must be 16 bytes");
 - `reserved` 就是把对齐产生的 8B 填充写明，不额外占内存。它留给以后使用，例如对象 hash、并发标记位，或 debug 构建下的魔数。
 - `GC_HEADER(ptr)` 仍是 `(GCHeader *)ptr - 1`。
 - perm 对象用 `age == 255` 表示，不再设单独的标志位；root 对象在此基础上加 `GC_F_ROOT`。
-- 大对象有一个 32B 的前置头，其后紧跟 payload，也是 16 字节对齐：
+- 大对象有一个 48B 的前置头，其后紧跟 payload，也是 16 字节对齐。`sweep_epoch` 放在这里而非 `GCHeader`：只有大对象需要它，小对象槽不带戳（由 span 的 `sweep_epoch` 承担，见 CMS §7.2）。`hdr` 仍是最后 16B，`GC_HEADER(ptr)=(GCHeader*)ptr-1` 不变：
 
 ```c
 typedef struct _GCLarge {
-    List link;     /* 16 */
-    GCHeader hdr;  /* 16 */
-} GCLarge;         /* 32B，其后是 payload */
+    List link;            /* 16 */
+    uint32_t sweep_epoch; /* 4：清扫保护戳，CMS §7.3 */
+    uint32_t reserved;    /* 4：预留 */
+    /* 8B 对齐填充 */
+    GCHeader hdr;         /* 16 */
+} GCLarge;                /* 48B，其后是 payload */
 ```
 
 ### 3.3 Size class
@@ -264,7 +267,7 @@ if (age != 255 && size <= SMALL_MAX && ts && ts->p) {
 ## 10. 调试与 ASAN
 
 - 所有构建（含 ASAN）一律走 span 分配器，没有切换开关（`KOALA_GC_MALLOC` 曾短暂存在，2026-12-11 移除）。`test/lit.cfg` 会把调用方 shell 里的 `KOALA_*` 环境变量（如 `KOALA_GC_MAX`、`KOALA_THREADS`）透传给用例，lit 默认只透传固定白名单。
-- `KOALA_GC_PERCENT`（issue-164 B，2026-12-18）：下次触发点 = 存活字节 × (1 + percent/100)，默认 100（即 2× 存活，同 GOGC），合法范围 0–10000，非法值 panic；仍受 `gc_min_trigger` 下限与 `KOALA_GC_MAX` 上限约束。单 P 时回收直接在调用线程执行，不经 GC 线程（issue-164 C）；单 P 模式不支持无 P 线程并发调用 `gc_collect`，见 `gc.h` 注释。
+- `KOALA_GC_PERCENT`（issue-164 B，2026-12-18）：下次触发点 = 存活字节 × (1 + percent/100)，默认 100（即 2× 存活，同 GOGC），合法范围 0–10000，非法值 panic；仍受 `gc_min_trigger` 下限与 `KOALA_GC_MAX` 上限约束。单 P 时回收直接在调用线程执行，不经 GC 线程（issue-164 C）；单 P 模式不支持无 P 线程并发调用 `gc_collect`，见 `gc.h` 注释。gh-146（2026-12-22）：系数字段更名 `minor_percent`（stw/cms 共用），触发点字段更名 `minor_trigger`；cms 下上限改为 full-GC 压力阀 `major_base`（见 `koala_gc_cms.md` §9），stw 行为不变。
 - Debug：FREE 槽只填充 payload 第 8 字节以后的部分，值是 `0xDB`。头部和 payload 的第一个字不能动：头部的 `color = 0` 表示 FREE，freelist 的 next 指针存在 payload 的第一个字。`gc_mark` 断言 `color != 0`，分配后断言 `((uintptr_t)ptr & 15) == 0`（小对象和大对象都检查）；GC 进行中（`gc.state != GC_DONE`）分配时断言失败。
 - 不对 FREE 槽做 ASAN poison。freelist 的 next 指针就存在 FREE 槽里，poison 之后快路径读取它时会误报。代价是 ASAN 检测不到小对象的 use-after-free（槽会被复用），Debug 的 `0xDB` 填充只能部分缓解；大对象仍是 calloc/free，use-after-free 可被 ASAN 检测。
 

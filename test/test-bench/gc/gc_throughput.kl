@@ -1,0 +1,73 @@
+// gh-146 step 5.3 C: barrier / allocation throughput and the JIT SET_FIELD
+// helper cost (design §11.2). Uses the @bench harness (test/test-bench/README):
+//
+//   KOALA_GC_MODE=cms KOALA_JIT=1 KOALA_GC_MAX=8M \
+//       build/release/bin/koala test/test-bench/gc/gc_throughput.kl ++ --test
+//
+// Matrix (run_gc_bench.sh): mode {cms,stw} x KOALA_JIT {0,1} x KOALA_GC_MAX
+// {8M (cycles active during the bench), 256M (GC mostly idle)}. The cms-vs-stw
+// delta at JIT=1 isolates the SET_FIELD wb-helper call cost; JIT=0 is the
+// interpreter baseline. Release build only (B2).
+
+import "std/ut"
+
+class Cell {
+    var value int
+    var ref Cell?
+
+    func __init__(_value int) {
+        value = _value
+        ref = nil
+    }
+}
+
+var anchor = Cell(0)
+
+func alloc_loop(n int) int {
+    var i = 0
+    var s = 0
+    while i < n {
+        var c = Cell(i)
+        s += c.value
+        i += 1
+    }
+    return s
+}
+
+func write_loop(n int) int {
+    var i = 0
+    var c = Cell(0)
+    while i < n {
+        /* SET_FIELD: cms wb helper during CO_MARK, plain store otherwise */
+        anchor.ref = c
+        c.ref = anchor
+        i += 1
+    }
+    return i
+}
+
+func append_loop(n int) int {
+    var a = list[int]()
+    var i = 0
+    while i < n {
+        a.append(i)
+        if a.len() >= 1024 { a.clear() }
+        i += 1
+    }
+    return i
+}
+
+@bench(warmup=2, runs=5)
+func bench_alloc() {
+    alloc_loop(200000)
+}
+
+@bench(warmup=2, runs=5)
+func bench_field_write() {
+    write_loop(1000000)
+}
+
+@bench(warmup=2, runs=5)
+func bench_list_append() {
+    append_loop(400000)
+}

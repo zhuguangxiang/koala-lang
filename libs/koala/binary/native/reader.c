@@ -8,6 +8,7 @@
  */
 
 #include "binary_shim.h"
+#include "gc.h"
 
 /* Fields: data(bytes), endian(int), pos(int) — declaration order. */
 typedef struct _BinReaderObject {
@@ -232,6 +233,13 @@ static MethodDef binreader_methods[] = {
     { "read_varint", _reader_read_varint }, { NULL, NULL },
 };
 
+/* Trace the bytes being read; endian and pos are ints */
+static void _reader_mark(Object *obj)
+{
+    BinReaderObject *r = (BinReaderObject *)obj;
+    gc_mark_value(&r->data);
+}
+
 static TypeObject binreader_type = {
     ._type = &type_type,
     ._nfields = 3,
@@ -239,6 +247,7 @@ static TypeObject binreader_type = {
     .flags = TP_FLAGS_CLASS,
     .objsize = sizeof(BinReaderObject),
     .methdefs = binreader_methods,
+    ._mark = _reader_mark,
 };
 
 void binary_reg_reader(NativeLib *lib) { kl_reg_type(lib, &binreader_type); }

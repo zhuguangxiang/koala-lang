@@ -1,0 +1,214 @@
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=512K KOALA_THREADS=4 sh -c "timeout 60 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=512K KOALA_THREADS=1 sh -c "timeout 60 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=stw KOALA_GC_MAX=512K KOALA_THREADS=4 sh -c "timeout 60 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=stw KOALA_GC_MAX=512K KOALA_THREADS=1 sh -c "timeout 60 koala %s" | filecheck %s
+//
+// gh-146 step 6.4: LinkedList node GC-object SATB regression (§8.5, §10.4).
+// Nodes moved from malloc/free to GC objects with their own _mark (value +
+// next); the chain is NULL-terminated (no sentinel) and every link write goes
+// through gc_wb_store_ptr, every value overwrite through gc_wb_store, and
+// unlink shades the dropped value instead of freeing the node. Workers storm a
+// tiny heap (512K) with append -> push_front -> overwrite -> insert/pop middle
+// -> pop both ends -> readback -> clear -> refill, so every barrier path runs
+// mid-mark. Part B keeps an iterator alive across gc.collect() (the cursor node
+// must be marked) and drives __eq__ callbacks that mutate a side list.
+//
+// Load shape follows 6.1/6.3: small containers plus explicit gc.collect() beats
+// raw allocation pressure. Nodes now count into the GC heap and an unlinked
+// node lives until sweep, so a big per-worker list overshoots a 512K heap and
+// dies with an out-of-memory panic instead of exercising the barriers.
+// 40 workers x 20 nodes with a collect every 8 main ops stay clean under lit's
+// full-suite CPU contention. cms and stw must agree on the sentinel.
+
+import "std/co"
+import "std/gc"
+import "koala/collections" as coll
+
+var side = coll.LinkedList[list[int]]()
+
+class E {
+    var id int
+
+    func __init__(i int) {
+        self.id = i
+    }
+
+    func __eq__(other E) bool {
+        /* allocate + mutate another container inside the equality callback */
+        var tmp = list[int]()
+        tmp.append(self.id)
+        side.append(tmp)
+        if side.len() > 8 { side.pop_front() }
+        return self.id == other.id
+    }
+}
+
+func worker(n int) int {
+    var ll = coll.LinkedList[list[int]]()
+
+    /* append 16: each node is a fresh GC object linked through the barrier */
+    var i = 0
+    while i < 16 {
+        var a = list[int]()
+        a.append(n * 1000 + i)
+        ll.append(a)
+        i += 1
+    }
+    /* push_front 4: the head link is rewired, front order is 3,2,1,0 */
+    i = 0
+    while i < 4 {
+        var f = list[int]()
+        f.append(n * 1000 + 200 + i)
+        ll.push_front(f)
+        i += 1
+    }
+    /* overwrite every node value: the old lists die mid-mark (shade) */
+    i = 0
+    while i < ll.len() {
+        var nv = list[int]()
+        nv.append(ll[i][0] + 1)
+        ll[i] = nv
+        i += 1
+    }
+    /* middle insert + pop: splice in and unlink, net zero */
+    var mid = list[int]()
+    mid.append(7)
+    ll.insert(5, mid)
+    ll.pop(5)
+
+    /* both ends: survivors are 203,202,201 then i = 1..15, all +1 */
+    ll.pop_front()
+    ll.pop_back()
+    var s = 0
+    i = 0
+    while i < ll.len() {
+        s += ll[i][0]
+        i += 1
+    }
+    /* clear drops a chain with live refs, then a fresh one is built */
+    ll.clear()
+    i = 0
+    while i < 8 {
+        var v = list[int]()
+        v.append(i)
+        ll.append(v)
+        i += 1
+    }
+    i = 0
+    while i < ll.len() {
+        s += ll[i][0]
+        i += 1
+    }
+    return s
+}
+
+func main() {
+    var ts = list[co.Task[int]]()
+    var k = 0
+    while k < 40 {
+        ts.append(co.spawn[int](worker, k))
+        k += 1
+    }
+
+    /* main-owned list storms while the workers drive GC cycles */
+    var m = coll.LinkedList[list[int]]()
+    var j = 0
+    while j < 48 {
+        var a = list[int]()
+        a.append(j)
+        m.append(a)
+        if j % 8 == 0 { gc.collect() }
+        j += 1
+    }
+    j = 0
+    while j < m.len() {
+        var nv = list[int]()
+        nv.append(m[j][0] + 1)
+        m[j] = nv
+        if j % 8 == 0 { gc.collect() }
+        j += 1
+    }
+    /* middle insert/pop and front push/pop pairs: net zero, all barrier paths */
+    j = 0
+    while j < 16 {
+        var v = list[int]()
+        v.append(j)
+        m.insert(3, v)
+        m.pop(3)
+        m.push_front(v)
+        m.pop_front()
+        if j % 8 == 0 { gc.collect() }
+        j += 1
+    }
+    var msum = 0
+    j = 0
+    while j < m.len() {
+        msum += m[j][0]
+        j += 1
+    }
+    m.clear()
+
+    var total = 0
+    for t in ts { total += t.get()! }
+
+    /* int-only mirror: 18 survivors of n*1000 (203+202+201 and 1..15) plus
+     * the 0..7 refill */
+    var expect = 0
+    var n = 0
+    while n < 40 {
+        expect += 18 * n * 1000 + 606 + 120 + 28
+        n += 1
+    }
+    if total != expect {
+        print("BAD WORKER SUM")
+        return
+    }
+    /* main list: 48 nodes holding j+1 after the overwrite */
+    var mexpect = 0
+    var mj = 0
+    while mj < 48 {
+        mexpect += mj + 1
+        mj += 1
+    }
+    if msum != mexpect {
+        print("BAD MAIN SUM")
+        return
+    }
+
+    /* Part B: __eq__ callback storms + iterator survival across a collection */
+    var el = coll.LinkedList[E]()
+    var b = 0
+    while b < 40 {
+        el.append(E(b))
+        b += 1
+    }
+    gc.collect()
+    if el.index(E(39)) != 39 {
+        print("BAD INDEX")
+        return
+    }
+    el.remove(E(0))
+    if el.len() != 39 {
+        print("BAD REMOVE LEN")
+        return
+    }
+    if el[0].id != 1 {
+        print("BAD HEAD")
+        return
+    }
+    /* the cursor node must survive the collection (linkedlist_iter_mark) */
+    var it = el.iter()
+    var rit = el.reversed()
+    gc.collect()
+    if it.next_strict().id != 1 {
+        print("BAD ITER")
+        return
+    }
+    if rit.next_strict().id != 39 {
+        print("BAD REV ITER")
+        return
+    }
+    print("linkedlist satb ok")
+}
+
+// CHECK: linkedlist satb ok

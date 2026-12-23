@@ -8,6 +8,7 @@
 #include "buffer.h"
 #include "gc.h"
 #include "rangeobj.h"
+#include "safepoint.h"
 #include "shadowstack.h"
 #include "tupleobj.h"
 
@@ -16,6 +17,14 @@ extern "C" {
 #endif
 
 #define LIST_MINIMUM_CAPACITY 4
+
+/*
+ * gh-153: backing growth copies in polled chunks so a stop-the-world handshake
+ * never waits for a whole multi-MB memcpy. 4096 TValues is 64 KB, far above
+ * GC_SMALL_MAX, so a chunk-poll only fires on large (zeroed) allocations: slots
+ * beyond the copied prefix read as nil (TAG_NIL == 0) and the marker skips them.
+ */
+#define LIST_POLL_CHUNK 4096
 
 /*
  * Layout: the elements are array[start, end), with 0 <= start <= end <= capacity, all absolute
@@ -38,11 +47,24 @@ static void expand_capacity(ListObject *list, size_t extra)
         capacity *= 2;
     }
 
-    kl_gc_protect(&list);
+    TValue *array = NULL;
+    kl_gc_protect(&list, &array);
 
-    TValue *array = gc_alloc_values((int)capacity);
-    if (count > 0) memcpy(array, list->array + list->start, sizeof(TValue) * count);
-    list->array = array;
+    array = gc_alloc_values((int)capacity);
+    /*
+     * gh-153: root the unpublished array (above) and poll between chunks; every
+     * copied ref stays live in the old array until the publish, so a mid-copy
+     * stop loses nothing.
+     */
+    TValue *src = list->array + list->start;
+    for (size_t i = 0; i < count; i += LIST_POLL_CHUNK) {
+        size_t chunk = count - i;
+        if (chunk > LIST_POLL_CHUNK) chunk = LIST_POLL_CHUNK;
+        memcpy(array + i, src + i, chunk * sizeof(TValue));
+        kl_safepoint_poll();
+    }
+    /* shade the old array (a view may still share it) and publish the new one */
+    gc_wb_store_ptr(list, (void **)&list->array, array);
     list->start = 0;
     list->end = count;
     list->capacity = capacity;
@@ -56,7 +78,9 @@ void kl_list_append(Object *ob, TValue item)
     kl_gc_protect_value(item);
 
     expand_capacity(list, 1);
-    list->array[list->end++] = item;
+    /* in-capacity append may overwrite a shared view's slot (C2): barrier */
+    gc_wb_values_store(list->array, &list->array[list->end], item);
+    list->end++;
 }
 
 void kl_list_prepend(Object *ob, TValue item)
@@ -68,8 +92,10 @@ void kl_list_prepend(Object *ob, TValue item)
 
     expand_capacity(list, 1);
     TValue *base = list->array + list->start;
-    memmove(base + 1, base, (list->end - list->start) * sizeof(TValue));
-    base[0] = item;
+    size_t n = list->end - list->start;
+    /* shift the window right (shade the destination range), then place item */
+    gc_wb_values_move(list->array, base + 1, base, n);
+    gc_wb_values_store(list->array, base, item);
     list->end++;
 }
 
@@ -161,8 +187,9 @@ static TValue _list_append(TValue *self, TValue *args, int nargs)
 {
     ListObject *list = SELF_AS(list_type);
     if (list->end + 1 > list->capacity) expand_capacity(list, 1);
-    // write_barrier(list, args[0]);
-    list->array[list->end++] = args[0];
+    /* in-capacity append may overwrite a shared view's slot (C2): barrier */
+    gc_wb_values_store(list->array, &list->array[list->end], args[0]);
+    list->end++;
     return no_value;
 }
 
@@ -198,7 +225,7 @@ static TValue _list_pop(TValue *self, TValue *args, int nargs)
 
     /* pop middle: read value, shift tail left, shrink end */
     TValue value = base[index];
-    memmove(base + index, base + index + 1, (size_t)(n - 1 - index) * sizeof(TValue));
+    gc_wb_values_move(list->array, base + index, base + index + 1, (size_t)(n - 1 - index));
     list->end--;
     return value;
 }
@@ -273,7 +300,7 @@ static TValue _list_extend(TValue *self, TValue *args, int nargs)
         if (m <= 0) return no_value;
         /* `other` may be `list` itself, so read its array after growing */
         expand_capacity(list, m);
-        memcpy(list->array + list->end, other->array + other->start, sizeof(TValue) * m);
+        gc_wb_values_move(list->array, list->array + list->end, other->array + other->start, m);
         list->end += m;
         return no_value;
     }
@@ -283,7 +310,7 @@ static TValue _list_extend(TValue *self, TValue *args, int nargs)
         int m = TUPLE_SIZE(other);
         if (m <= 0) return no_value;
         expand_capacity(list, m);
-        memcpy(list->array + list->end, TUPLE_ITEMS(other), sizeof(TValue) * m);
+        gc_wb_values_move(list->array, list->array + list->end, TUPLE_ITEMS(other), m);
         list->end += m;
         return no_value;
     }
@@ -297,7 +324,8 @@ static TValue _list_extend(TValue *self, TValue *args, int nargs)
         for (int64_t i = 0; i < len; ++i) {
             int64_t value;
             if (!kl_range_index(other, i, &value)) return error_value;
-            list->array[list->end++] = int64_value(value);
+            gc_wb_values_store(list->array, &list->array[list->end], int64_value(value));
+            list->end++;
         }
         return no_value;
     }
@@ -314,7 +342,8 @@ static TValue _list_extend(TValue *self, TValue *args, int nargs)
             TValue idx = int64_value(i);
             TValue item = kl_call_get_item(args, &idx);
             if (is_error(&item)) return error_value;
-            list->array[list->end++] = item;
+            gc_wb_values_store(list->array, &list->array[list->end], item);
+            list->end++;
         }
         return no_value;
     }
@@ -330,7 +359,8 @@ static TValue _list_extend(TValue *self, TValue *args, int nargs)
             TValue item = kl_call_next(&it);
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
-            list->array[list->end++] = item;
+            gc_wb_values_store(list->array, &list->array[list->end], item);
+            list->end++;
         }
 
         return no_value;
@@ -378,8 +408,7 @@ static TValue _list_setitem(TValue *self, TValue *args, int nargs)
         raise_exc_str("list index out of range");
         return error_value;
     }
-    // write_barrier(list, args[1]);
-    list->array[list->start + index] = args[1];
+    gc_wb_values_store(list->array, &list->array[list->start + index], args[1]);
     return no_value;
 }
 
@@ -482,11 +511,11 @@ static TValue _list_set_slice(TValue *self, TValue *args, int nargs)
         TValue *src_base = rhs->array + rhs->start;
 
         if (step == 1) {
-            if (count) memmove(dst_base + start, src_base, count * sizeof(TValue));
+            if (count) gc_wb_values_move(list->array, dst_base + start, src_base, count);
         } else {
             int64_t i = start;
             for (int64_t j = 0; j < count; ++j, i += step) {
-                dst_base[i] = src_base[j];
+                gc_wb_values_store(list->array, &dst_base[i], src_base[j]);
             }
         }
         return no_value;
@@ -503,7 +532,7 @@ static TValue _list_set_slice(TValue *self, TValue *args, int nargs)
         for (int64_t j = 0; j < count; ++j, i += step) {
             int64_t value;
             if (!kl_range_index(rhs, (int64_t)j, &value)) return error_value;
-            dst_base[i] = int64_value(value);
+            gc_wb_values_store(list->array, &dst_base[i], int64_value(value));
         }
 
         return no_value;
@@ -516,11 +545,11 @@ static TValue _list_set_slice(TValue *self, TValue *args, int nargs)
         TValue *src_base = TUPLE_ITEMS(rhs);
 
         if (step == 1) {
-            if (count) memmove(dst_base + start, src_base, count * sizeof(TValue));
+            if (count) gc_wb_values_move(list->array, dst_base + start, src_base, count);
         } else {
             int64_t i = start;
             for (int64_t j = 0; j < count; ++j, i += step) {
-                dst_base[i] = src_base[j];
+                gc_wb_values_store(list->array, &dst_base[i], src_base[j]);
             }
         }
         return no_value;
@@ -540,7 +569,7 @@ static TValue _list_set_slice(TValue *self, TValue *args, int nargs)
             TValue item = kl_call_get_item(args + 1, &idx);
             if (is_error(&item)) return error_value;
             if (i >= (int64_t)(list->end - list->start)) break;
-            list->array[list->start + i] = item;
+            gc_wb_values_store(list->array, &list->array[list->start + i], item);
         }
 
         return no_value;
@@ -558,7 +587,7 @@ static TValue _list_set_slice(TValue *self, TValue *args, int nargs)
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
             if (i >= (int64_t)(list->end - list->start)) break;
-            list->array[list->start + i] = item;
+            gc_wb_values_store(list->array, &list->array[list->start + i], item);
         }
 
         return no_value;
@@ -588,8 +617,8 @@ static TValue _list_insert(TValue *self, TValue *args, int nargs)
     TValue *base = list->array + list->start;
 
     /* Shift [idx, n) one slot to the right, then place the new value. */
-    memmove(base + index + 1, base + index, (n - index) * sizeof(TValue));
-    base[index] = value;
+    gc_wb_values_move(list->array, base + index + 1, base + index, n - index);
+    gc_wb_values_store(list->array, &base[index], value);
     list->end++;
     return no_value;
 }
@@ -620,7 +649,7 @@ static TValue _list_remove(TValue *self, TValue *args, int nargs)
     }
 
     /* Shift the tail one slot to the left to overwrite the removed element. */
-    memmove(base + found, base + found + 1, (n - found - 1) * sizeof(TValue));
+    gc_wb_values_move(list->array, base + found, base + found + 1, n - found - 1);
     list->end--;
     return no_value;
 }
@@ -655,7 +684,9 @@ static TValue _list_delete(TValue *self, TValue *args, int nargs)
 
     /* Remove [start, end) by shifting the rest down, inside the window */
     TValue *base = list->array + list->start;
-    memmove(base + start, base + end, (size_t)(n - end) * sizeof(TValue));
+    /* shade the whole removed range first: the shift's destination may be shorter */
+    gc_wb_shade(list->array, base + start, end - start);
+    gc_wb_values_move(list->array, base + start, base + end, (size_t)(n - end));
     list->end -= (end - start);
     return no_value;
 }
@@ -667,7 +698,7 @@ static TValue _list_clear(TValue *self, TValue *args, int nargs)
     ASSERT(nargs == 0);
 
     /* Drop the array: a view still sharing it must not see later appends. */
-    list->array = NULL;
+    gc_wb_store_ptr(list, (void **)&list->array, NULL);
     list->capacity = 0;
     list->end = list->start = 0;
     return no_value;
@@ -685,8 +716,8 @@ static TValue _list_reverse(TValue *self, TValue *args, int nargs)
     TValue *base = list->array + list->start;
     for (int64_t i = 0, j = n - 1; i < j; ++i, --j) {
         TValue tmp = base[i];
-        base[i] = base[j];
-        base[j] = tmp;
+        gc_wb_values_store(list->array, &base[i], base[j]);
+        gc_wb_values_store(list->array, &base[j], tmp);
     }
     return no_value;
 }
@@ -795,7 +826,7 @@ static TValue _list_sort(TValue *self, TValue *args, int nargs)
                 return ret;
             }
         }
-        memcpy(base, tmp, n * sizeof(TValue));
+        gc_wb_values_move(list->array, base, tmp, n);
     }
 
     free(tmp);

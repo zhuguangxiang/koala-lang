@@ -138,6 +138,9 @@ void kl_jit_raise_at(int what, uint32_t pc);
 /* OP_MAKE_INTF: *dst = *src with the itable idx of src's type (no error). */
 void kl_jit_make_intf(TValue *dst, TValue *src, int idx);
 
+/* OP_SET_FIELD: store *val into obj's field off through the write barrier. */
+void kl_jit_set_field(TValue *obj, TValue *val, int off);
+
 /* OP_DYNAMIC_CAST: *dst = *src boxed into the trait named by the pool string
  * `name_str` (resolved at translate time). Returns 0 after raise + cf->pc + trace
  * when src's type does not implement the trait, so the native code branches to the

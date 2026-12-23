@@ -1,0 +1,102 @@
+// RUN: koala --no-jit --test %s
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=512K KOALA_THREADS=4 koala --no-jit --test %s
+// RUN: env KOALA_GC_MODE=stw KOALA_GC_MAX=512K KOALA_THREADS=4 koala --no-jit --test %s
+//
+// gh-146 step 6.5: a static native class type is traced only through its own
+// _mark (the GC never walks _nfields). re.Pattern, binary.BinReader and
+// zlib.Decompress had no _mark, so their str/dict/bytes fields were swept
+// while the owner was still reachable. Each test keeps the owner alive
+// across churn + gc.collect(), then reads the fields back.
+
+import "std/gc"
+import "std/ut"
+import "koala/re"
+import "koala/binary"
+import "koala/zlib"
+
+func churn() {
+    for i in range(20000) {
+        let _x = "abc" + "def"
+    }
+}
+
+// Built at run time, so the pattern text is a normal GC string rather than
+// a literal sitting in the module's constant pool.
+func pattern_text() str {
+    return "(?P<word>" + "[a-z]+)-(?P<num>[0-9]+)"
+}
+
+@test
+func test_pattern_fields() {
+    let p = re.compile(pattern_text())
+    churn()
+    gc.collect()
+    ut.assert_eq(p.pattern, pattern_text())
+    ut.assert_eq(p.groupindex.len(), 2)
+    ut.assert_eq(p.groupindex.get("word")!, 1)
+    ut.assert_eq(p.groupindex.get("num")!, 2)
+
+    let m = p.search("abc-12")!
+    ut.assert_eq(m.group("word"), "abc")
+    ut.assert_eq(m.group("num"), "12")
+}
+
+@test
+func test_decompress_republish() {
+    let d = zlib.decompressobj()
+    ut.assert(d.decompress(zlib.compress(b"hi")) == b"hi")
+
+    // Every call republishes unused_data on the live object; the small heap
+    // makes collections land in the middle of the loop.
+    for i in range(200) {
+        ut.assert(d.decompress(b"x") == b"")
+        if i % 20 == 0 { churn() }
+    }
+    ut.assert(d.eof)
+    ut.assert_eq(d.unused_data.len(), 200)
+}
+
+@test
+func test_binreader_data() {
+    let buf = Buffer()
+    buf.write_byte(uint8(0xDE))
+    buf.write_byte(uint8(0xAD))
+    let r = binary.BinReader(buf.to_bytes(), binary.EndianBig)
+    churn()
+    gc.collect()
+    ut.assert_eq(r.data.len(), 2)
+    ut.assert_eq(r.remaining(), 2)
+    ut.assert_eq(r.read_u16(), uint16(0xDEAD))
+}
+
+@test
+func test_decompress_unused_data() {
+    let buf = Buffer()
+    buf.write(zlib.compress(b"hi"))
+    buf.write(b"TRAIL")
+    let d = zlib.decompressobj()
+    ut.assert(d.decompress(buf.to_bytes()) == b"hi")
+    churn()
+    gc.collect()
+    ut.assert(d.eof)
+    ut.assert(d.unused_data == b"TRAIL")
+
+    // A second publish after the collection overwrites the field again.
+    ut.assert(d.decompress(b"more") == b"")
+    ut.assert(d.unused_data == b"TRAILmore")
+}
+
+@test
+func test_decompress_unconsumed_tail() {
+    let d = zlib.decompressobj()
+    let out = d.decompress(zlib.compress(b"hello world"), 3)
+    ut.assert_eq(out.len(), 3)
+    churn()
+    gc.collect()
+    ut.assert_false(d.eof)
+    ut.assert(d.unconsumed_tail.len() > 0)
+
+    let rest = d.decompress(d.unconsumed_tail)
+    ut.assert_eq(rest.len(), 8)
+    ut.assert(d.eof)
+}

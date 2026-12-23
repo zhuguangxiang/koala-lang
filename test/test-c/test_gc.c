@@ -39,7 +39,7 @@ static void node_free(Object *self)
     nr_freed++;
 }
 
-/* gc_mark_value skips type objects; gc.c references type_type */
+/* gc_mark_value skips type objects; gc_cms.c references type_type */
 TypeObject type_type;
 
 static TypeObject node_type = {
@@ -99,6 +99,15 @@ void kl_p_mark(void (*mark)(void *))
 {
     KoalaState *ks;
     list_foreach(ks, task.all_link, &all_g) mark(ks);
+}
+
+/* cms-only claim channel: the scheduler is stubbed here, no frozen G to scan */
+int kl_g_claim_frozen(KoalaState **out, int max, uint32_t snap_epoch)
+{
+    (void)out;
+    (void)max;
+    (void)snap_epoch;
+    return 0;
 }
 
 static void init_root(void)
@@ -315,9 +324,15 @@ static int aborted(int status) { return WIFSIGNALED(status) && WTERMSIG(status) 
 static void test_max(void)
 {
     test_cond("max: alloc under limit", exited_ok(run_with_max("4K", 1024)));
-    test_cond("max: alloc over limit panics", aborted(run_with_max("4K", 8192)));
+    /*
+     * gh-155: the over-limit cases use a large block (> GC_SMALL_MAX) so they
+     * exercise the large path's pre-allocation OOM check. A small-path alloc
+     * only settles into used_size at the next refill, so a single one does not
+     * panic immediately (the small gate is approximate by design).
+     */
+    test_cond("max: alloc over limit panics", aborted(run_with_max("4K", GC_SMALL_MAX + 1)));
     test_cond("max: suffix is case-insensitive", exited_ok(run_with_max("1m", 8192)));
-    test_cond("max: plain bytes", aborted(run_with_max("4096", 8192)));
+    test_cond("max: plain bytes", aborted(run_with_max("4096", GC_SMALL_MAX + 1)));
     test_cond("max: invalid value panics", aborted(run_with_max("12X", 1)));
     test_cond("max: zero panics", aborted(run_with_max("0", 1)));
 }

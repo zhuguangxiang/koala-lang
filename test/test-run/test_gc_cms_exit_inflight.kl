@@ -1,0 +1,66 @@
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=64M KOALA_GC_PERCENT=100 KOALA_THREADS=1 sh -c "timeout 60 koala %s" | filecheck %s
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_MAX=64M KOALA_GC_PERCENT=100 KOALA_THREADS=4 sh -c "timeout 60 koala %s" | filecheck %s
+//
+// gh-151 exit-hang regression: trigger-driven concurrent cms cycles with NO
+// explicit gc.collect. The churn ends abruptly, so an async cycle kicked near
+// the last allocation is still in flight when main returns. Before the fix,
+// koala_finalize -> gc_fini_fast -> pthread_join waited for the GC thread,
+// while the GC thread sat in gc_wait_stopped for a stop-the-world handshake
+// that the joining main thread never enters -> deadlock (process hung after
+// printing the sentinel). gc_quiesce now drains the in-flight cycle before
+// the scheduler is torn down. Large heap (64M) keeps cycles concurrent rather
+// than fallback. Workload stays class+list (step 6 scope).
+
+import "std/gc"
+
+class Node {
+    var value int
+    var next Node?
+
+    func __init__(_value int) {
+        value = _value
+        next = nil
+    }
+}
+
+func main() {
+    /* live chain: survives every cycle, gives the marker real work */
+    var live = list[Node]()
+    var prev Node? = nil
+    var i = 0
+    while i < 10000 {
+        var n = Node(i)
+        n.next = prev
+        live.append(n)
+        prev = n
+        i += 1
+    }
+
+    /* churn: allocate temporaries, write references, drop them */
+    var r = 0
+    var sink = 0
+    while r < 400 {
+        var tmp = list[Node]()
+        var j = 0
+        while j < 4000 {
+            var t = Node(r * 4000 + j)
+            t.next = prev
+            tmp.append(t)
+            j += 1
+        }
+
+        /* overwrite live fields: barrier traffic on old objects */
+        var k = 0
+        while k < 200 {
+            live[k].next = tmp[k]
+            k += 1
+        }
+        sink += tmp.len()
+        r += 1
+    }
+
+    /* return immediately: an async cycle may still be in flight at exit */
+    print("live:", live.len(), "sink:", sink)
+    print("exit inflight ok")
+}
+// CHECK: exit inflight ok

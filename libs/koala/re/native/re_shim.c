@@ -17,6 +17,7 @@
 #include <string.h>
 #include "dictobj.h"
 #include "excobj.h"
+#include "gc.h"
 #include "listobj.h"
 #include "re_core.h"
 #include "utf8.h"
@@ -106,9 +107,17 @@ static TValue _pattern_init(TValue *self, TValue *args, int nargs)
     kl_re_free(pobj->re);
     pobj->re = re;
     pobj->groups = int64_value(kl_re_ngroups(re));
-    pobj->pattern = args[0];
     pobj->flags = int64_value(flags);
-    pobj->groupindex = obj_value(_new_groupindex(re));
+
+    /*
+     * Both reference fields are overwritten on a published object (a second
+     * __init__ replaces them), so they go through the SATB barrier. Build the
+     * group-index dict first: allocation may reach a safepoint, while the
+     * barrier store must be safepoint-free (§3.1).
+     */
+    TValue groupindex = obj_value(_new_groupindex(re));
+    gc_wb_store(pobj, &pobj->pattern, args[0]);
+    gc_wb_store(pobj, &pobj->groupindex, groupindex);
     return no_value;
 }
 
@@ -417,7 +426,8 @@ static int _put_group(const ReRegex *re, ReBuf *out, const char *src, const ptrd
         return _tok_err(pos, msg);
     }
     if (!out || caps[2 * index] < 0) return 0;
-    return kl_re_buf_append(out, src + caps[2 * index], (size_t)(caps[2 * index + 1] - caps[2 * index]));
+    return kl_re_buf_append(out, src + caps[2 * index],
+                            (size_t)(caps[2 * index + 1] - caps[2 * index]));
 }
 
 /* An identifier as a group name. Python asks for str.isidentifier(); here
@@ -651,8 +661,7 @@ static TValue _escape(TValue *self, TValue *args, int nargs)
         char c = STR_BUF(so)[i];
 
         /* the characters Python's re.escape escapes */
-        if (c && strchr("()[]{}?*+-|^$\\.&~# \t\n\r\v\f", c) &&
-            kl_re_buf_append(&out, "\\", 1) < 0)
+        if (c && strchr("()[]{}?*+-|^$\\.&~# \t\n\r\v\f", c) && kl_re_buf_append(&out, "\\", 1) < 0)
             goto nomem;
         if (kl_re_buf_append(&out, &c, 1) < 0) goto nomem;
     }
@@ -733,15 +742,24 @@ nomem:
 }
 
 static MethodDef pattern_methods[] = {
-    { "__init__", _pattern_init },
-    { "group_name", _pattern_group_name },
-    { "group_index", _pattern_group_index },
-    { "exec", _pattern_exec },
-    { "all_matches", _pattern_all_matches },
-    { "next_match", _pattern_next_match },
-    { "expand", _pattern_expand },
-    { NULL, NULL },
+    { "__init__", _pattern_init },           { "group_name", _pattern_group_name },
+    { "group_index", _pattern_group_index }, { "exec", _pattern_exec },
+    { "all_matches", _pattern_all_matches }, { "next_match", _pattern_next_match },
+    { "expand", _pattern_expand },           { NULL, NULL },
 };
+
+/*
+ * Trace the two GC references: the pattern text and the group-name dict.
+ * `groups` and `flags` are ints. A static type is traced only through its
+ * own _mark (the GC never walks _nfields), so this hook is what keeps the
+ * two objects alive while the Pattern is reachable.
+ */
+static void _pattern_mark(Object *obj)
+{
+    PatternObject *pobj = (PatternObject *)obj;
+    gc_mark_value(&pobj->pattern);
+    gc_mark_value(&pobj->groupindex);
+}
 
 static TypeObject pattern_type = {
     ._type = &type_type,
@@ -750,6 +768,7 @@ static TypeObject pattern_type = {
     .flags = TP_FLAGS_CLASS,
     .objsize = sizeof(PatternObject),
     .methdefs = pattern_methods,
+    ._mark = _pattern_mark,
     ._free = _pattern_free,
 };
 

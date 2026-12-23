@@ -4,33 +4,26 @@
  */
 
 #include "collections/dequeobj.h"
+#include "abstract.h"
 #include "buffer.h"
 #include "gc.h"
 #include "rangeobj.h"
 #include "shadowstack.h"
-#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Elements are stored by value (TValue); the ring's buffer holds them, and
- * `ring.size` is the number of live elements. */
-#define DEQUE_ELEM_SIZE ((int)sizeof(TValue))
-
 /* Deques longer than DEQUE_FMT_MAX only show DEQUE_FMT_EDGE items at each end. */
 #define DEQUE_FMT_MAX  10
 #define DEQUE_FMT_EDGE 4
 
 /* Number of live elements. */
-static inline int dq_size(DequeObject *dq) { return ring_size(&dq->ring); }
+static inline int dq_size(DequeObject *dq) { return gcring_size(&dq->ring); }
 
 /* Pointer to the live element at `index`, 0 <= index < dq_size(). */
-static inline TValue *dq_at(DequeObject *dq, int index)
-{
-    return (TValue *)ring_get_ptr(&dq->ring, index);
-}
+static inline TValue *dq_at(DequeObject *dq, int index) { return gcring_at(&dq->ring, index); }
 
 /* General-purpose TValue equality, mirroring the VM's OP_EQ layering:
  * value types compare by payload; everything else dispatches __eq__.
@@ -46,18 +39,18 @@ static TValue dq_item_equal(TValue *a, TValue *b)
     return kl_call_cmp(a, b, SLOT_EQ);
 }
 
-/* Append one element at the back. `malloc` aborts when out of memory, so the
- * push cannot fail. */
+/* Append one element at the back. Growth allocates a GC block, which aborts on
+ * out of memory, so the push cannot fail. */
 static void dq_push_back(DequeObject *dq, TValue value)
 {
-    ring_push_back(&dq->ring, &value);
+    gcring_push_back(&dq->ring, value);
     ++dq->mod_count;
 }
 
 /* Prepend one element at the front. Same no-failure reasoning as above. */
 static void dq_push_front(DequeObject *dq, TValue value)
 {
-    ring_push_front(&dq->ring, &value);
+    gcring_push_front(&dq->ring, value);
     ++dq->mod_count;
 }
 
@@ -70,7 +63,7 @@ static TValue _dq_init(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 0);
     DequeObject *dq = SELF_AS(deque_type);
-    ring_init(&dq->ring, DEQUE_ELEM_SIZE);
+    gcring_init(&dq->ring, (Object *)dq);
     dq->mod_count = 0;
     return no_value;
 }
@@ -88,7 +81,7 @@ static TValue _dq_empty(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 0);
     DequeObject *dq = SELF_AS(deque_type);
-    return bool_value(ring_empty(&dq->ring));
+    return bool_value(gcring_empty(&dq->ring));
 }
 
 /*---------------------------------------------------------------------------+
@@ -103,7 +96,10 @@ static TValue _dq_contains(TValue *self, TValue *args, int nargs)
 
     int size = dq_size(dq);
     for (int i = 0; i < size; ++i) {
-        TValue eq = dq_item_equal(&args[0], dq_at(dq, i));
+        /* copy before the callback: __eq__ may run user code that swaps the
+         * storage block under us */
+        TValue item = *dq_at(dq, i);
+        TValue eq = dq_item_equal(&args[0], &item);
         if (is_error(&eq)) return error_value;
         if (to_bool(&eq)) return bool_value(true);
     }
@@ -127,7 +123,8 @@ static TValue _dq_index(TValue *self, TValue *args, int nargs)
     if (start >= end) return int64_value(-1);
 
     for (int64_t i = start; i < end; ++i) {
-        TValue eq = dq_item_equal(&args[0], dq_at(dq, (int)i));
+        TValue item = *dq_at(dq, (int)i);
+        TValue eq = dq_item_equal(&args[0], &item);
         if (is_error(&eq)) return error_value;
         if (to_bool(&eq)) return int64_value(i);
     }
@@ -152,7 +149,8 @@ static TValue _dq_count(TValue *self, TValue *args, int nargs)
 
     int64_t count = 0;
     for (int64_t i = start; i < end; ++i) {
-        TValue eq = dq_item_equal(&args[0], dq_at(dq, (int)i));
+        TValue item = *dq_at(dq, (int)i);
+        TValue eq = dq_item_equal(&args[0], &item);
         if (is_error(&eq)) return error_value;
         if (to_bool(&eq)) ++count;
     }
@@ -191,8 +189,9 @@ static TValue _dq_setitem(TValue *self, TValue *args, int nargs)
         return error_value;
     }
 
-    /* No structural change: existing iterators stay valid. */
-    *dq_at(dq, (int)index) = args[1];
+    /* No structural change: existing iterators stay valid. The slot may still
+     * hold an older element (C2), so overwrite through the barrier. */
+    gc_wb_values_store(dq->ring.array, dq_at(dq, (int)index), args[1]);
     return no_value;
 }
 
@@ -234,7 +233,7 @@ static TValue _dq_pop_front(TValue *self, TValue *args, int nargs)
     DequeObject *dq = SELF_AS(deque_type);
 
     TValue value = nil_value;
-    if (ring_pop_front(&dq->ring, &value)) {
+    if (gcring_pop_front(&dq->ring, &value)) {
         raise_exc_str("pop from empty Deque");
         return error_value;
     }
@@ -250,7 +249,7 @@ static TValue _dq_pop_back(TValue *self, TValue *args, int nargs)
     DequeObject *dq = SELF_AS(deque_type);
 
     TValue value = nil_value;
-    if (ring_pop_back(&dq->ring, &value)) {
+    if (gcring_pop_back(&dq->ring, &value)) {
         raise_exc_str("pop from empty Deque");
         return error_value;
     }
@@ -265,7 +264,7 @@ static TValue _dq_peek_front(TValue *self, TValue *args, int nargs)
     ASSERT(nargs == 0);
     DequeObject *dq = SELF_AS(deque_type);
 
-    TValue *front = ring_peek_front(&dq->ring);
+    TValue *front = gcring_peek_front(&dq->ring);
     if (!front) {
         raise_exc_str("peek from empty Deque");
         return error_value;
@@ -280,7 +279,7 @@ static TValue _dq_peek_back(TValue *self, TValue *args, int nargs)
     ASSERT(nargs == 0);
     DequeObject *dq = SELF_AS(deque_type);
 
-    TValue *back = ring_peek_back(&dq->ring);
+    TValue *back = gcring_peek_back(&dq->ring);
     if (!back) {
         raise_exc_str("peek from empty Deque");
         return error_value;
@@ -306,8 +305,8 @@ static TValue _dq_insert(TValue *self, TValue *args, int nargs)
     }
 
     /* O(n): the ring is flattened first, so the tail moves with one memmove.
-     * Only OOM can fail, and `malloc` aborts on OOM. */
-    ring_insert(&dq->ring, (int)index, &args[1]);
+     * Growth allocates a GC block, which aborts on out of memory. */
+    gcring_insert(&dq->ring, (int)index, args[1]);
     ++dq->mod_count;
     return no_value;
 }
@@ -320,10 +319,11 @@ static TValue _dq_remove(TValue *self, TValue *args, int nargs)
 
     int size = dq_size(dq);
     for (int i = 0; i < size; ++i) {
-        TValue eq = dq_item_equal(&args[0], dq_at(dq, i));
+        TValue item = *dq_at(dq, i);
+        TValue eq = dq_item_equal(&args[0], &item);
         if (is_error(&eq)) return error_value;
         if (to_bool(&eq)) {
-            ring_remove(&dq->ring, i, NULL);
+            gcring_remove(&dq->ring, i, NULL);
             ++dq->mod_count;
             return no_value;
         }
@@ -356,11 +356,11 @@ static TValue _dq_pop(TValue *self, TValue *args, int nargs)
 
     if (index == 0) {
         /* Both ends stay O(1), only the middle pays for the shift. */
-        ring_pop_front(&dq->ring, &value);
+        gcring_pop_front(&dq->ring, &value);
     } else if (index == n - 1) {
-        ring_pop_back(&dq->ring, &value);
+        gcring_pop_back(&dq->ring, &value);
     } else {
-        ring_remove(&dq->ring, (int)index, &value);
+        gcring_remove(&dq->ring, (int)index, &value);
     }
 
     ++dq->mod_count;
@@ -372,8 +372,8 @@ static TValue _dq_clear(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 0);
     DequeObject *dq = SELF_AS(deque_type);
-    /* Keep the buffer, drop the elements. */
-    ring_clear(&dq->ring);
+    /* Drop the storage block: the barrier shades it and the sweep reclaims it. */
+    gcring_clear(&dq->ring);
     ++dq->mod_count;
     return no_value;
 }
@@ -463,20 +463,24 @@ static TValue _dq_fmt(TValue *self, TValue *args, int nargs)
     if (size <= DEQUE_FMT_MAX) {
         for (int i = 0; i < size; ++i) {
             if (i > 0) buf_write_str(&fmt->buf, ", ");
-            kl_call_fmt(dq_at(dq, i), fmt);
+            /* copy before the callback: user code may swap the storage block */
+            TValue item = *dq_at(dq, i);
+            kl_call_fmt(&item, fmt);
         }
     } else {
         /* Show the first DEQUE_FMT_EDGE and the last DEQUE_FMT_EDGE items. */
         for (int i = 0; i < DEQUE_FMT_EDGE; ++i) {
             if (i > 0) buf_write_str(&fmt->buf, ", ");
-            kl_call_fmt(dq_at(dq, i), fmt);
+            TValue item = *dq_at(dq, i);
+            kl_call_fmt(&item, fmt);
         }
 
         buf_write_str(&fmt->buf, ", ..., ");
 
         for (int i = size - DEQUE_FMT_EDGE; i < size; ++i) {
             if (i > size - DEQUE_FMT_EDGE) buf_write_str(&fmt->buf, ", ");
-            kl_call_fmt(dq_at(dq, i), fmt);
+            TValue item = *dq_at(dq, i);
+            kl_call_fmt(&item, fmt);
         }
     }
 
@@ -638,18 +642,15 @@ static MethodDef deque_methods[] = {
 };
 
 /* pub class Deque[T] : MutableSequence[T] { ... } */
-/* elements live in a mm-allocated ring, private to the deque */
+/*
+ * The elements live in a GC VALUES block, which the collector scans itself
+ * (whole capacity, unused slots are nil): marking the block is enough. No _free
+ * hook -- there is no non-GC resource left, the sweep reclaims the block.
+ */
 static void deque_mark(Object *obj)
 {
     DequeObject *dq = (DequeObject *)obj;
-    int size = ring_size(&dq->ring);
-    for (int i = 0; i < size; ++i) gc_mark_value(dq_at(dq, i));
-}
-
-static void deque_free(Object *obj)
-{
-    DequeObject *dq = (DequeObject *)obj;
-    ring_fini(&dq->ring);
+    gc_mark(dq->ring.array);
 }
 
 /* the iterator reads the owner's ring, so the owner must outlive it */
@@ -665,7 +666,6 @@ TypeObject deque_type = {
     .flags = TP_FLAGS_CLASS,
     .objsize = sizeof(DequeObject),
     ._mark = deque_mark,
-    ._free = deque_free,
     .methdefs = deque_methods,
 };
 
@@ -707,7 +707,7 @@ Object *kl_new_deque(void)
 {
     DequeObject *dq = gc_alloc_obj(dq);
     INIT_OBJECT_HEAD(dq, &deque_type, 0);
-    ring_init(&dq->ring, DEQUE_ELEM_SIZE);
+    gcring_init(&dq->ring, (Object *)dq);
     dq->mod_count = 0;
     return (Object *)dq;
 }

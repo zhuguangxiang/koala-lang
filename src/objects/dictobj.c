@@ -4,10 +4,10 @@
  */
 
 #include "dictobj.h"
+#include "abstract.h"
 #include "gc.h"
 #include "listobj.h"
 #include "shadowstack.h"
-#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -52,10 +52,18 @@ static int _dict_key_eq_(TValue *key_a, TValue *key_b)
  * raised by the key's hash() so callers can propagate it. */
 static TValue _dict_insert(DictObject *dict, TValue *key, TValue *value)
 {
+    /* copy + protect before the hash callback: the pointers may refer into
+     * another dict's entries (update fast path), which user code running in
+     * hash() can swap out from under us (§10.2 callback boundary) */
+    TValue k = *key;
+    TValue v = *value;
+    kl_gc_protect_value(k);
+    kl_gc_protect_value(v);
+
     unsigned int hash;
-    TValue hr = kl_call_hash(key, &hash);
+    TValue hr = kl_call_hash(&k, &hash);
     if (is_error(&hr)) return hr;
-    dictmap_set(&dict->map, hash, key, value, NULL);
+    dictmap_set(&dict->map, hash, &k, &v, NULL);
     return no_value;
 }
 
@@ -63,7 +71,7 @@ static TValue _dict_init(TValue *self, TValue *args, int nargs)
 {
     DictObject *dict = SELF_AS(dict_type);
     ASSERT(nargs == 0);
-    dictmap_init(&dict->map, _dict_key_eq_);
+    dictmap_init(&dict->map, (Object *)dict, _dict_key_eq_);
     return no_value;
 }
 
@@ -97,11 +105,17 @@ static TValue _dict_fmt(TValue *self, TValue *args, int nargs)
     int first = 1;
     while (dictmap_iter_next(&it)) {
         DictMapEntry *entry = dictmap_iter_entry(&it);
+        /* copy out before the fmt callbacks: user code may resize the dict
+         * and swap the entries block (§10.2) */
+        TValue k = entry->key;
+        TValue v = entry->value;
+        kl_gc_protect_value(k);
+        kl_gc_protect_value(v);
         if (!first) buf_write_str(buf, ", ");
         first = 0;
-        kl_call_fmt(&entry->key, f);
+        kl_call_fmt(&k, f);
         buf_write_str(buf, ": ");
-        kl_call_fmt(&entry->value, f);
+        kl_call_fmt(&v, f);
     }
 
     buf_write_char(buf, '}');
@@ -153,7 +167,7 @@ static TValue _dict_clear(TValue *self, TValue *args, int nargs)
     /* Release the index table and the dense array, then reinitialize so
      * the dict is usable again and empty. */
     dictmap_fini(&dict->map);
-    dictmap_init(&dict->map, _dict_key_eq_);
+    dictmap_init(&dict->map, (Object *)dict, _dict_key_eq_);
     return no_value;
 }
 
@@ -625,17 +639,12 @@ static MethodDef dict_methods[] = {
     { NULL },
 };
 
-/* the index table and dense array are malloc-allocated private data of the dict */
+/* the entries storage is a self-scanning GC block (§8.5 C1/M3); the index
+ * table is pure int32 and never read by the GC */
 static void dict_mark(Object *obj)
 {
     DictObject *dict = (DictObject *)obj;
-    DictMap *m = &dict->map;
-    for (int i = 0; i < m->nentries; i++) {
-        DictMapEntry *entry = &m->entries[i];
-        if (!dictmap_entry_live(entry)) continue;
-        gc_mark_value(&entry->key);
-        gc_mark_value(&entry->value);
-    }
+    gc_mark(dict->map.entries_blk);
 }
 
 static void dict_free(Object *obj)
@@ -659,7 +668,7 @@ Object *kl_new_dict(void)
 {
     DictObject *dict = gc_alloc_obj(dict);
     INIT_OBJECT_HEAD(dict, &dict_type, 0);
-    dictmap_init(&dict->map, _dict_key_eq_);
+    dictmap_init(&dict->map, (Object *)dict, _dict_key_eq_);
     return (Object *)dict;
 }
 
@@ -668,7 +677,7 @@ Object *kl_new_perm_dict(void)
 {
     DictObject *dict = gc_alloc_perm_obj(dict, 0);
     INIT_OBJECT_HEAD(dict, &dict_type, 0);
-    dictmap_init(&dict->map, _dict_key_eq_);
+    dictmap_init(&dict->map, (Object *)dict, _dict_key_eq_);
     return (Object *)dict;
 }
 
@@ -685,7 +694,12 @@ void kl_dict_foreach(Object *dict, DictVisitFunc visit, void *arg)
     for (int i = 0; i < m->nentries; i++) {
         DictMapEntry *entry = &m->entries[i];
         if (!dictmap_entry_live(entry)) continue;
-        visit(&entry->key, &entry->value, arg);
+        /* copy out before the visit callback (§10.2 callback boundary) */
+        TValue k = entry->key;
+        TValue v = entry->value;
+        kl_gc_protect_value(k);
+        kl_gc_protect_value(v);
+        visit(&k, &v, arg);
     }
 }
 

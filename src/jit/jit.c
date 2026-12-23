@@ -1470,21 +1470,22 @@ static void emit_get_field(JitCtx *j, int rd, int rs, int off)
     rc_def(j, rd, RCX, 0, -1);
 }
 
+/*
+ * OP_SET_FIELD goes through kl_jit_set_field -> gc_wb_store (CMS step 2.2):
+ * one helper call instead of two direct stores, so interpreter and JIT share
+ * the barrier. The op is non-rc_aware: the translate loop flushes the register
+ * cache before the call and invalidates it after. No error path, like
+ * OP_MAKE_INTF.
+ */
 static void emit_set_field(JitCtx *j, int rd, int rs, int off)
 {
     EmitBuf *b = &j->buf;
-    int fd = 16 + off * 16;
-    /* the object pointer is rd's payload (cache-aware) */
-    rc_load_gpr(j, RAX, rd, 0);
-    /* the value's tag: a dirty copy carries its pending tag, else read memory */
-    int32_t tag = rc_dirty_tag(j, rs);
-    if (tag >= 0)
-        emit_mov_reg_imm32(b, RDX, tag);
-    else
-        emit_mov_reg_mem(b, RDX, RBX, TAG_DISP(rs));
-    rc_load_gpr(j, RCX, rs, -1);
-    emit_mov_mem_reg(b, RAX, fd, RDX);
-    emit_mov_mem_reg(b, RAX, fd + 8, RCX);
+    emit_reg_addr(j, RDI, rd);
+    emit_reg_addr(j, RSI, rs);
+    emit_mov_reg_imm32(b, RDX, off);
+    emit_sub_rsp_imm32(b, 8);
+    emit_call_abs(j, (void *)kl_jit_set_field);
+    emit_add_rsp_imm32(b, 8);
 }
 
 static void emit_global_get(JitCtx *j, int rs, TValue *addr)
@@ -2956,7 +2957,6 @@ static int rc_aware(OpCode op, uint32_t insn)
     switch (op) {
         case OP_MOVE:
         case OP_GET_FIELD:
-        case OP_SET_FIELD:
         case OP_GLOBAL_GET:
         case OP_GLOBAL_SET:
         case OP_REF_EQ_NULL:

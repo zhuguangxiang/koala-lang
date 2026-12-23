@@ -18,7 +18,7 @@ extern "C" {
  |   Size classes                                                            |
  +---------------------------------------------------------------------------*/
 
-/* payload classes: 16..128 by 16, 160..512 by 32, 640..2048 by 128 */
+/* payload classes: 16..128 by 16, 160..512 by 32, 640..21760 by 128 */
 static uint16_t class_payload[GC_NUM_CLASSES];
 /* index (size + 15) >> 4 of the first segment, index 8 is the last */
 static uint8_t size_to_class[9];
@@ -30,7 +30,7 @@ static void classes_init(void)
     int sc = 0;
     for (int p = 16; p <= 128; p += 16) class_payload[sc++] = (uint16_t)p;
     for (int p = 160; p <= 512; p += 32) class_payload[sc++] = (uint16_t)p;
-    for (int p = 640; p <= 2048; p += 128) class_payload[sc++] = (uint16_t)p;
+    for (int p = 640; p <= 21760; p += 128) class_payload[sc++] = (uint16_t)p;
     ASSERT(sc == GC_NUM_CLASSES);
     size_to_class[0] = 0;
     for (int i = 1; i <= 8; i++) size_to_class[i] = (uint8_t)(i - 1);
@@ -165,12 +165,18 @@ static GCSpan *empty_get(GCSpanHeap *h)
     return s;
 }
 
-GCSpan *gc_span_get(GCSpanHeap *h, int sc, int owner)
+GCSpan *gc_span_get(GCSpanHeap *h, int sc, int owner, uint32_t epoch)
 {
     ASSERT(sc >= 0 && sc < GC_NUM_CLASSES);
     ASSERT(owner >= 0);
     GCCentral *c = &h->central[sc];
     pthread_mutex_lock(&c->lock);
+    /*
+     * sweep-on-take (§7.1): detach the first partial span under the lock,
+     * even a lagging one. The taker owns it exclusively from here on and
+     * sweeps it before allocating (gc_refill); this file keeps no GC color
+     * or hook knowledge (G1 layering).
+     */
     GCSpan *s = list_first(&c->partial, GCSpan, link);
     if (s) {
         list_remove(&s->link);
@@ -188,6 +194,12 @@ GCSpan *gc_span_get(GCSpanHeap *h, int sc, int owner)
     s->sizeclass = (uint8_t)sc;
     s->freelist = NULL;
     s->owner = (int16_t)owner;
+    /*
+     * an empty span has nothing to sweep: stamp it with the caller's cycle
+     * so the concurrent sweeper skips it (§7.2). The caller passes its own
+     * gc.cycle; this file never reads the global heap.
+     */
+    s->sweep_epoch = epoch;
     return s;
 }
 

@@ -4,38 +4,25 @@
  */
 
 #include "hashset.h"
+#include "abstract.h"
 #include "gc.h"
 #include "listobj.h"
 #include "shadowstack.h"
-#include "abstract.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Hashset entry: only a key, no value. HashMapEntry MUST stay the first
- * member so entry pointers cast directly to HashMapEntry* / HashSetEntry*. */
-typedef struct _HashSetEntry {
-    HashMapEntry hnode;
-    TValue key;
-} HashSetEntry;
-
-/* Iterator over hashset elements. Iteration order is unspecified. */
+/* Iterator over hashset elements, in insertion order. */
 typedef struct _HashSetIterObject {
     OBJECT_HEAD;
     HashSetObject *set;
     int64_t step;
-    HashMapIter iter;
+    DictMapIter iter;
 } HashSetIterObject;
 
-static int _hashset_entry_eq_(void *a, void *b)
+static int _hashset_key_eq_(TValue *key_a, TValue *key_b)
 {
-    HashSetEntry *entry_a = (HashSetEntry *)a;
-    HashSetEntry *entry_b = (HashSetEntry *)b;
-
-    TValue *key_a = &entry_a->key;
-    TValue *key_b = &entry_b->key;
-
     // fast-path
 
     if (is_int(key_a) && is_int(key_b)) {
@@ -65,6 +52,53 @@ static int _hashset_entry_eq_(void *a, void *b)
     return to_bool(&ret);
 }
 
+/*
+ * Set primitives on top of DictMap. A set has no values, so the value slot
+ * always holds no_value: the whole-capacity scan of the dense block skips
+ * the nil tag and only the keys are traced. All SATB barriers live inside
+ * dictmap (§10.2), so switching the storage wires them up for free.
+ */
+
+/* Insert `key` if absent; 1 when added, 0 when an equal element was already
+ * present. An existing element is kept as is (dictmap_set replaces only the
+ * value slot, which carries nothing here). */
+static int _hashset_put(HashSetObject *set, TValue *key, uint64_t hash)
+{
+    TValue v = no_value;
+    int inserted = 0;
+    dictmap_set(&set->map, hash, key, &v, &inserted);
+    return inserted;
+}
+
+static int _hashset_has(HashSetObject *set, TValue *key, uint64_t hash)
+{
+    return dictmap_get(&set->map, hash, key) != NULL;
+}
+
+static int _hashset_del(HashSetObject *set, TValue *key, uint64_t hash)
+{
+    return dictmap_del(&set->map, hash, key, NULL, NULL);
+}
+
+/*
+ * Copy every element of `src` into `out`, reusing the stored hashes (keys
+ * are unique, so re-hashing would only cost time). Each key is copied out
+ * and protected before dictmap_set may run user code: an equal callback
+ * can resize `src` and swap its entries block (§10.2 callback boundary).
+ */
+static void _hashset_copy_all(HashSetObject *out, HashSetObject *src)
+{
+    DictMapIter it;
+    dictmap_iter_init(&src->map, &it, 0, 1);
+    while (dictmap_iter_next(&it)) {
+        DictMapEntry *e = dictmap_iter_entry(&it);
+        TValue k = e->key;
+        uint64_t h = e->hash;
+        kl_gc_protect_value(k);
+        _hashset_put(out, &k, h);
+    }
+}
+
 /* Forward declaration — _hashset_init reuses update logic for the
  * optional Iterable parameter. */
 static TValue _hashset_update(TValue *self, TValue *args, int nargs);
@@ -73,7 +107,7 @@ static TValue _hashset_init(TValue *self, TValue *args, int nargs)
 {
     HashSetObject *set = SELF_AS(hashset_type);
     ASSERT(nargs == 1);
-    hashmap_init(&set->map, _hashset_entry_eq_);
+    dictmap_init(&set->map, (Object *)set, _hashset_key_eq_);
     if (is_nil(&args[0])) return no_value;
     return _hashset_update(self, args, nargs);
 }
@@ -82,14 +116,14 @@ static TValue _hashset_len(TValue *self, TValue *args, int nargs)
 {
     HashSetObject *set = SELF_AS(hashset_type);
     ASSERT(nargs == 0);
-    return int64_value(set->map.count);
+    return int64_value(dictmap_count(&set->map));
 }
 
 static TValue _hashset_empty(TValue *self, TValue *args, int nargs)
 {
     HashSetObject *set = SELF_AS(hashset_type);
     ASSERT(nargs == 0);
-    return bool_value(set->map.count == 0);
+    return bool_value(dictmap_count(&set->map) == 0);
 }
 
 static TValue _hashset_contains(TValue *self, TValue *args, int nargs)
@@ -98,18 +132,15 @@ static TValue _hashset_contains(TValue *self, TValue *args, int nargs)
     ASSERT(nargs == 1);
     TValue *key = &args[0];
 
-    HashSetEntry key_entry = { .key = *key };
     unsigned int hash;
     TValue hr = kl_call_hash(key, &hash);
     if (is_error(&hr)) return error_value;
-    hashmap_entry_init(&key_entry, hash);
-    HashSetEntry *entry = hashmap_get(&set->map, &key_entry);
-    return bool_value(entry != NULL);
+    return bool_value(_hashset_has(set, key, hash));
 }
 
 /* Insert `key` if absent and return true; leave the set untouched and
  * return false if an equal key is already present. Unlike _dict_insert,
- * there is no value slot to overwrite, so the existing-entry branch is a
+ * there is no value to overwrite, so the existing-element branch is a
  * pure no-op. */
 static TValue _hashset_add(TValue *self, TValue *args, int nargs)
 {
@@ -117,25 +148,11 @@ static TValue _hashset_add(TValue *self, TValue *args, int nargs)
     ASSERT(nargs == 1);
     TValue *key = &args[0];
 
-    HashSetEntry key_entry = { .key = *key };
     unsigned int hash;
     TValue hr = kl_call_hash(key, &hash);
     if (is_error(&hr)) return error_value;
-    hashmap_entry_init(&key_entry, hash);
-    HashSetEntry *entry = hashmap_get(&set->map, &key_entry);
-    if (entry) return bool_value(0);
-
-    entry = malloc(sizeof(HashSetEntry));
-    entry->key = *key;
-    hashmap_entry_init(entry, hash);
-    hashmap_put(&set->map, entry);
-    return bool_value(1);
+    return bool_value(_hashset_put(set, key, hash));
 }
-
-/* Visitor passed to hashmap_fini() to release each HashSetEntry. The
- * entry pointer is the HashMapEntry* which is also the HashSetEntry*
- * because HashMapEntry is the first member. */
-static void _hashset_entry_free_(void *entry, void *arg) { free(entry); }
 
 /* Remove `v` from the set. Return true if the element was present and
  * was removed, false if it was absent — no panic, unlike dict.remove
@@ -149,42 +166,40 @@ static TValue _hashset_remove(TValue *self, TValue *args, int nargs)
     ASSERT(nargs == 1);
     TValue *key = &args[0];
 
-    HashSetEntry key_entry = { .key = *key };
     unsigned int hash;
     TValue hr = kl_call_hash(key, &hash);
     if (is_error(&hr)) return error_value;
-    hashmap_entry_init(&key_entry, hash);
-    HashSetEntry *entry = hashmap_remove(&set->map, &key_entry);
-    if (!entry) return bool_value(0);
-    free(entry);
-    return bool_value(1);
+    return bool_value(_hashset_del(set, key, hash));
 }
 
 static TValue _hashset_clear(TValue *self, TValue *args, int nargs)
 {
     HashSetObject *set = SELF_AS(hashset_type);
     ASSERT(nargs == 0);
-    /* Release every entry plus the bucket array, then reinitialize so
-     * the set is usable again with an empty map. */
-    hashmap_fini(&set->map, _hashset_entry_free_, NULL);
-    hashmap_init(&set->map, _hashset_entry_eq_);
+    /* Release the index table and shade the live keys; the dense block is
+     * left to the sweep. Reinitialize so the set is usable again, empty. */
+    dictmap_fini(&set->map);
+    dictmap_init(&set->map, (Object *)set, _hashset_key_eq_);
     return no_value;
 }
 
-/* Snapshot all elements into a fresh list. Iteration order is
- * unspecified (hashset contract); callers must not rely on it. Mirrors
- * the _dict_keys / _dict_values build-a-list-from-map pattern, but
- * returns the list directly instead of wrapping it in an iterator. */
+/* Snapshot all elements into a fresh list, in insertion order. Mirrors the
+ * _dict_keys / _dict_values build-a-list-from-map pattern, but returns the
+ * list directly instead of wrapping it in an iterator. */
 static TValue _hashset_to_list(TValue *self, TValue *args, int nargs)
 {
     HashSetObject *set = SELF_AS(hashset_type);
     ASSERT(nargs == 0);
     Object *list = kl_new_list();
-    HashMapIter it;
-    hashmap_iter_init(&set->map, &it, 0, 1);
-    while (hashmap_iter_next(&it)) {
-        HashSetEntry *entry = hashmap_iter_entry(&it);
-        kl_list_append(list, entry->key);
+    kl_gc_protect(&list);
+    DictMapIter it;
+    dictmap_iter_init(&set->map, &it, 0, 1);
+    while (dictmap_iter_next(&it)) {
+        DictMapEntry *entry = dictmap_iter_entry(&it);
+        /* copy out before append may run user code / GC (§10.2) */
+        TValue k = entry->key;
+        kl_gc_protect_value(k);
+        kl_list_append(list, k);
     }
     return obj_value(list);
 }
@@ -200,20 +215,7 @@ static TValue _hashset_update(TValue *self, TValue *args, int nargs)
     Object *src_obj = to_obj(src);
 
     if (IS_HASHSET(src_obj)) {
-        HashSetObject *src_set = (HashSetObject *)src_obj;
-        HashMapIter it;
-        hashmap_iter_init(&src_set->map, &it, 0, 1);
-        while (hashmap_iter_next(&it)) {
-            HashSetEntry *e = hashmap_iter_entry(&it);
-            HashSetEntry tmp = { .key = e->key };
-            hashmap_entry_init(&tmp, e->hnode.hash);
-            if (!hashmap_get(&set->map, &tmp)) {
-                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-                ne->key = e->key;
-                hashmap_entry_init(ne, e->hnode.hash);
-                hashmap_put(&set->map, ne);
-            }
-        }
+        _hashset_copy_all(set, (HashSetObject *)src_obj);
         return no_value;
     }
 
@@ -226,17 +228,10 @@ static TValue _hashset_update(TValue *self, TValue *args, int nargs)
             TValue item = kl_call_get_item(src, &idx);
             if (is_error(&item)) return error_value;
             kl_gc_protect_value(item);
-            HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) return error_value;
-            hashmap_entry_init(&tmp, h);
-            if (!hashmap_get(&set->map, &tmp)) {
-                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-                ne->key = item;
-                hashmap_entry_init(ne, h);
-                hashmap_put(&set->map, ne);
-            }
+            _hashset_put(set, &item, h);
         }
         return no_value;
     }
@@ -250,17 +245,10 @@ static TValue _hashset_update(TValue *self, TValue *args, int nargs)
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
             kl_gc_protect_value(item);
-            HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) return error_value;
-            hashmap_entry_init(&tmp, h);
-            if (!hashmap_get(&set->map, &tmp)) {
-                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-                ne->key = item;
-                hashmap_entry_init(ne, h);
-                hashmap_put(&set->map, ne);
-            }
+            _hashset_put(set, &item, h);
         }
         return no_value;
     }
@@ -283,32 +271,11 @@ static TValue _hashset_bitor(TValue *self, TValue *args, int nargs)
     Object *res = kl_new_hashset();
     HashSetObject *out = (HashSetObject *)res;
     kl_gc_protect(&res);
-    HashMapIter clone_it;
-    hashmap_iter_init(&set->map, &clone_it, 0, 1);
-    while (hashmap_iter_next(&clone_it)) {
-        HashSetEntry *e = hashmap_iter_entry(&clone_it);
-        HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-        ne->key = e->key;
-        hashmap_entry_init(ne, e->hnode.hash);
-        hashmap_put(&out->map, ne);
-    }
+    _hashset_copy_all(out, set);
 
     /* Merge other into the clone. */
     if (IS_HASHSET(src_obj)) {
-        HashSetObject *src_set = (HashSetObject *)src_obj;
-        HashMapIter it;
-        hashmap_iter_init(&src_set->map, &it, 0, 1);
-        while (hashmap_iter_next(&it)) {
-            HashSetEntry *e = hashmap_iter_entry(&it);
-            HashSetEntry tmp = { .key = e->key };
-            hashmap_entry_init(&tmp, e->hnode.hash);
-            if (!hashmap_get(&out->map, &tmp)) {
-                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-                ne->key = e->key;
-                hashmap_entry_init(ne, e->hnode.hash);
-                hashmap_put(&out->map, ne);
-            }
-        }
+        _hashset_copy_all(out, (HashSetObject *)src_obj);
     } else if (kl_is_seq(src_obj)) {
         TValue len_tv = kl_call_len(src);
         if (is_error(&len_tv)) return error_value;
@@ -318,17 +285,10 @@ static TValue _hashset_bitor(TValue *self, TValue *args, int nargs)
             TValue item = kl_call_get_item(src, &idx);
             if (is_error(&item)) return error_value;
             kl_gc_protect_value(item);
-            HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) return error_value;
-            hashmap_entry_init(&tmp, h);
-            if (!hashmap_get(&out->map, &tmp)) {
-                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-                ne->key = item;
-                hashmap_entry_init(ne, h);
-                hashmap_put(&out->map, ne);
-            }
+            _hashset_put(out, &item, h);
         }
     } else if (kl_is_iter(src_obj)) {
         TValue it = kl_call_iter(src, 1);
@@ -339,17 +299,10 @@ static TValue _hashset_bitor(TValue *self, TValue *args, int nargs)
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
             kl_gc_protect_value(item);
-            HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) return error_value;
-            hashmap_entry_init(&tmp, h);
-            if (!hashmap_get(&out->map, &tmp)) {
-                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-                ne->key = item;
-                hashmap_entry_init(ne, h);
-                hashmap_put(&out->map, ne);
-            }
+            _hashset_put(out, &item, h);
         }
     } else {
         UNREACHABLE();
@@ -376,18 +329,14 @@ static TValue _hashset_bitand(TValue *self, TValue *args, int nargs)
 
     if (IS_HASHSET(src_obj)) {
         HashSetObject *src_set = (HashSetObject *)src_obj;
-        HashMapIter it;
-        hashmap_iter_init(&src_set->map, &it, 0, 1);
-        while (hashmap_iter_next(&it)) {
-            HashSetEntry *e = hashmap_iter_entry(&it);
-            HashSetEntry tmp = { .key = e->key };
-            hashmap_entry_init(&tmp, e->hnode.hash);
-            if (hashmap_get(&set->map, &tmp)) {
-                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-                ne->key = e->key;
-                hashmap_entry_init(ne, e->hnode.hash);
-                hashmap_put(&out->map, ne);
-            }
+        DictMapIter it;
+        dictmap_iter_init(&src_set->map, &it, 0, 1);
+        while (dictmap_iter_next(&it)) {
+            DictMapEntry *e = dictmap_iter_entry(&it);
+            TValue k = e->key;
+            uint64_t h = e->hash;
+            kl_gc_protect_value(k);
+            if (_hashset_has(set, &k, h)) _hashset_put(out, &k, h);
         }
     } else if (kl_is_seq(src_obj)) {
         TValue len_tv = kl_call_len(src);
@@ -398,21 +347,10 @@ static TValue _hashset_bitand(TValue *self, TValue *args, int nargs)
             TValue item = kl_call_get_item(src, &idx);
             if (is_error(&item)) return error_value;
             kl_gc_protect_value(item);
-            HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) return error_value;
-            hashmap_entry_init(&tmp, h);
-            if (hashmap_get(&set->map, &tmp)) {
-                HashSetEntry ne_tmp = { .key = item };
-                hashmap_entry_init(&ne_tmp, h);
-                if (!hashmap_get(&out->map, &ne_tmp)) {
-                    HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-                    ne->key = item;
-                    hashmap_entry_init(ne, h);
-                    hashmap_put(&out->map, ne);
-                }
-            }
+            if (_hashset_has(set, &item, h)) _hashset_put(out, &item, h);
         }
     } else if (kl_is_iter(src_obj)) {
         TValue it = kl_call_iter(src, 1);
@@ -423,21 +361,10 @@ static TValue _hashset_bitand(TValue *self, TValue *args, int nargs)
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
             kl_gc_protect_value(item);
-            HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) return error_value;
-            hashmap_entry_init(&tmp, h);
-            if (hashmap_get(&set->map, &tmp)) {
-                HashSetEntry ne_tmp = { .key = item };
-                hashmap_entry_init(&ne_tmp, h);
-                if (!hashmap_get(&out->map, &ne_tmp)) {
-                    HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-                    ne->key = item;
-                    hashmap_entry_init(ne, h);
-                    hashmap_put(&out->map, ne);
-                }
-            }
+            if (_hashset_has(set, &item, h)) _hashset_put(out, &item, h);
         }
     } else {
         UNREACHABLE();
@@ -461,27 +388,19 @@ static TValue _hashset_sub(TValue *self, TValue *args, int nargs)
     Object *res = kl_new_hashset();
     HashSetObject *out = (HashSetObject *)res;
     kl_gc_protect(&res);
-    HashMapIter clone_it;
-    hashmap_iter_init(&set->map, &clone_it, 0, 1);
-    while (hashmap_iter_next(&clone_it)) {
-        HashSetEntry *e = hashmap_iter_entry(&clone_it);
-        HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-        ne->key = e->key;
-        hashmap_entry_init(ne, e->hnode.hash);
-        hashmap_put(&out->map, ne);
-    }
+    _hashset_copy_all(out, set);
 
     /* Remove every element of other from the clone. */
     if (IS_HASHSET(src_obj)) {
         HashSetObject *src_set = (HashSetObject *)src_obj;
-        HashMapIter it;
-        hashmap_iter_init(&src_set->map, &it, 0, 1);
-        while (hashmap_iter_next(&it)) {
-            HashSetEntry *e = hashmap_iter_entry(&it);
-            HashSetEntry tmp = { .key = e->key };
-            hashmap_entry_init(&tmp, e->hnode.hash);
-            HashSetEntry *found = hashmap_remove(&out->map, &tmp);
-            if (found) free(found);
+        DictMapIter it;
+        dictmap_iter_init(&src_set->map, &it, 0, 1);
+        while (dictmap_iter_next(&it)) {
+            DictMapEntry *e = dictmap_iter_entry(&it);
+            TValue k = e->key;
+            uint64_t h = e->hash;
+            kl_gc_protect_value(k);
+            _hashset_del(out, &k, h);
         }
     } else if (kl_is_seq(src_obj)) {
         TValue len_tv = kl_call_len(src);
@@ -492,13 +411,10 @@ static TValue _hashset_sub(TValue *self, TValue *args, int nargs)
             TValue item = kl_call_get_item(src, &idx);
             if (is_error(&item)) return error_value;
             kl_gc_protect_value(item);
-            HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) return error_value;
-            hashmap_entry_init(&tmp, h);
-            HashSetEntry *found = hashmap_remove(&out->map, &tmp);
-            if (found) free(found);
+            _hashset_del(out, &item, h);
         }
     } else if (kl_is_iter(src_obj)) {
         TValue it = kl_call_iter(src, 1);
@@ -509,13 +425,10 @@ static TValue _hashset_sub(TValue *self, TValue *args, int nargs)
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
             kl_gc_protect_value(item);
-            HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) return error_value;
-            hashmap_entry_init(&tmp, h);
-            HashSetEntry *found = hashmap_remove(&out->map, &tmp);
-            if (found) free(found);
+            _hashset_del(out, &item, h);
         }
     } else {
         UNREACHABLE();
@@ -539,20 +452,21 @@ static TValue _hashset_is_subset(TValue *self, TValue *args, int nargs)
     /* Fast-path: other is a hashset. */
     if (IS_HASHSET(src_obj)) {
         HashSetObject *src_set = (HashSetObject *)src_obj;
-        HashMapIter it;
-        hashmap_iter_init(&set->map, &it, 0, 1);
-        while (hashmap_iter_next(&it)) {
-            HashSetEntry *e = hashmap_iter_entry(&it);
-            HashSetEntry tmp = { .key = e->key };
-            hashmap_entry_init(&tmp, e->hnode.hash);
-            if (!hashmap_get(&src_set->map, &tmp)) return bool_value(0);
+        DictMapIter it;
+        dictmap_iter_init(&set->map, &it, 0, 1);
+        while (dictmap_iter_next(&it)) {
+            DictMapEntry *e = dictmap_iter_entry(&it);
+            TValue k = e->key;
+            uint64_t h = e->hash;
+            kl_gc_protect_value(k);
+            if (!_hashset_has(src_set, &k, h)) return bool_value(0);
         }
         return bool_value(1);
     }
 
     /* General path: materialize other into a GC-rooted temp hashset so the
      * accumulated keys stay live across the per-element hash/eq GC points
-     * (a stack-local mm hashmap would not be scanned by the collector). */
+     * (a stack-local map would not be scanned by the collector). */
     Object *temp_obj = kl_new_hashset();
     kl_gc_protect(&temp_obj);
     HashSetObject *temp = (HashSetObject *)temp_obj;
@@ -566,17 +480,10 @@ static TValue _hashset_is_subset(TValue *self, TValue *args, int nargs)
             TValue item = kl_call_get_item(src, &idx);
             if (is_error(&item)) goto cleanup_err;
             kl_gc_protect_value(item);
-            HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) goto cleanup_err;
-            hashmap_entry_init(&tmp, h);
-            if (!hashmap_get(&temp->map, &tmp)) {
-                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-                ne->key = item;
-                hashmap_entry_init(ne, h);
-                hashmap_put(&temp->map, ne);
-            }
+            _hashset_put(temp, &item, h);
         }
     } else if (kl_is_iter(src_obj)) {
         TValue it = kl_call_iter(src, 1);
@@ -587,17 +494,10 @@ static TValue _hashset_is_subset(TValue *self, TValue *args, int nargs)
             if (is_error(&item)) goto cleanup_err;
             if (is_nil(&item)) break;
             kl_gc_protect_value(item);
-            HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) goto cleanup_err;
-            hashmap_entry_init(&tmp, h);
-            if (!hashmap_get(&temp->map, &tmp)) {
-                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-                ne->key = item;
-                hashmap_entry_init(ne, h);
-                hashmap_put(&temp->map, ne);
-            }
+            _hashset_put(temp, &item, h);
         }
     } else {
         UNREACHABLE();
@@ -606,13 +506,14 @@ static TValue _hashset_is_subset(TValue *self, TValue *args, int nargs)
     /* Check self ⊆ temp. */
     {
         int result = 1;
-        HashMapIter it;
-        hashmap_iter_init(&set->map, &it, 0, 1);
-        while (hashmap_iter_next(&it)) {
-            HashSetEntry *e = hashmap_iter_entry(&it);
-            HashSetEntry tmp = { .key = e->key };
-            hashmap_entry_init(&tmp, e->hnode.hash);
-            if (!hashmap_get(&temp->map, &tmp)) {
+        DictMapIter it;
+        dictmap_iter_init(&set->map, &it, 0, 1);
+        while (dictmap_iter_next(&it)) {
+            DictMapEntry *e = dictmap_iter_entry(&it);
+            TValue k = e->key;
+            uint64_t h = e->hash;
+            kl_gc_protect_value(k);
+            if (!_hashset_has(temp, &k, h)) {
                 result = 0;
                 break;
             }
@@ -627,7 +528,7 @@ cleanup_err:
 /* pub func is_superset(other Iterable[T]) bool
  *
  * Return true if every element in other is in self.
- * Iterates other and checks membership in self (always O(1) hashmap_get).
+ * Iterates other and checks membership in self (always O(1) dictmap_get).
  * Short-circuits on the first miss. */
 static TValue _hashset_is_superset(TValue *self, TValue *args, int nargs)
 {
@@ -638,13 +539,14 @@ static TValue _hashset_is_superset(TValue *self, TValue *args, int nargs)
 
     if (IS_HASHSET(src_obj)) {
         HashSetObject *src_set = (HashSetObject *)src_obj;
-        HashMapIter it;
-        hashmap_iter_init(&src_set->map, &it, 0, 1);
-        while (hashmap_iter_next(&it)) {
-            HashSetEntry *e = hashmap_iter_entry(&it);
-            HashSetEntry tmp = { .key = e->key };
-            hashmap_entry_init(&tmp, e->hnode.hash);
-            if (!hashmap_get(&set->map, &tmp)) return bool_value(0);
+        DictMapIter it;
+        dictmap_iter_init(&src_set->map, &it, 0, 1);
+        while (dictmap_iter_next(&it)) {
+            DictMapEntry *e = dictmap_iter_entry(&it);
+            TValue k = e->key;
+            uint64_t h = e->hash;
+            kl_gc_protect_value(k);
+            if (!_hashset_has(set, &k, h)) return bool_value(0);
         }
         return bool_value(1);
     }
@@ -658,12 +560,10 @@ static TValue _hashset_is_superset(TValue *self, TValue *args, int nargs)
             TValue item = kl_call_get_item(src, &idx);
             if (is_error(&item)) return error_value;
             kl_gc_protect_value(item);
-            HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) return error_value;
-            hashmap_entry_init(&tmp, h);
-            if (!hashmap_get(&set->map, &tmp)) return bool_value(0);
+            if (!_hashset_has(set, &item, h)) return bool_value(0);
         }
         return bool_value(1);
     }
@@ -677,12 +577,10 @@ static TValue _hashset_is_superset(TValue *self, TValue *args, int nargs)
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
             kl_gc_protect_value(item);
-            HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) return error_value;
-            hashmap_entry_init(&tmp, h);
-            if (!hashmap_get(&set->map, &tmp)) return bool_value(0);
+            if (!_hashset_has(set, &item, h)) return bool_value(0);
         }
         return bool_value(1);
     }
@@ -709,32 +607,21 @@ static TValue _hashset_sym_diff(TValue *self, TValue *args, int nargs)
     Object *res = kl_new_hashset();
     HashSetObject *out = (HashSetObject *)res;
     kl_gc_protect(&res);
-    HashMapIter clone_it;
-    hashmap_iter_init(&set->map, &clone_it, 0, 1);
-    while (hashmap_iter_next(&clone_it)) {
-        HashSetEntry *e = hashmap_iter_entry(&clone_it);
-        HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-        ne->key = e->key;
-        hashmap_entry_init(ne, e->hnode.hash);
-        hashmap_put(&out->map, ne);
-    }
+    _hashset_copy_all(out, set);
 
     if (IS_HASHSET(src_obj)) {
         HashSetObject *src_set = (HashSetObject *)src_obj;
-        HashMapIter it;
-        hashmap_iter_init(&src_set->map, &it, 0, 1);
-        while (hashmap_iter_next(&it)) {
-            HashSetEntry *e = hashmap_iter_entry(&it);
-            HashSetEntry tmp = { .key = e->key };
-            hashmap_entry_init(&tmp, e->hnode.hash);
-            if (hashmap_get(&set->map, &tmp)) {
-                HashSetEntry *found = hashmap_remove(&out->map, &tmp);
-                if (found) free(found);
-            } else if (!hashmap_get(&out->map, &tmp)) {
-                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-                ne->key = e->key;
-                hashmap_entry_init(ne, e->hnode.hash);
-                hashmap_put(&out->map, ne);
+        DictMapIter it;
+        dictmap_iter_init(&src_set->map, &it, 0, 1);
+        while (dictmap_iter_next(&it)) {
+            DictMapEntry *e = dictmap_iter_entry(&it);
+            TValue k = e->key;
+            uint64_t h = e->hash;
+            kl_gc_protect_value(k);
+            if (_hashset_has(set, &k, h)) {
+                _hashset_del(out, &k, h);
+            } else {
+                _hashset_put(out, &k, h);
             }
         }
     } else if (kl_is_seq(src_obj)) {
@@ -746,19 +633,13 @@ static TValue _hashset_sym_diff(TValue *self, TValue *args, int nargs)
             TValue item = kl_call_get_item(src, &idx);
             if (is_error(&item)) return error_value;
             kl_gc_protect_value(item);
-            HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) return error_value;
-            hashmap_entry_init(&tmp, h);
-            if (hashmap_get(&set->map, &tmp)) {
-                HashSetEntry *found = hashmap_remove(&out->map, &tmp);
-                if (found) free(found);
-            } else if (!hashmap_get(&out->map, &tmp)) {
-                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-                ne->key = item;
-                hashmap_entry_init(ne, h);
-                hashmap_put(&out->map, ne);
+            if (_hashset_has(set, &item, h)) {
+                _hashset_del(out, &item, h);
+            } else {
+                _hashset_put(out, &item, h);
             }
         }
     } else if (kl_is_iter(src_obj)) {
@@ -770,19 +651,13 @@ static TValue _hashset_sym_diff(TValue *self, TValue *args, int nargs)
             if (is_error(&item)) return error_value;
             if (is_nil(&item)) break;
             kl_gc_protect_value(item);
-            HashSetEntry tmp = { .key = item };
             unsigned int h;
             TValue hr = kl_call_hash(&item, &h);
             if (is_error(&hr)) return error_value;
-            hashmap_entry_init(&tmp, h);
-            if (hashmap_get(&set->map, &tmp)) {
-                HashSetEntry *found = hashmap_remove(&out->map, &tmp);
-                if (found) free(found);
-            } else if (!hashmap_get(&out->map, &tmp)) {
-                HashSetEntry *ne = malloc(sizeof(HashSetEntry));
-                ne->key = item;
-                hashmap_entry_init(ne, h);
-                hashmap_put(&out->map, ne);
+            if (_hashset_has(set, &item, h)) {
+                _hashset_del(out, &item, h);
+            } else {
+                _hashset_put(out, &item, h);
             }
         }
     } else {
@@ -811,22 +686,17 @@ static MethodDef hashset_methods[] = {
     { NULL },
 };
 
-/* entries and buckets are mm-allocated private data of the set */
+/* the dense entries block is the only GC-visible storage of the set */
 static void hashset_mark(Object *obj)
 {
     HashSetObject *set = (HashSetObject *)obj;
-    HashMapIter it;
-    hashmap_iter_init(&set->map, &it, 0, 1);
-    while (hashmap_iter_next(&it)) {
-        HashSetEntry *entry = hashmap_iter_entry(&it);
-        gc_mark_value(&entry->key);
-    }
+    gc_mark(set->map.entries_blk);
 }
 
 static void hashset_free(Object *obj)
 {
     HashSetObject *set = (HashSetObject *)obj;
-    hashmap_fini(&set->map, _hashset_entry_free_, NULL);
+    dictmap_fini(&set->map);
 }
 
 /* pub class hashset[T] : MutableSet[T] { ... } */
@@ -855,7 +725,7 @@ static TValue _hashset_iter_init(TValue *self, TValue *args, int nargs)
     }
     iter->set = set;
     iter->step = step;
-    hashmap_iter_init(&set->map, &iter->iter, 0, step);
+    dictmap_iter_init(&set->map, &iter->iter, 0, step);
     return no_value;
 }
 
@@ -863,7 +733,7 @@ static TValue _hashset_iter_has_next(TValue *self, TValue *args, int nargs)
 {
     HashSetIterObject *iter = SELF_AS(hashset_iter_type);
     ASSERT(nargs == 0);
-    return bool_value(hashmap_iter_has_next(&iter->iter));
+    return bool_value(dictmap_iter_has_next(&iter->iter));
 }
 
 /* next() T? — returns nil at exhaustion, matching dict_keys_iter_next. */
@@ -871,8 +741,8 @@ static TValue _hashset_iter_next(TValue *self, TValue *args, int nargs)
 {
     HashSetIterObject *iter = SELF_AS(hashset_iter_type);
     ASSERT(nargs == 0);
-    if (!hashmap_iter_next(&iter->iter)) return nil_value;
-    HashSetEntry *entry = hashmap_iter_entry(&iter->iter);
+    if (!dictmap_iter_next(&iter->iter)) return nil_value;
+    DictMapEntry *entry = dictmap_iter_entry(&iter->iter);
     return entry->key;
 }
 
@@ -916,7 +786,7 @@ Object *kl_new_hashset(void)
 {
     HashSetObject *set = gc_alloc_obj(set);
     INIT_OBJECT_HEAD(set, &hashset_type, 0);
-    hashmap_init(&set->map, _hashset_entry_eq_);
+    dictmap_init(&set->map, (Object *)set, _hashset_key_eq_);
     return (Object *)set;
 }
 

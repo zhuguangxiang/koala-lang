@@ -18,8 +18,10 @@ static void test_classes(void)
               gc_size_class(128) == 7 && gc_size_class(129) == 8);
     test_cond("class: 512 -> 19, 513 -> 20",
               gc_size_class(512) == 19 && gc_size_class(513) == 20);
-    test_cond("class: 2048 -> 31, 2049 -> -1",
-              gc_size_class(2048) == 31 && gc_size_class(2049) == -1);
+    test_cond("class: 2048 -> 31, 2049 -> 32 (gh-155 extended range)",
+              gc_size_class(2048) == 31 && gc_size_class(2049) == 32);
+    test_cond("class: 21760 -> 185, 21761 -> -1",
+              gc_size_class(21760) == 185 && gc_size_class(21761) == -1);
     test_cond("class: last payload is GC_SMALL_MAX",
               gc_class_payload(GC_NUM_CLASSES - 1) == GC_SMALL_MAX);
 
@@ -36,14 +38,14 @@ static void test_classes(void)
             if (gc_size_class(gc_class_payload(sc) + 1) != sc + 1) ok = 0;
         }
     }
-    test_cond("class: mapping is exact and monotonic for 0..2048", ok);
+    test_cond("class: mapping is exact and monotonic for 0..GC_SMALL_MAX", ok);
 }
 
 static void test_align(void)
 {
     int ok = 1;
     for (int sc = 0; sc < GC_NUM_CLASSES; sc++) {
-        GCSpan *s = gc_span_get(&heap, sc, 0);
+        GCSpan *s = gc_span_get(&heap, sc, 0, 0);
         if ((uintptr_t)s->base & (GC_SPAN_SIZE - 1)) ok = 0;
         if (s->nslots != GC_SPAN_SIZE / gc_class_slot(sc)) ok = 0;
         for (int i = 0; i < s->nslots; i++) {
@@ -61,7 +63,7 @@ static void test_align(void)
 
 static void test_slots(void)
 {
-    GCSpan *s = gc_span_get(&heap, 0, 0);
+    GCSpan *s = gc_span_get(&heap, 0, 0, 0);
     int n = s->nslots;
     void **slots = calloc((size_t)n, sizeof(void *));
     int ok = 1;
@@ -91,21 +93,21 @@ static void test_slots(void)
 static void test_put_get(void)
 {
     /* a full span goes to the full list and is not touched again */
-    GCSpan *s = gc_span_get(&heap, 1, 0);
+    GCSpan *s = gc_span_get(&heap, 1, 0, 0);
     while (gc_span_alloc_slot(s)) {}
     gc_span_put(&heap, s);
     test_cond("put: full span goes to full, owner -1",
               s->owner == -1 && list_first(&heap.central[1].full, GCSpan, link) == s);
 
     /* another span: two slots taken, one freed -> partial */
-    GCSpan *p = gc_span_get(&heap, 1, 0);
+    GCSpan *p = gc_span_get(&heap, 1, 0, 0);
     void *a = gc_span_alloc_slot(p);
     void *b = gc_span_alloc_slot(p);
     gc_span_free_slot(p, a);
     gc_span_put(&heap, p);
     test_cond("put: span with a free slot goes to partial",
               list_first(&heap.central[1].partial, GCSpan, link) == p);
-    GCSpan *t = gc_span_get(&heap, 1, 3);
+    GCSpan *t = gc_span_get(&heap, 1, 3, 0);
     test_cond("get: partial is reused first, owner set", t == p && t->owner == 3);
 
     /* free the last taken slot: never bumped slots count as free too */
@@ -120,7 +122,7 @@ static void test_release(void)
     /* a private heap: one dirtied span, then all empty spans released */
     GCSpanHeap h;
     gc_span_heap_init(&h);
-    GCSpan *s = gc_span_get(&h, 2, 0);
+    GCSpan *s = gc_span_get(&h, 2, 0, 0);
     void *slot = gc_span_alloc_slot(s);
     memset(slot, 0xCD, s->slot_size);
     gc_span_free_slot(s, slot);
@@ -137,7 +139,7 @@ static void test_release(void)
               memcmp(s->base, zero, s->slot_size) == 0);
 
     /* released spans are reused before a new arena is mapped */
-    GCSpan *t = gc_span_get(&h, 2, 0);
+    GCSpan *t = gc_span_get(&h, 2, 0, 0);
     test_cond("release: released span is reused, no new arena",
               t && h.nempty_released == nready - 1 && h.narenas == 1);
     gc_span_put(&h, t);
@@ -157,7 +159,7 @@ static void test_arena_grow(void)
     GCSpan *spans[GC_SPANS_PER_ARENA];
     int ok = 1;
     for (int i = 0; i < GC_SPANS_PER_ARENA - 1; i++) {
-        spans[i] = gc_span_get(&h, 0, 0);
+        spans[i] = gc_span_get(&h, 0, 0, 0);
         if (!spans[i]) ok = 0;
     }
     test_cond("arena: 63 spans from one arena",
@@ -166,12 +168,40 @@ static void test_arena_grow(void)
     uintptr_t ab = (uintptr_t)spans[0]->base & ~(GC_ARENA_SIZE - 1);
     test_cond("arena: 4MB aligned, meta span first",
               (uintptr_t)spans[0]->base - GC_SPAN_SIZE == ab);
-    GCSpan *s = gc_span_get(&h, 0, 0);
+    GCSpan *s = gc_span_get(&h, 0, 0, 0);
     test_cond("arena: the 64th span grows a new arena",
               s && h.narenas == 2 && h.nempty_ready == GC_SPANS_PER_ARENA - 2);
     gc_span_heap_fini(&h);
     test_cond("arena: fini resets the heap",
               h.narenas == 0 && h.nempty_ready == 0 && h.nempty_released == 0);
+}
+
+static void test_epoch_stamp(void)
+{
+    GCSpanHeap h;
+    gc_span_heap_init(&h);
+    /* an empty span taken is stamped with the caller's cycle */
+    GCSpan *s = gc_span_get(&h, 1, 0, 7);
+    test_cond("epoch: empty span stamped at take", s->sweep_epoch == 7);
+    void *a = gc_span_alloc_slot(s);
+    (void)a;
+    gc_span_put(&h, s);
+
+    /*
+     * sweep-on-take (§7.1): a lagging partial is handed to the taker as-is
+     * (detached, owner set, stamp untouched); the caller sweeps it before
+     * use — gcspan.c itself never sweeps or re-stamps a partial span
+     */
+    GCSpan *t = gc_span_get(&h, 1, 3, 9);
+    test_cond("epoch: lagging partial taken for sweep-on-take", t == s && t->owner == 3);
+    test_cond("epoch: taker keeps the lagging stamp (caller sweeps)", t->sweep_epoch == 7);
+    gc_span_put(&h, t);
+
+    /* a same-epoch partial is reused and keeps its stamp */
+    GCSpan *u = gc_span_get(&h, 1, 0, 7);
+    test_cond("epoch: same-epoch partial reused", u == s && u->sweep_epoch == 7);
+    gc_span_put(&h, u);
+    gc_span_heap_fini(&h);
 }
 
 int main(void)
@@ -183,6 +213,7 @@ int main(void)
     test_put_get();
     test_release();
     test_arena_grow();
+    test_epoch_stamp();
     gc_span_heap_fini(&heap);
     test_report();
     return 0;
