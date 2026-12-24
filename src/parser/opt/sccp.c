@@ -257,6 +257,18 @@ static LatticeValue eval_insn(SCCPContext *ctx, KlrInsn *insn)
         return out ? lv_const(out) : lv_bottom();
     }
 
+    /* ---- Constant tuple read: a constant in-range index folds to the item ---- */
+    if (insn->code == OP_SEQ_GET) {
+        LatticeValue obj = get_lattice(ctx, insn_oper_value(insn, 0));
+        LatticeValue idx = get_lattice(ctx, insn_oper_value(insn, 1));
+        if (obj.kind == LATTICE_BOTTOM || idx.kind == LATTICE_BOTTOM) return lv_bottom();
+        if (obj.kind != LATTICE_CONST || idx.kind != LATTICE_CONST) return lv_top();
+
+        KlrValue *out = klr_fold_seq_get((KlrConst *)obj.val, (KlrConst *)idx.val);
+        if (out) return lv_const(out);
+        return lv_bottom();
+    }
+
     /* ---- Calls, loads, and everything else: conservative BOTTOM ---- */
     return lv_bottom();
 }

@@ -200,3 +200,8 @@
 ## gh-155. cms 串/bytes 大块路径错配：高 churn 小串打穿全局 gc.lock 护送（已修复，str_concat cms≥stw）
 
 - [x] 已修复并验证（2026-12-24）：①`GC_SMALL_MAX` 2048→21760、`GC_NUM_CLASSES` 32→186（串/bytes 落 per-P span 无锁快路径，消除每串 calloc+全局 gc.lock；21760 保持每 64KB span ≥3 槽、186 类在 uint8_t 内、span 槽本就 memset 故 nil 语义不变）+②常规大块出生改挂 P 私有 `MCache.large_births` 无锁链、`gc_flush_mcaches` 每 STW 点堆遍历前归并、5 处 STW 断言补出生链空检查、`gc_co_sweep_large` yield 稀释每 8 批+③空 span 保留 floor 由固定 4MB 改 `max(4MB, max_size/16)`（消除①后小存活集引发的 MADV_DONTNEED 页错误风暴：madvise 1899→7、system 32–39ms 回落）。残余差距诊断：②后争用转移到 glibc malloc arena（跨线程 free），①消除 libc malloc 是正解。复测 str_concat 单 P cms 20.3 / stw 20.9ms（**1.03× 反超**）、4P cms 21.5 / stw 21.7ms（1.01×），GC 线程累计 23.2→**2.43ms**、futex 16405→292、yield 2166→440、madvise 7，stw 绝对值未回归；7 基准 4P cms≡stw 逐位一致、三套 gate 全绿（lit 745/0/1、C 18/18·18/18·17/17、0 ASan）、压力 debug 0/90·asan 0/720（40 次达门槛）、基准矩阵停顿/吞吐无回归；白盒 test_gc 43·test_gc_span 30·test_gc_cms 189·test_gcwb 27·shadowstack 9 全过；留档 docs §16.4.1、results-coperf-cms.md §5、`/tmp/gh155/` → [详情](done/issue-gh-155.md)
+
+## gh-159. 常量元组折叠：const-copy-prop 与 SCCP 双路径折叠常量下标读（含嵌套）
+
+- [x] 已修复并关闭（2026-12-24，9/9 项）：const-copy-prop `do_const_tuple_fold` + SCCP `eval_insn` OP_SEQ_GET 分支（嵌套逐层折 / 中间变量形态覆盖；`--ssa` 关闭 kl_optimize，SCCP 是该路径唯一折叠机会）；下标 guard 只认 CONST_INT 依据已核实（元组下标经类型检查限定有符号 int，parser.c:46）；三形态 golden（no-opt/opt/ssa）+ 嵌套强化用例；折叠核心收敛到 fold.c（`klr_fold_seq_get` / `klr_fold_range_field`），SCCP 与 const-copy-prop 共用消重（行为等价重构）；全量回归双绿（debug lit 751+C 18/18、asan lit 751+C 17/17，无 sanitizer 报错；重构后 debug 全量 751+C 18/18 复绿）；gh-157 折叠部分已迁出（本项与逃逸无关），GitHub 159/157 已同步；uint 变号 cast 两路径折叠差异另行讨论 → [详情](done/issue-gh-159.md)
+

@@ -1,0 +1,138 @@
+// RUN: koalac %s --irgen --dump=no-opt-ir | filecheck %s
+// RUN: koalac %s --opt --dump=ir | filecheck %s --check-prefix=OPT
+// RUN: koalac %s --ssa --dump=ssa | filecheck %s --check-prefix=SSA
+
+// A tuple whose items are all immutable constants is a shared const-pool object
+// (move %t, tuple(...)), not an allocation site. const-copy-prop folds its reads at
+// constant in-range indices to the element, nested tuples fold one level per read.
+// A dynamic index or a whole-tuple use stays untouched.
+
+// ---------- before opt: the literal is a const-pool tuple, reads are seq.get ----------
+
+// CHECK-LABEL: func @ct_flat() int64
+// CHECK: move %t std/builtin.tuple[int64, int64, int64], tuple(1, 2, 3) std/builtin.tuple[int64, int64, int64]
+// CHECK: seq.get %t std/builtin.tuple[int64, int64, int64], 0 int64
+// CHECK: seq.get %t std/builtin.tuple[int64, int64, int64], 2 int64
+// CHECK-LABEL: func @ct_nested() int64
+// CHECK: move %t std/builtin.tuple[int64, std/builtin.tuple[int64, int64]], tuple(1, tuple(2, 3)) std/builtin.tuple[int64, std/builtin.tuple[int64, int64]]
+// CHECK: seq.get %t std/builtin.tuple[int64, std/builtin.tuple[int64, int64]], 1 int64
+// CHECK: seq.get %0 std/builtin.tuple[int64, int64], 0 int64
+
+// ---------- after opt: constant-index reads fold to the element ----------
+
+// OPT-LABEL: dead-code-elimination (Iter 1) [@ct_flat]
+// OPT-NOT: seq.get
+// OPT: ret 4 int64
+
+// OPT-LABEL: dead-code-elimination (Iter 1) [@ct_nested]
+// OPT-NOT: seq.get
+// OPT: ret 3 int64
+
+// the folded element feeds the comparison, the branch folds away
+// OPT-LABEL: dead-code-elimination (Iter 1) [@ct_branch]
+// OPT-NOT: branch %
+// OPT: ret 10 int64
+
+// str elements fold too
+// OPT-LABEL: dead-code-elimination (Iter 1) [@ct_str]
+// OPT-NOT: seq.get
+// OPT: ret 'b' str
+
+// a dynamic index keeps the runtime read, the tuple is propagated into it
+// OPT-LABEL: dead-code-elimination (Iter 1) [@ct_dyn]
+// OPT: %0 = seq.get tuple(1, 2, 3) std/builtin.tuple[int64, int64, int64], %i int64
+// OPT-NEXT: ret %0 int64
+
+// a whole-tuple use keeps the tuple object
+// OPT-LABEL: dead-code-elimination (Iter 1) [@ct_whole]
+// OPT: build_tuple, tuple(1, 2) std/builtin.tuple[int64, int64]
+// OPT: call @print
+
+// three-level nesting folds one level per read
+// OPT-LABEL: dead-code-elimination (Iter 1) [@ct_deep]
+// OPT-NOT: seq.get
+// OPT: ret 6 int64
+
+// an intermediate let-bound tuple propagates and folds
+// OPT-LABEL: dead-code-elimination (Iter 1) [@ct_via_local]
+// OPT-NOT: seq.get
+// OPT: ret 3 int64
+
+// ---------- SSA path: --ssa disables kl_optimize, SCCP folds the reads ----------
+
+// SSA-LABEL: After sccp [@ct_flat]
+// SSA-NOT: seq.get
+// SSA: ret 4 int64
+
+// SSA-LABEL: After sccp [@ct_nested]
+// SSA-NOT: seq.get
+// SSA: ret 3 int64
+
+// SSA-LABEL: After sccp [@ct_branch]
+// SSA-NOT: branch %
+// SSA: ret 10 int64
+
+// SSA-LABEL: After sccp [@ct_str]
+// SSA-NOT: seq.get
+// SSA: ret 'b' str
+
+// SSA-LABEL: After sccp [@ct_dyn]
+// SSA: %0 = seq.get tuple(1, 2, 3) std/builtin.tuple[int64, int64, int64], %i int64
+// SSA-NEXT: ret %0 int64
+
+// SSA-LABEL: After sccp [@ct_whole]
+// SSA: build_tuple, tuple(1, 2) std/builtin.tuple[int64, int64]
+// SSA: call @print
+
+// SSA-LABEL: After sccp [@ct_deep]
+// SSA-NOT: seq.get
+// SSA: ret 6 int64
+
+// SSA-LABEL: After sccp [@ct_via_local]
+// SSA-NOT: seq.get
+// SSA: ret 3 int64
+
+func ct_flat() int {
+    let t = (1, 2, 3)
+    return t[0] + t[2]
+}
+
+func ct_nested() int {
+    let t = (1, (2, 3))
+    return t[1][0] + t[0]
+}
+
+func ct_branch() int {
+    let t = (1, 2, 3)
+    if t[2] > 0 {
+        return 10
+    } else {
+        return 20
+    }
+}
+
+func ct_str() str {
+    let t = ("a", "b")
+    return t[1]
+}
+
+func ct_dyn(i int) int {
+    let t = (1, 2, 3)
+    return t[i]
+}
+
+func ct_whole() {
+    let t = (1, 2)
+    print(t)
+}
+
+func ct_deep() int {
+    let t = (((1, 2), (3, 4)), ((5, 6), (7, 8)))
+    return t[1][0][1]
+}
+
+func ct_via_local() int {
+    let t = ((1, 2), (3, 4))
+    let u = t[1]
+    return u[0]
+}

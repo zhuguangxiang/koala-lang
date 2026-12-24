@@ -6,6 +6,7 @@
 #include <float.h>
 #include <math.h>
 #include "cmd.h"
+#include "fold.h"
 #include "ir.h"
 #include "log.h"
 
@@ -15,7 +16,8 @@ extern "C" {
 
 int type_allowed_to_prop(TypeSpec *ts)
 {
-    // only propagate simple types, don't propagate tuple/list/dict/class(not constant unique)
+    // propagate scalars, str and deeply immutable aggregates (tuple/range, see
+    // is_immutable_const in irgen); list/dict/class are mutable, never propagated
     if (ts->kind == TYPE_INT || ts->kind == TYPE_FLOAT || ts->kind == TYPE_BFLOAT16 ||
         ts->kind == TYPE_BOOL || ts->kind == TYPE_STR || type_is_range(ts) || type_is_tuple(ts)) {
         return 1;
@@ -1456,8 +1458,7 @@ static int do_const_range_fold(KlrInsn *insn, KlrFunc *fn)
         return 0;
     }
 
-    OpCode op = insn->code;
-    if (op != OP_GET_FIELD) {
+    if (insn->code != OP_GET_FIELD) {
         return 0;
     }
 
@@ -1466,40 +1467,49 @@ static int do_const_range_fold(KlrInsn *insn, KlrFunc *fn)
         return 0;
     }
 
-    KlrConst *kc = (KlrConst *)obj;
-    if (kc->which != CONST_RANGE) {
+    KlrValue *fld = insn_oper_value(insn, 1);
+    KlrValue *elem = klr_fold_range_field((KlrConst *)obj, fld->name);
+    if (!elem) {
         return 0;
     }
 
-    Vector *list = kc->list;
+    replace_all_uses_with(elem, (KlrValue *)insn);
+    log_info("fold range field access to const value.");
+    insn->flags |= KLR_INSN_FLAGS_DEAD;
+    return 0;
+}
 
-    switch (op) {
-        case OP_GET_FIELD: {
-            KlrValue *fld = insn_oper_value(insn, 1);
-            if (!strcmp(fld->name, "start")) {
-                KlrValue *start = vector_at(list, 0);
-                replace_all_uses_with(start, (KlrValue *)insn);
-                log_info("fold range start field access to const value.");
-            } else if (!strcmp(fld->name, "end")) {
-                KlrValue *stop = vector_at(list, 1);
-                replace_all_uses_with(stop, (KlrValue *)insn);
-                log_info("fold range stop field access to const value.");
-            } else if (!strcmp(fld->name, "step")) {
-                KlrValue *step = vector_at(list, 2);
-                replace_all_uses_with(step, (KlrValue *)insn);
-                log_info("fold range step field access to const value.");
-            } else {
-                UNREACHABLE();
-            }
-            insn->flags |= KLR_INSN_FLAGS_DEAD;
-            return 0;
-        }
-
-        default: {
-            UNREACHABLE();
-            return 0;
-        }
+/*
+ * A constant tuple read at a constant in-range index folds to the element. The items of
+ * a CONST_TUPLE are immutable constants (is_immutable_const in irgen), so sharing them
+ * is safe; a nested tuple element folds again on the next read. Out-of-range, negative
+ * or dynamic indices stay untouched: the runtime keeps its indexing error and site.
+ */
+static int do_const_tuple_fold(KlrInsn *insn, KlrFunc *fn)
+{
+    if (insn->flags & KLR_INSN_FLAGS_DEAD) {
+        return 0;
     }
+
+    if (!insn_is(insn, OP_SEQ_GET)) {
+        return 0;
+    }
+
+    KlrValue *obj = insn_oper_value(insn, 0);
+    KlrValue *idx = insn_oper_value(insn, 1);
+    if (!klr_is_const(obj) || !klr_is_const(idx)) {
+        return 0;
+    }
+
+    KlrValue *elem = klr_fold_seq_get((KlrConst *)obj, (KlrConst *)idx);
+    if (!elem) {
+        return 0;
+    }
+
+    replace_all_uses_with(elem, (KlrValue *)insn);
+    log_info("fold const tuple item access to const value.");
+    insn->flags |= KLR_INSN_FLAGS_DEAD;
+    return 1;
 }
 
 /*
@@ -1531,6 +1541,7 @@ int klr_const_copy_prop_pass(KlrFunc *fn, void *data)
                 changed |= do_propagate(insn, fn);
                 changed |= do_fold(insn, fn);
                 changed |= do_const_range_fold(insn, fn);
+                changed |= do_const_tuple_fold(insn, fn);
             }
         }
     }
@@ -1541,7 +1552,7 @@ int klr_const_copy_prop_pass(KlrFunc *fn, void *data)
         insn_foreach_safe(insn, next, bb) {
             if (insn_is_dead(insn)) {
                 ASSERT(insn->code == OP_MOVE || insn->code == OP_GET_FIELD ||
-                       insn->code == OP_IR_PHI);
+                       insn->code == OP_SEQ_GET || insn->code == OP_IR_PHI);
                 klr_erase_insn(insn);
             }
         }

@@ -223,6 +223,46 @@ KlrValue *klr_fold_cast(TypeSpec *dst_ts, KlrConst *a, KlrModule *m)
     return NULL;
 }
 
+/*
+ * A constant tuple read at a constant in-range index: the element. The items
+ * of a CONST_TUPLE are immutable constants (is_immutable_const in irgen), so
+ * the element is returned as is, no new constant is built. A non-tuple object,
+ * a non-int index, or a negative / out-of-range index returns NULL: the run
+ * time keeps its indexing error and site. A nested tuple element is itself a
+ * CONST_TUPLE and folds again on the next read.
+ */
+KlrValue *klr_fold_seq_get(KlrConst *obj, KlrConst *idx)
+{
+    if (obj->which != CONST_TUPLE || idx->which != CONST_INT) return NULL;
+
+    int64_t i = (int64_t)idx->ival;
+    if (i < 0 || i >= obj->len) return NULL;
+
+    return vector_at(obj->list, (int)i);
+}
+
+/*
+ * A constant range field read (start / end / step): the corresponding bound,
+ * already a constant in the range, returned as is. Any other field returns NULL.
+ */
+KlrValue *klr_fold_range_field(KlrConst *range, const char *name)
+{
+    if (range->which != CONST_RANGE) return NULL;
+
+    int idx;
+    if (!strcmp(name, "start")) {
+        idx = 0;
+    } else if (!strcmp(name, "end")) {
+        idx = 1;
+    } else if (!strcmp(name, "step")) {
+        idx = 2;
+    } else {
+        return NULL;
+    }
+
+    return vector_at(range->list, idx);
+}
+
 #ifdef __cplusplus
 }
 #endif
