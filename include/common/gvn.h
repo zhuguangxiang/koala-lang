@@ -63,7 +63,11 @@ typedef enum _GvnOp {
     GVN_XOR,
     /* comparisons, 1 or 0 */
     GVN_EQ,
+    GVN_NE,
     GVN_LT,
+    GVN_LE,
+    GVN_GT,
+    GVN_GE,
 } GvnOp;
 
 typedef struct _GvnInsn {
@@ -99,7 +103,7 @@ static inline int gvn_is_binary(GvnOp op) { return op >= GVN_ADD; }
 static inline int gvn_is_commutative(GvnOp op)
 {
     return op == GVN_ADD || op == GVN_MUL || op == GVN_AND || op == GVN_OR || op == GVN_XOR ||
-           op == GVN_EQ;
+           op == GVN_EQ || op == GVN_NE;
 }
 
 /* Evaluate a binary operator, shared by constant folding and interpreters. */
@@ -122,8 +126,16 @@ static inline int64_t gvn_eval(GvnOp op, int64_t a, int64_t b)
             return (int64_t)(x ^ y);
         case GVN_EQ:
             return a == b;
+        case GVN_NE:
+            return a != b;
         case GVN_LT:
             return a < b;
+        case GVN_LE:
+            return a <= b;
+        case GVN_GT:
+            return a > b;
+        case GVN_GE:
+            return a >= b;
         default:
             ASSERT(0);
             return 0;

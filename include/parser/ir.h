@@ -494,9 +494,10 @@ typedef struct _KlrRawOper {
     };
 } KlrRawOper;
 
-#define KLR_INSN_FLAGS_CONST   1
-#define KLR_INSN_FLAGS_DEAD    2
-#define KLR_INSN_FLAGS_VISITED 3 // phi only, used in trivial phi elimination
+#define KLR_INSN_FLAGS_CONST 1
+#define KLR_INSN_FLAGS_DEAD  2
+/* phi only, used in trivial phi elimination: a bit of its own, not CONST | DEAD */
+#define KLR_INSN_FLAGS_VISITED 32
 /*
  * An unwrapping 'move %n T, %v T?'(if-let) was propagated into this insn, so its
  * 'T?' operands are known to be non-null and are seen as 'T'.
@@ -1094,6 +1095,12 @@ void klr_print_module(KlrModule *m, FILE *fp);
 #define klr_dump_module(m) \
     klr_print_module(m, stdout); \
     fflush(stdout);
+
+/* Check the IR of `fn`, see verify.c; returns the number of errors printed. */
+int klr_verify_func(KlrFunc *fn);
+
+/* Check every function of `m` after the pass `stage`, abort on an error. */
+void kl_verify(KlrModule *m, const char *stage);
 
 // clang-format off
 #ifndef NOLOG

@@ -452,6 +452,13 @@ void klr_erase_block(KlrBasicBlock *bb)
 
     log_info("[erase-block] '%%%s' done", klr_block_name(bb));
 
+    /*
+     * every use of the block (jump targets in other blocks) must be gone before
+     * the block is freed, or fini_use of a later-erased insn writes freed memory
+     */
+    ASSERT(list_empty(&bb->use_list));
+    ASSERT(bb->use_count == 0);
+
     klr_fini_block_maps(bb);
     mm_free(bb);
 }

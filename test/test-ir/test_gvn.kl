@@ -1,0 +1,149 @@
+// RUN: koalac %s --ssa --dump=ssa | filecheck %s
+
+// An expression recomputed in a block dominated by the first one is replaced
+// by the first one: the mul of the then-block is gone, %y is a copy of %0.
+func test_dom_merge(a int, b int) int {
+    let x = a * b
+    if a > 0 {
+        let y = a * b
+        return y + 1
+    }
+    return x
+}
+
+// CHECK-LABEL: --- IR Dump After gvn [@test_dom_merge] ---
+// CHECK-LABEL: func @test_dom_merge(%a int64, %b int64) int64
+// CHECK: %0 = mul %a int64, %b int64
+// CHECK: move %y int64, %0 int64
+// CHECK-NOT: mul %a int64, %b int64
+
+// The optimistic algorithm also finds the congruences carried around a loop:
+// i and j are advanced in lockstep, so they are the same value and the two
+// induction variables become one.
+func test_lockstep(n int) int {
+    var i = 0
+    var j = 0
+    while i < n {
+        i = i + 1
+        j = j + 1
+    }
+    return j
+}
+
+// CHECK-LABEL: --- IR Dump After gvn [@test_lockstep] ---
+// CHECK-LABEL: func @test_lockstep(%n int64) int64
+// CHECK: %j.phi.0 = phi 0 int64, %1 int64
+// CHECK-NEXT: %1 = add %j.phi.0 int64, 1 int64
+// CHECK: ret %j.phi.1 int64
+// CHECK-NOT: phi 0 int64, %{{[0-9]+}} int64
+
+// Comparisons are numbered like the operators: the second a != b is a copy of
+// the first one.
+func test_ne(a int, b int) int {
+    let c = a != b
+    if a > 0 {
+        let d = a != b
+        if d {
+            return 1
+        }
+    }
+    if c {
+        return 2
+    }
+    return 0
+}
+
+// CHECK-LABEL: --- IR Dump After gvn [@test_ne] ---
+// CHECK-LABEL: func @test_ne(%a int64, %b int64) int64
+// CHECK: %0 = cmpne %a int64, %b int64
+// CHECK: move %d bool, %0 bool
+// CHECK-NOT: cmpne %a int64, %b int64
+
+// A commutative operator: b + a is the same value as a + b.
+func test_commute(a int, b int) int {
+    let x = a + b
+    let y = b + a
+    return x + y
+}
+
+// CHECK-LABEL: --- IR Dump After gvn [@test_commute] ---
+// CHECK-LABEL: func @test_commute(%a int64, %b int64) int64
+// CHECK: %0 = add %a int64, %b int64
+// CHECK: move %y int64, %0 int64
+// CHECK-NOT: add %b int64, %a int64
+
+// The operators on every number type are numbered, float64 here.
+func test_float(a float, b float) float {
+    let x = a * b
+    if a > 0.0 {
+        return a * b
+    }
+    return x
+}
+
+// CHECK-LABEL: --- IR Dump After gvn [@test_float] ---
+// CHECK-LABEL: func @test_float(%a float64, %b float64) float64
+// CHECK: %0 = mul %a float64, %b float64
+// CHECK: ret %0 float64
+// CHECK-NOT: mul %a float64, %b float64
+
+// The operators on bool are numbered too.
+func test_bool(a bool, b bool) bool {
+    let x = a == b
+    if a {
+        let y = a == b
+        return y
+    }
+    return x
+}
+
+// CHECK-LABEL: --- IR Dump After gvn [@test_bool] ---
+// CHECK-LABEL: func @test_bool(%a bool, %b bool) bool
+// CHECK: %0 = cmpeq %a bool, %b bool
+// CHECK: move %y bool, %0 bool
+// CHECK-NOT: cmpeq %a bool, %b bool
+
+// Neither add dominates the other one, so both are kept and the phi merges
+// them (the phi is simplified when leaving SSA).
+func test_sibling(a int) int {
+    var x = 0
+    if a > 0 {
+        x = a + 1
+    } else {
+        x = a + 1
+    }
+    return x
+}
+
+// CHECK-LABEL: --- IR Dump After gvn [@test_sibling] ---
+// CHECK-LABEL: func @test_sibling(%a int64) int64
+// CHECK: %1 = add %a int64, 1 int64
+// CHECK: %2 = add %a int64, 1 int64
+// CHECK: %x.phi.0 = phi %1 int64, %2 int64
+
+// An operator on a non-number type is a method call of the type, which may
+// have side effects: the two concatenations are both kept.
+func test_str(a str, b str) str {
+    let x = a + b
+    if len(x) > 0 {
+        return a + b
+    }
+    return x
+}
+
+// CHECK-LABEL: --- IR Dump After gvn [@test_str] ---
+// CHECK-LABEL: func @test_str(%a str, %b str) str
+// CHECK-COUNT-2: add %a str, %b str
+
+// A division may trap, so it is never merged.
+func test_div(a int, b int) int {
+    let x = a / b
+    if a > 0 {
+        return a / b
+    }
+    return x
+}
+
+// CHECK-LABEL: --- IR Dump After gvn [@test_div] ---
+// CHECK-LABEL: func @test_div(%a int64, %b int64) int64
+// CHECK-COUNT-2: div %a int64, %b int64

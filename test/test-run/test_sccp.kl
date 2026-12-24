@@ -1,4 +1,5 @@
 // RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koalac %s --cgen --ssa --write-klc -o %t.klc && koala %t.klc | filecheck %s
 
 // Test: Runtime verification that SCCP optimizations preserve correctness.
 // This program mixes constant and variable computations so that SCCP
@@ -53,12 +54,132 @@ func phi_merge() int {
     return x
 }
 
+func dead_loop() int {
+    // the dead loop header is used by its body: the whole loop goes away
+    var x = 0
+    if false {
+        var i = 0
+        var s = 0
+        while i < 3 {
+            s = s + i
+            i = i + 1
+        }
+        x = s
+    }
+    return x
+}
+
+func dead_loop_let(c bool) int {
+    // a `let` and a continue in a dead loop, read after the if
+    var y = 1
+    if false {
+        y = 5
+        while y < 100 {
+            let d = y * 2
+            y = d
+            if y == 8 {
+                continue
+            }
+        }
+    }
+    return y
+}
+
+func fold_to_loop(n int) int {
+    // a constant branch into a loop header: the dropped edge's phi operand goes
+    var s = 0
+    var i = 0
+    if true {
+        i = 1
+    } else {
+        s = 7
+    }
+    while i < n {
+        s = s + i
+        i = i + 1
+    }
+    return s
+}
+
+func bitwise(c bool) int {
+    // 13 % 5 + (13 & 6) + (13 | 6) + (13 ^ 6) + (13 << 2) + (13 >> 2)
+    var a = 0
+    if true {
+        a = 13
+    }
+    return a % 5 + (a & 6) + (a | 6) + (a ^ 6) + (a << 2) + (a >> 2)
+}
+
+func unary(c bool) int {
+    var a = 0
+    if true {
+        a = 5
+    }
+    var b = 0
+    if true {
+        b = 3
+    }
+    var f = false
+    if true {
+        f = true
+    }
+    if !f {
+        return 0
+    }
+    return -a + ~b
+}
+
+func uint_ops(c bool) uint64 {
+    // (13 >> 2) + (13 / 3) + (13 % 5) + (~13 + 14), the last wrapping to 0
+    var u = uint64(0)
+    if true {
+        u = uint64(13)
+    }
+    return (u >> 2) + (u / 3) + (u % 5) + (~u + uint64(14))
+}
+
+func casts(c bool) int {
+    // 300 fits an int32, both casts fold
+    var a = 0
+    if true {
+        a = 300
+    }
+    return int(int32(a)) + 1
+}
+
+func wraps(c bool) int {
+    // the addition wraps, as it does at run time
+    var a = 0
+    if true {
+        a = 9223372036854775807
+    }
+    return a + 1
+}
+
+func float_mod(c bool) float64 {
+    // '%' is fmod, which keeps the sign of the dividend
+    var x = 0.0
+    if true {
+        x = -7.0
+    }
+    return x % 3.0
+}
+
 func main() {
     print(const_chain())
     print(branch_fold())
     print(mixed_computation(5))
     print(dead_code_safe())
     print(phi_merge())
+    print(dead_loop())
+    print(dead_loop_let(true))
+    print(fold_to_loop(5))
+    print(bitwise(true))
+    print(unary(true))
+    print(uint_ops(true))
+    print(casts(true))
+    print(wraps(true))
+    print(float_mod(true))
 }
 
 // CHECK: 5
@@ -66,3 +187,12 @@ func main() {
 // CHECK: 60
 // CHECK: 7
 // CHECK: 42
+// CHECK: 0
+// CHECK: 1
+// CHECK: 10
+// CHECK: 88
+// CHECK: -9
+// CHECK: 10
+// CHECK: 301
+// CHECK: -9223372036854775808
+// CHECK: -1

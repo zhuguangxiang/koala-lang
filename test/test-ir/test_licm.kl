@@ -1,0 +1,135 @@
+// RUN: koalac %s --ssa --dump=ssa | filecheck %s
+
+// An operator whose operands are all defined outside of the loop is hoisted to
+// the preheader, a new block on the edge entering the loop here.
+func test_licm(a int, b int, n int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        s = s + a * b
+        i = i + 1
+    }
+    return s
+}
+
+// CHECK-LABEL: --- IR Dump After licm [@test_licm] ---
+// CHECK-LABEL: func @test_licm(%a int64, %b int64, %n int64) int64
+// CHECK: %bb{{[0-9]+}}(preheader):
+// CHECK-NEXT: %1 = mul %a int64, %b int64
+// CHECK-NEXT: jmp label %bb{{[0-9]+}}
+// CHECK-NOT: mul %a int64, %b int64
+// CHECK: ret %s.phi.1 int64
+
+// Instructions depending on other ones of the loop are hoisted after them.
+func test_chain(a int, b int, n int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        s = s + (a + b) * (a - b)
+        i = i + 1
+    }
+    return s
+}
+
+// CHECK-LABEL: --- IR Dump After licm [@test_chain] ---
+// CHECK-LABEL: func @test_chain(%a int64, %b int64, %n int64) int64
+// CHECK: %bb{{[0-9]+}}(preheader):
+// CHECK-NEXT: %1 = add %a int64, %b int64
+// CHECK-NEXT: %2 = sub %a int64, %b int64
+// CHECK-NEXT: %3 = mul %1 int64, %2 int64
+// CHECK-NEXT: jmp label %bb{{[0-9]+}}
+// CHECK-NOT: mul %1 int64, %2 int64
+// CHECK: ret %s.phi.1 int64
+
+// The outer loop is processed first: a * b and the test of the inner loop are
+// invariant in it, so they go to its preheader and the inner loop has none.
+func test_nested(a int, b int, n int, m int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        var j = 0
+        while j < m {
+            s = s + a * b + i
+            j = j + 1
+        }
+        i = i + 1
+    }
+    return s
+}
+
+// CHECK-LABEL: --- IR Dump After licm [@test_nested] ---
+// CHECK-LABEL: func @test_nested(%a int64, %b int64, %n int64, %m int64) int64
+// CHECK: %bb{{[0-9]+}}(preheader):
+// CHECK-NEXT: %1 = cmplt 0 int64, %m int64
+// CHECK-NEXT: %2 = mul %a int64, %b int64
+// CHECK-NEXT: jmp label %bb{{[0-9]+}}
+// CHECK-NOT: (preheader)
+// CHECK: ret %s.phi.2 int64
+
+// i changes in the outer loop: i * 2 is hoisted to the preheader of the inner
+// loop only, the other instructions stay in the loop.
+func test_inner_only(n int, m int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        var j = 0
+        while j < m {
+            s = s + i * 2
+            j = j + 1
+        }
+        i = i + 1
+    }
+    return s
+}
+
+// CHECK-LABEL: --- IR Dump After licm [@test_inner_only] ---
+// CHECK-LABEL: func @test_inner_only(%n int64, %m int64) int64
+// CHECK: %bb{{[0-9]+}}(preheader):
+// CHECK-NEXT: %1 = cmplt 0 int64, %m int64
+// CHECK-NEXT: jmp label %bb{{[0-9]+}}
+// CHECK: %bb{{[0-9]+}}(preheader):
+// CHECK-NEXT: %2 = mul %i.phi.1 int64, 2 int64
+// CHECK-NEXT: jmp label %bb{{[0-9]+}}
+// CHECK: %3 = add %s.phi.0 int64, %2 int64
+// CHECK-NOT: (preheader)
+// CHECK: ret %s.phi.2 int64
+
+// The `let` is defined in the loop, so the add reading it stays in the loop;
+// its value is hoisted.
+func test_let_in_loop(a int, b int, n int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        let x = a * b
+        s = s + x
+        i = i + 1
+    }
+    return s
+}
+
+// CHECK-LABEL: --- IR Dump After licm [@test_let_in_loop] ---
+// CHECK-LABEL: func @test_let_in_loop(%a int64, %b int64, %n int64) int64
+// CHECK: %bb{{[0-9]+}}(preheader):
+// CHECK-NEXT: %1 = mul %a int64, %b int64
+// CHECK-NEXT: jmp label %bb{{[0-9]+}}
+// CHECK: move %x int64, %1 int64
+// CHECK: %2 = add %s.phi.0 int64, %x int64
+// CHECK-NOT: (preheader)
+// CHECK: ret %s.phi.1 int64
+
+// A division may trap, so it is never hoisted: the loop runs zero times here
+// when n <= 0 and b may be 0.
+func test_div_loop(a int, b int, n int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        s = s + a / b
+        i = i + 1
+    }
+    return s
+}
+
+// CHECK-LABEL: --- IR Dump After licm [@test_div_loop] ---
+// CHECK-LABEL: func @test_div_loop(%a int64, %b int64, %n int64) int64
+// CHECK-NOT: (preheader)
+// CHECK: %1 = div %a int64, %b int64

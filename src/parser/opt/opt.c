@@ -152,12 +152,34 @@ void kl_ssa_opt(KlrModule *m)
 
     run_pipeline(&pm, m);
 
-    kl_do_ssa(m);
+    kl_verify(m, "ssa-opt before ssa");
 
-    kl_do_sccp(m);
+    kl_do_ssa(m);
+    kl_verify(m, "ssa");
+
+    /*
+     * SCCP and GVN to a fixed point: the constants SCCP folds and the blocks
+     * it removes bring equal expressions to GVN, and a merge of GVN brings a
+     * constant to SCCP, a phi or a comparison of two values it made one. Each
+     * pass ends with the CFG cleanups and DCE. A round changing nothing ends
+     * the loop; the cap guards against the two undoing each other.
+     */
+    for (int round = 0; round < 4; round++) {
+        int changed = kl_do_sccp(m);
+        kl_verify(m, "sccp");
+        changed += kl_do_gvn(m);
+        kl_verify(m, "gvn");
+        if (!changed) break;
+    }
+
+    kl_do_licm(m);
+    kl_verify(m, "licm");
 
     kl_exit_ssa(m);
+
     run_pipeline(&pm, m);
+
+    kl_verify(m, "ssa-opt exit");
 
     pm_fini(&cfg_bb_opt_pm);
     pm_fini(&pm);

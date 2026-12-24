@@ -23,7 +23,9 @@
  *
  */
 
+#include <stdint.h>
 #include "cmd.h"
+#include "fold.h"
 #include "log.h"
 #include "mm.h"
 #include "opt.h"
@@ -169,199 +171,18 @@ static bool set_lattice(SCCPContext *ctx, KlrValue *val, LatticeValue lv)
     return true;
 }
 
+/*
+ * Both operands being constants, the operation is folded with the semantics
+ * of the run time; one it cannot fold, as a division by zero, is left where
+ * it is
+ */
 static LatticeValue fold_binary(SCCPContext *ctx, KlrInsn *insn, LatticeValue lv, LatticeValue rv)
 {
-    /* Only fold when both operands are known constants */
     if (lv.kind != LATTICE_CONST || rv.kind != LATTICE_CONST) return lv_bottom();
 
-    KlrConst *lc = (KlrConst *)lv.val;
-    KlrConst *rc = (KlrConst *)rv.val;
-    KlrModule *m = ctx->fn->module;
-    TypeSpec *ts = insn->ts;
-
-    switch (insn->code) {
-        case OP_BINARY_ADD: {
-            if (lc->which == CONST_INT && rc->which == CONST_INT) {
-                int64_t result = (int64_t)lc->ival + (int64_t)rc->ival;
-                return lv_const(klr_const_int((uint64_t)result, ts, m));
-            }
-            if (lc->which == CONST_UINT && rc->which == CONST_UINT) {
-                uint64_t result = lc->ival + rc->ival;
-                return lv_const(klr_const_uint(result, ts, m));
-            }
-            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which))
-                return lv_const(klr_const_float(lc->fval + rc->fval, ts, m));
-            return lv_bottom();
-        }
-
-        case OP_BINARY_SUB: {
-            if (lc->which == CONST_INT && rc->which == CONST_INT) {
-                int64_t result = (int64_t)lc->ival - (int64_t)rc->ival;
-                return lv_const(klr_const_int((uint64_t)result, ts, m));
-            }
-            if (lc->which == CONST_UINT && rc->which == CONST_UINT) {
-                uint64_t result = lc->ival - rc->ival;
-                return lv_const(klr_const_uint(result, ts, m));
-            }
-            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which))
-                return lv_const(klr_const_float(lc->fval - rc->fval, ts, m));
-            return lv_bottom();
-        }
-
-        case OP_BINARY_MUL: {
-            if (lc->which == CONST_INT && rc->which == CONST_INT) {
-                int64_t result = (int64_t)lc->ival * (int64_t)rc->ival;
-                return lv_const(klr_const_int((uint64_t)result, ts, m));
-            }
-            if (lc->which == CONST_UINT && rc->which == CONST_UINT) {
-                uint64_t result = lc->ival * rc->ival;
-                return lv_const(klr_const_uint(result, ts, m));
-            }
-            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which))
-                return lv_const(klr_const_float(lc->fval * rc->fval, ts, m));
-            return lv_bottom();
-        }
-
-        case OP_BINARY_DIV: {
-            if (lc->which == CONST_INT && rc->which == CONST_INT) {
-                int64_t a = (int64_t)lc->ival;
-                int64_t b = (int64_t)rc->ival;
-                if (b == 0) return lv_bottom();
-                if (a == INT64_MIN && b == -1) return lv_bottom();
-                return lv_const(klr_const_int((uint64_t)(a / b), ts, m));
-            }
-            if (lc->which == CONST_UINT && rc->which == CONST_UINT) {
-                uint64_t a = lc->ival;
-                uint64_t b = rc->ival;
-                if (b == 0) return lv_bottom();
-                return lv_const(klr_const_uint(a / b, ts, m));
-            }
-            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which)) {
-                if (rc->fval == 0.0) return lv_bottom();
-                return lv_const(klr_const_float(lc->fval / rc->fval, ts, m));
-            }
-            return lv_bottom();
-        }
-
-        case OP_BINARY_GT: {
-            if (lc->which == CONST_INT && rc->which == CONST_INT) {
-                int64_t a = (int64_t)lc->ival;
-                int64_t b = (int64_t)rc->ival;
-                return lv_const(klr_const_bool(a > b, m));
-            }
-            if (lc->which == CONST_UINT && rc->which == CONST_UINT) {
-                uint64_t a = lc->ival;
-                uint64_t b = rc->ival;
-                return lv_const(klr_const_bool(a > b, m));
-            }
-            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which)) {
-                return lv_const(klr_const_bool(lc->fval > rc->fval, m));
-            }
-            return lv_bottom();
-        }
-
-        case OP_BINARY_LT: {
-            if (lc->which == CONST_INT && rc->which == CONST_INT) {
-                int64_t a = (int64_t)lc->ival;
-                int64_t b = (int64_t)rc->ival;
-                return lv_const(klr_const_bool(a < b, m));
-            }
-            if (lc->which == CONST_UINT && rc->which == CONST_UINT) {
-                uint64_t a = lc->ival;
-                uint64_t b = rc->ival;
-                return lv_const(klr_const_bool(a < b, m));
-            }
-            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which)) {
-                return lv_const(klr_const_bool(lc->fval < rc->fval, m));
-            }
-            return lv_bottom();
-        }
-
-        case OP_BINARY_EQ: {
-            if (lc->which == CONST_INT && rc->which == CONST_INT) {
-                int64_t a = (int64_t)lc->ival;
-                int64_t b = (int64_t)rc->ival;
-                return lv_const(klr_const_bool(a == b, m));
-            }
-            if (lc->which == CONST_UINT && rc->which == CONST_UINT) {
-                uint64_t a = lc->ival;
-                uint64_t b = rc->ival;
-                return lv_const(klr_const_bool(a == b, m));
-            }
-            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which)) {
-                return lv_const(klr_const_bool(lc->fval == rc->fval, m));
-            }
-            if (lc->which == CONST_NONE && rc->which == CONST_NONE) {
-                return lv_const(klr_const_bool(1, m));
-            }
-            /* nil is only equal to nil: a known non-nil constant never is */
-            if ((lc->which == CONST_NONE) != (rc->which == CONST_NONE)) {
-                return lv_const(klr_const_bool(0, m));
-            }
-            return lv_bottom();
-        }
-
-        case OP_BINARY_GE: {
-            if (lc->which == CONST_INT && rc->which == CONST_INT) {
-                int64_t a = (int64_t)lc->ival;
-                int64_t b = (int64_t)rc->ival;
-                return lv_const(klr_const_bool(a >= b, m));
-            }
-            if (lc->which == CONST_UINT && rc->which == CONST_UINT) {
-                uint64_t a = lc->ival;
-                uint64_t b = rc->ival;
-                return lv_const(klr_const_bool(a >= b, m));
-            }
-            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which)) {
-                return lv_const(klr_const_bool(lc->fval >= rc->fval, m));
-            }
-            return lv_bottom();
-        }
-
-        case OP_BINARY_LE: {
-            if (lc->which == CONST_INT && rc->which == CONST_INT) {
-                int64_t a = (int64_t)lc->ival;
-                int64_t b = (int64_t)rc->ival;
-                return lv_const(klr_const_bool(a <= b, m));
-            }
-            if (lc->which == CONST_UINT && rc->which == CONST_UINT) {
-                uint64_t a = lc->ival;
-                uint64_t b = rc->ival;
-                return lv_const(klr_const_bool(a <= b, m));
-            }
-            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which)) {
-                return lv_const(klr_const_bool(lc->fval <= rc->fval, m));
-            }
-            return lv_bottom();
-        }
-
-        case OP_BINARY_NE: {
-            if (lc->which == CONST_INT && rc->which == CONST_INT) {
-                int64_t a = (int64_t)lc->ival;
-                int64_t b = (int64_t)rc->ival;
-                return lv_const(klr_const_bool(a != b, m));
-            }
-            if (lc->which == CONST_UINT && rc->which == CONST_UINT) {
-                uint64_t a = lc->ival;
-                uint64_t b = rc->ival;
-                return lv_const(klr_const_bool(a != b, m));
-            }
-            if (klr_const_is_float(lc->which) && klr_const_is_float(rc->which)) {
-                return lv_const(klr_const_bool(lc->fval != rc->fval, m));
-            }
-            if (lc->which == CONST_NONE && rc->which == CONST_NONE) {
-                return lv_const(klr_const_bool(0, m));
-            }
-            /* nil is only equal to nil: a known non-nil constant never is */
-            if ((lc->which == CONST_NONE) != (rc->which == CONST_NONE)) {
-                return lv_const(klr_const_bool(1, m));
-            }
-            return lv_bottom();
-        }
-
-        default:
-            return lv_bottom();
-    }
+    KlrValue *out = klr_fold_binary(insn->code, insn->ts, (KlrConst *)lv.val, (KlrConst *)rv.val,
+                                    ctx->fn->module);
+    return out ? lv_const(out) : lv_bottom();
 }
 
 static LatticeValue eval_insn(SCCPContext *ctx, KlrInsn *insn)
@@ -400,32 +221,16 @@ static LatticeValue eval_insn(SCCPContext *ctx, KlrInsn *insn)
         return lv_top();
     }
 
-    /* ---- Unary operations ---- */
-    // if (insn->code >= OP_UNARY_PLUS && insn->code <= OP_UNARY_NOT) {
-    //     LatticeValue operand = get_lattice(ctx, insn_oper_value(insn, 0));
-    //     if (operand.tag == LATTICE_BOTTOM) return lv_bottom();
-    //     if (operand.tag == LATTICE_TOP) return lv_top();
-
-    //     KlrConst *c = (KlrConst *)operand.val;
-    //     KlrModule *m = ctx->func->module;
-
-    //     switch (insn->code) {
-    //         case OP_UNARY_PLUS:
-    //             return operand;
-    //         case OP_UNARY_NEG:
-    //             if (c->which == CONST_INT) {
-    //                 int64_t result = -(int64_t)c->ival;
-    //                 return lv_const(klr_const_int((uint64_t)result, insn->ts, m));
-    //             }
-    //             if (c->which == CONST_FLT) return lv_const(klr_const_float(-c->fval, insn->ts,
-    //             m)); return lv_bottom();
-    //         case OP_UNARY_NOT:
-    //             if (c->which == CONST_BOOL) return lv_const(klr_const_bool(!c->bval, m));
-    //             return lv_bottom();
-    //         default:
-    //             return lv_bottom();
-    //     }
-    // }
+    /* ---- Unary operations: '-', '~' and '!' ---- */
+    if (insn->code == OP_UNARY_NEG || insn->code == OP_UNARY_NOT || insn->code == OP_LNOT) {
+        LatticeValue operand = get_lattice(ctx, insn_oper_value(insn, 0));
+        if (operand.kind != LATTICE_CONST) {
+            return operand.kind == LATTICE_BOTTOM ? lv_bottom() : lv_top();
+        }
+        KlrValue *out =
+            klr_fold_unary(insn->code, insn->ts, (KlrConst *)operand.val, ctx->fn->module);
+        return out ? lv_const(out) : lv_bottom();
+    }
 
     /* ---- Select: cond ? true_val : false_val ---- */
     if (insn->code == OP_IR_SELECT) {
@@ -442,15 +247,15 @@ static LatticeValue eval_insn(SCCPContext *ctx, KlrInsn *insn)
         return lv_top();
     }
 
-    /* ---- Cast: try constant folding ---- */
-    // if (insn->code == OP_IR_CAST) {
-    //     LatticeValue operand = get_lattice(ctx, insn_oper_value(insn, 0));
-    //     if (operand.tag == LATTICE_BOTTOM) return lv_bottom();
-    //     if (operand.tag == LATTICE_TOP) return lv_top();
-    //     /* Constant folding for casts is complex (width changes, overflow
-    //      * checks); conservatively return BOTTOM for analysis. */
-    //     return lv_bottom();
-    // }
+    /* ---- Cast: folded when the value is in the range of the destination ---- */
+    if (insn->code == OP_IR_CAST) {
+        LatticeValue operand = get_lattice(ctx, insn_oper_value(insn, 0));
+        if (operand.kind != LATTICE_CONST) {
+            return operand.kind == LATTICE_BOTTOM ? lv_bottom() : lv_top();
+        }
+        KlrValue *out = klr_fold_cast(insn->ts, (KlrConst *)operand.val, ctx->fn->module);
+        return out ? lv_const(out) : lv_bottom();
+    }
 
     /* ---- Calls, loads, and everything else: conservative BOTTOM ---- */
     return lv_bottom();
@@ -793,6 +598,12 @@ static void remove_phi_operands_for_pred(KlrBasicBlock *succ, KlrBasicBlock *pre
             insn->filled--;
             i--; /* re-check slot i after swap */
         }
+
+        /*
+         * the slots past `filled` are cleared: the consumers of a phi walk its
+         * operands up to num_opers, which must not pass a NULL one
+         */
+        insn->num_opers = insn->filled;
     }
 }
 
@@ -912,34 +723,55 @@ static int remove_unreachable_blocks(KlrFunc *fn)
             KlrEdge *edge, *nxt_edge;
             edge_out_foreach_safe(edge, nxt_edge, bb) {
                 KlrBasicBlock *succ = edge->dst;
-                if (succ->visited) { /* succ is reachable - its phis need cleanup */
-                    KlrInsn *insn;
-                    insn_foreach(insn, succ) {
-                        if (!klr_is_phi((KlrValue *)insn)) break;
-                        /* Find and remove the phi operand from predecessor bb */
-                        for (int i = 0; i < insn->filled; i++) {
-                            if (insn->phi_preds[i] == bb) {
-                                /* Clear the operand first (decrements use_count) */
-                                clear_operand_at(insn, i);
-                                /* Shift remaining entries down */
-                                int last = insn->filled - 1;
-                                if (i != last) {
-                                    insn->phi_preds[i] = insn->phi_preds[last];
-                                    /* Move the last operand to position i */
-                                    set_operand_at(insn, i, insn_oper_value(insn, last));
-                                }
-                                clear_operand_at(insn, last);
-                                insn->filled--;
-                                break;
-                            }
-                        }
+                if (succ->visited) remove_phi_operands_for_pred(succ, bb);
+            }
+        }
+    }
+
+    /*
+     * Phase 2: the unreachable blocks use the values of each other, e.g. a loop header
+     * is used by its body; a value is erased only when nothing uses it any more, so
+     * these uses are dropped first, in every block before any block is erased
+     */
+    for (int pass = 0; pass < 2; pass++) {
+        basic_block_foreach(bb, fn) {
+            if (bb->visited) continue;
+            KlrInsn *insn, *nxt;
+            insn_foreach_safe(insn, nxt, bb) {
+                for (int i = 0; i < insn->num_opers; i++) {
+                    KlrValue *val = insn_oper_value(insn, i);
+                    if (!val) continue;
+
+                    /*
+                     * a jump target is a block operand, not an insn: a continue or a
+                     * back-edge targets a block erased before this one, so its use
+                     * must be dropped here as well, or fini_use of the later-erased
+                     * jump writes the use_list of an already freed block
+                     */
+                    int dead_ref = 0;
+                    if (klr_is_insn(val)) {
+                        dead_ref = !((KlrInsn *)val)->bb->visited;
+                    } else if (val->kind == KLR_VALUE_BLOCK) {
+                        dead_ref = !((KlrBasicBlock *)val)->visited;
                     }
+                    if (!dead_ref) continue;
+
+                    if (insn_operand(insn, i)->use.is_def != pass) continue;
+                    if (pass) {
+                        /*
+                         * erasing the last move of a local erases the local too, which
+                         * needs its reads to be gone: they are dropped by the first pass
+                         */
+                        klr_erase_insn(insn);
+                        break;
+                    }
+                    clear_operand_at(insn, i);
                 }
             }
         }
     }
 
-    /* Phase 2: Now safe to erase unreachable blocks */
+    /* Phase 3: Now safe to erase unreachable blocks */
     KlrBasicBlock *nxt;
     basic_block_foreach_safe(bb, nxt, fn) {
         if (!bb->visited) {
@@ -1052,6 +884,21 @@ static int __lattice_equal__(void *a, void *b)
     return ((LatticeEntry *)a)->key == ((LatticeEntry *)b)->key;
 }
 
+/*
+ * the instructions and the edges of the function: the rewrite only removes
+ * either, so a change of the function shows in it
+ */
+static int func_size(KlrFunc *fn)
+{
+    int size = fn->sbb->num_outedges + fn->ebb->num_outedges;
+    KlrBasicBlock *bb;
+    basic_block_foreach(bb, fn) {
+        size += bb->num_insns + bb->num_outedges;
+    }
+    return size;
+}
+
+/* returns whether the rewrite changed the function */
 int klr_sccp_pass(KlrFunc *fn)
 {
     SCCPContext ctx;
@@ -1060,26 +907,38 @@ int klr_sccp_pass(KlrFunc *fn)
     init_queue(&ctx.ssa_wklist);
     hashmap_init(&ctx.lattice, __lattice_equal__);
 
-    /* Clear visited flags from any previous pass */
+    /*
+     * Clear visited flags from any previous pass: the blocks for the rewrite,
+     * the edges for the analysis, which marks the executable ones
+     */
     KlrBasicBlock *bb;
     basic_block_foreach(bb, fn) {
         bb->visited = 0;
     }
+    KlrEdge *edge;
+    list_foreach(edge, link, &fn->edge_list) {
+        edge->visited = 0;
+    }
+
+    int size = func_size(fn);
 
     sccp_analyze(&ctx);
     sccp_rewrite(&ctx);
 
     hashmap_fini(&ctx.lattice, NULL, NULL);
-    return 0;
+    return func_size(fn) != size;
 }
 
-void kl_do_sccp(KlrModule *m)
+/* returns the number of functions the pass changed */
+int kl_do_sccp(KlrModule *m)
 {
-    if (!m || m->errors > 0) return;
+    if (!m || m->errors > 0) return 0;
+
+    int changed = 0;
 
     KlrFunc *fn;
     func_foreach(fn, m) {
-        klr_sccp_pass(fn);
+        changed += klr_sccp_pass(fn);
         if (dump_ssa_enabled()) {
             fprintf(stdout, "--- IR Dump After sccp [@%s] ---\n", fn->name);
             klr_print_func(fn, stdout);
@@ -1091,13 +950,15 @@ void kl_do_sccp(KlrModule *m)
         ASSERT(kls);
         KlrFunc *fn;
         func_foreach(fn, kls) {
-            klr_sccp_pass(fn);
+            changed += klr_sccp_pass(fn);
             if (dump_ssa_enabled()) {
                 fprintf(stdout, "--- IR Dump After sccp [@%s::%s] ---\n", kls->name, fn->name);
                 klr_print_func(fn, stdout);
             }
         }
     }
+
+    return changed;
 }
 
 #ifdef __cplusplus

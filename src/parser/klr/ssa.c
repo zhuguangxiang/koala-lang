@@ -9,6 +9,7 @@
 #include "log.h"
 #include "mm.h"
 #include "opt.h"
+#include "queue.h"
 
 /**
  * Koala SSA construction based on:
@@ -144,11 +145,19 @@ static KlrValue *try_remove_trivial_phi(KlrInsn *phi)
     // klr_erase_insn(phi);
     phi->flags |= KLR_INSN_FLAGS_DEAD;
 
-    // Step 4: cascade: any phi that uses 'replacement' may now become trivial
-    KlrUse *use, *next;
-    use_foreach_safe(use, next, replacement) {
-        KlrInsn *insn = use->insn;
-        if (insn->code == OP_IR_PHI) try_remove_trivial_phi(insn);
+    /*
+     * Step 4: cascade: any phi that uses 'replacement' may now become trivial.
+     * Snapshot the users first: a nested removal can rewrite 'replacement'
+     * itself and empty this very use list while it is walked.
+     */
+    QUEUE(users);
+    KlrUse *use;
+    use_foreach(use, replacement) {
+        if (use->insn->code == OP_IR_PHI) queue_push(&users, use->insn);
+    }
+    KlrInsn *user;
+    while ((user = queue_pop(&users))) {
+        try_remove_trivial_phi(user);
     }
 
     return replacement;

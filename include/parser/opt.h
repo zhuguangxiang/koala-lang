@@ -38,7 +38,16 @@ int kl_unroll(KlrModule *m);
 void kl_do_ssa(KlrModule *m);
 void kl_exit_ssa(KlrModule *m);
 
-void kl_do_sccp(KlrModule *m);
+/* the number of instructions replaced */
+int kl_do_gvn(KlrModule *m);
+
+/* the number of functions changed */
+int kl_do_sccp(KlrModule *m);
+
+/* Loop-invariant code motion, returns the number of hoisted instructions. */
+int klr_licm_pass(KlrFunc *fn);
+
+void kl_do_licm(KlrModule *m);
 
 int klr_phi_coalescing_exit_ssa_pass(KlrFunc *fn);
 void kl_ssa_opt(KlrModule *m);

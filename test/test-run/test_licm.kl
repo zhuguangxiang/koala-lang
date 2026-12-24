@@ -1,0 +1,142 @@
+// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koalac %s --cgen --ssa --write-klc -o %t.klc && koala %t.klc | filecheck %s
+//
+// Loop-invariant code motion: the pure operators on numbers whose operands do
+// not change in the loop are moved to its preheader, in every shape of loop.
+
+func sum_mul(a int, b int, n int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        s = s + a * b
+        i = i + 1
+    }
+    return s
+}
+
+// a chain of invariant instructions, hoisted in their order
+func chain(a int, b int, n int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        s = s + (a + b) * (a - b)
+        i = i + 1
+    }
+    return s
+}
+
+// an instruction invariant in the outer loop only, one in the inner loop only
+func nested(a int, b int, n int, m int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        var j = 0
+        while j < m {
+            s = s + a * b + i
+            j = j + 1
+        }
+        i = i + 1
+    }
+    return s
+}
+
+func inner_only(n int, m int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        var j = 0
+        while j < m {
+            s = s + i * 2
+            j = j + 1
+        }
+        i = i + 1
+    }
+    return s
+}
+
+// a `let` in the loop keeps its move in the loop, its value is hoisted
+func let_loop(a int, b int, n int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        let x = a * b
+        s = s + x
+        i = i + 1
+    }
+    return s
+}
+
+// a division may trap: it stays in the loop even when the loop runs zero times
+func div_loop(a int, b int, n int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        s = s + a / b
+        i = i + 1
+    }
+    return s
+}
+
+// a loop with a continue: two back edges to the loop header
+func cont(a int, b int, n int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        i = i + 1
+        if i == 3 {
+            continue
+        }
+        s = s + a * b
+    }
+    return s
+}
+
+func float_loop(a float, n int) float {
+    var s = 0.0
+    var i = 0
+    while i < n {
+        s = s + a * 2.0
+        i = i + 1
+    }
+    return s
+}
+
+// the loop is entered from both branches of an if
+func cond_enter(a int, b int, n int, c bool) int {
+    var s = 0
+    var i = 0
+    if c {
+        i = 1
+    } else {
+        i = 2
+    }
+    while i < n {
+        s = s + a * b
+        i = i + 1
+    }
+    return s
+}
+
+func main() {
+    print("sum_mul", sum_mul(3, 4, 5))
+    print("chain", chain(2, 5, 3))
+    print("nested", nested(2, 3, 3, 4))
+    print("inner_only", inner_only(3, 4))
+    print("let_loop", let_loop(2, 5, 3))
+    print("div_zero_trips", div_loop(10, 0, 0))
+    print("div_loop", div_loop(10, 2, 3))
+    print("cont", cont(3, 4, 6))
+    print("float_loop", float_loop(1.5, 3))
+    print("cond_enter", cond_enter(3, 4, 5, true))
+}
+
+// CHECK: sum_mul 60
+// CHECK-NEXT: chain -63
+// CHECK-NEXT: nested 84
+// CHECK-NEXT: inner_only 24
+// CHECK-NEXT: let_loop 30
+// CHECK-NEXT: div_zero_trips 0
+// CHECK-NEXT: div_loop 15
+// CHECK-NEXT: cont 60
+// CHECK-NEXT: float_loop 9
+// CHECK-NEXT: cond_enter 48

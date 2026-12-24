@@ -34,6 +34,7 @@ set(PARSER_SRC
     parser/klr/printer.c
     parser/klr/ssa.c
     parser/klr/domtree.c
+    parser/klr/verify.c
     parser/backend/isel.c
     parser/backend/liveness.c
     parser/backend/lsra.c
@@ -42,6 +43,9 @@ set(PARSER_SRC
     parser/backend/cgen.c
     parser/opt/const_copy_prop.c
     parser/opt/dce.c
+    parser/opt/fold.c
+    parser/opt/gvn.c
+    parser/opt/licm.c
     parser/opt/inline.c
     parser/opt/inline_cost.c
     parser/opt/unroll.c

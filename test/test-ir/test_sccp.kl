@@ -12,6 +12,19 @@ func test_const_chain() int {
 // CHECK-LABEL: func @test_const_chain() int64
 // CHECK: ret 5 int64
 
+func test_bitwise_chain() int {
+    let x = 5 | 255
+    let y = x & 255
+    let z = y << 1
+    let w = z >> 1
+    return w
+}
+
+// CHECK-LABEL: --- IR Dump After sccp [@test_bitwise_chain] ---
+// CHECK-LABEL: func @test_bitwise_chain() int64
+// (5 | 255) & 255 << 1 >> 1 = 255
+// CHECK: ret 255 int64
+
 func test_cmp_chain() bool {
     let a = 100
     let b = 200
@@ -226,3 +239,162 @@ func test_phi_cleanup(n int) int {
 // CHECK-LABEL: func @test_phi_cleanup(%n int64) int64
 // The first if-else has a dead branch, so the phi should be simplified to just the live input (2).
 // CHECK: ret 2 int64
+
+func test_dead_loop() int {
+    var x = 0
+    if false {
+        var i = 0
+        var s = 0
+        while i < 3 {
+            s = s + i
+            i = i + 1
+        }
+        x = s
+    }
+    return x
+}
+
+// CHECK-LABEL: --- IR Dump After sccp [@test_dead_loop] ---
+// CHECK-LABEL: func @test_dead_loop() int64
+// The dead loop is removed, although its header is used by its body.
+// CHECK: ret 0 int64
+
+func test_dead_loop_let(c bool) int {
+    var y = 1
+    if false {
+        y = 5
+        while y < 100 {
+            let d = y * 2
+            y = d
+            if y == 8 {
+                continue
+            }
+        }
+    }
+    return y
+}
+
+// CHECK-LABEL: --- IR Dump After sccp [@test_dead_loop_let] ---
+// CHECK-LABEL: func @test_dead_loop_let(%c bool) int64
+// CHECK: ret 1 int64
+
+func test_fold_to_loop(n int) int {
+    var s = 0
+    var i = 0
+    if true {
+        i = 1
+    } else {
+        s = 7
+    }
+    while i < n {
+        s = s + i
+        i = i + 1
+    }
+    return s
+}
+
+// CHECK-LABEL: --- IR Dump After sccp [@test_fold_to_loop] ---
+// CHECK-LABEL: func @test_fold_to_loop(%n int64) int64
+// The constant branch is folded and the edge to the loop header dropped: each
+// phi of the header keeps exactly its two remaining operands.
+// CHECK: %bb{{[0-9]+}}(while-body):
+// CHECK-NEXT: %i.phi.{{[0-9]+}} = phi 1 int64, %{{[0-9]+}} int64
+// CHECK-NEXT: %s.phi.{{[0-9]+}} = phi 0 int64, %{{[0-9]+}} int64
+// CHECK: ret %s.phi.{{[0-9]+}} int64
+
+func test_bitwise(c bool) int {
+    var a = 0
+    if true {
+        a = 13
+    }
+    return a % 5 + (a & 6) + (a | 6) + (a ^ 6) + (a << 2) + (a >> 2)
+}
+
+// CHECK-LABEL: --- IR Dump After sccp [@test_bitwise] ---
+// CHECK-LABEL: func @test_bitwise(%c bool) int64
+// 13 % 5 + (13 & 6) + (13 | 6) + (13 ^ 6) + (13 << 2) + (13 >> 2) = 3 + 4 + 15 + 11 + 52 + 3
+// CHECK: ret 88 int64
+
+func test_unary(c bool) int {
+    var a = 0
+    if true {
+        a = 5
+    }
+    var b = 0
+    if true {
+        b = 3
+    }
+    return -a + ~b
+}
+
+// CHECK-LABEL: --- IR Dump After sccp [@test_unary] ---
+// CHECK-LABEL: func @test_unary(%c bool) int64
+// -5 + ~3 = -5 - 4
+// CHECK: ret -9 int64
+
+func test_lnot(c bool) bool {
+    var f = false
+    if true {
+        f = true
+    }
+    return !f
+}
+
+// CHECK-LABEL: --- IR Dump After sccp [@test_lnot] ---
+// CHECK-LABEL: func @test_lnot(%c bool) bool
+// CHECK: ret false bool
+
+func test_cast_fold(c bool) int {
+    var a = 0
+    if true {
+        a = 300
+    }
+    // 300 is in the range of an int32: the cast is folded, as is the one back
+    return int(int32(a)) + 1
+}
+
+// CHECK-LABEL: --- IR Dump After sccp [@test_cast_fold] ---
+// CHECK-LABEL: func @test_cast_fold(%c bool) int64
+// CHECK: ret 301 int64
+
+func test_cast_kept(c bool) int {
+    var a = 0
+    if true {
+        a = 300
+    }
+    // 300 is out of the range of an int8: the cast stays, trapping or wrapping at run time
+    return int(int8(a))
+}
+
+// CHECK-LABEL: --- IR Dump After sccp [@test_cast_kept] ---
+// CHECK-LABEL: func @test_cast_kept(%c bool) int64
+// CHECK: = cast 300 int64 to int8
+
+func test_wrap(c bool) int {
+    var a = 0
+    if true {
+        a = 9223372036854775807
+    }
+    // as at run time, the addition wraps
+    return a + 1
+}
+
+// CHECK-LABEL: --- IR Dump After sccp [@test_wrap] ---
+// CHECK-LABEL: func @test_wrap(%c bool) int64
+// CHECK: ret -9223372036854775808 int64
+
+func test_kept(n int) int {
+    var z = 1
+    if false {
+        z = 2
+    }
+    // a division or modulo by zero and a shift count out of 0..63 fail at run
+    // time: the operations stay, on constant operands
+    return n / (z - 1) + n % (z - 1) + (n << (z + 100))
+}
+
+// CHECK-LABEL: --- IR Dump After sccp [@test_kept] ---
+// CHECK-LABEL: func @test_kept(%n int64) int64
+// CHECK: = div %n int64, 0 int64
+// CHECK: = mod %n int64, 0 int64
+// CHECK: = shl %n int64, 101 int64

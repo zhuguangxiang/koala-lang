@@ -178,3 +178,7 @@
 ## gh-145. std/os native 类默认打印无信息：RawReader/RawWriter/Process 增加 native fmt
 
 - [x] 已修复并关闭（2026-12-20，gh-144 后续：os.c 给三个纯 native 类挂自定义 fmt——RawReader/RawWriter 输出 `{fd: N, closed: bool}`，Process 输出 `{pid, exited[, exit_status], stdin/stdout/stderr}` 且只读缓存状态不 reap；raw.kl/process.kl 补 `@native fmt` 声明；更新 test_misc_4 CHECK + 新增 test_os_fmt.kl）；debug/asan lit 各 735 过+1 unsupported、C 16/16 与 15/15、全量库 0 failed、`sys.stdin` 的 inner 显示 `std/os.RawReader{fd: 0, closed: false}` → [详情](done/issue-gh-145.md)
+
+## gh-156. SCCP 删除不可达块遗漏跳转目标块 use：continue 死循环触发 heap-use-after-free
+
+- [x] 已修复并关闭（2026-12-24，sccp.c `remove_unreachable_blocks` Phase 2 把指向不可达块的跳转目标块操作数纳入 pass 0 清理，continue 后向引用不再写已释放块；`klr_erase_block` 释放前新增 use_list 空/use_count==0 断言）；test-asan/test-debug 各 lit 738 过+1 unsupported（唯一失败为在研 escape 既有问题，与本修复无关）、C 15/15 与 16/16，两个 test_sccp.kl 均 PASS → [详情](done/issue-gh-156.md)
