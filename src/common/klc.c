@@ -1974,6 +1974,28 @@ static void fini_vars(Vector *vec)
     vector_fini(vec);
 }
 
+static void fini_anns(Vector *vec)
+{
+    KlcAnnot *ann;
+    vector_foreach(ann, vec) {
+        if (!ann) continue;
+
+        /*
+         * read_anns mallocs each param and the params vector buffer;
+         * free both before the annotation itself.
+         */
+        KlcAnnotParam *param;
+        vector_foreach(param, &ann->params) {
+            if (!param) continue;
+            free(param);
+        }
+        vector_fini(&ann->params);
+
+        free(ann);
+    }
+    vector_fini(vec);
+}
+
 static void fini_func(KlcFunc *fn)
 {
     KlcArgument *arg;
@@ -1991,12 +2013,7 @@ static void fini_func(KlcFunc *fn)
     }
     vector_fini(&fn->tps);
 
-    KlcAnnot *ann;
-    vector_foreach(ann, &fn->anns) {
-        if (!ann) continue;
-        free(ann);
-    }
-    vector_fini(&fn->anns);
+    fini_anns(&fn->anns);
 
     free(fn);
 }
@@ -2022,12 +2039,7 @@ static void fini_klass(KlcKlass *kls)
     }
     vector_fini(&kls->tps);
 
-    KlcAnnot *ann;
-    vector_foreach(ann, &kls->anns) {
-        if (!ann) continue;
-        free(ann);
-    }
-    vector_fini(&kls->anns);
+    fini_anns(&kls->anns);
 
     vector_fini(&kls->bases);
     vector_fini(&kls->pip);
