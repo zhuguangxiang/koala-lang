@@ -1,0 +1,129 @@
+// RUN: koalac %s --ssa --unroll --dump=ssa | filecheck %s
+
+// SSA unroll runs inside kl_ssa_opt and needs only --ssa (--ssa turns --opt off,
+// so the two are not both on; the SSA pipeline is self-contained).
+
+// a rotated while loop, the exit test is after the step: 3 trips. Fully unrolled
+// on SSA, the peeled copies fold to constants and the dead original loop is
+// removed, so the sum 0+1+2 reduces to 'ret 3'.
+func g() int {
+    var s = 0
+    var i = 0
+    while i < 3 { s = s + i; i = i + 1 }
+    return s
+}
+
+// CHECK-LABEL: --- IR Dump After unroll [@g] ---
+// CHECK:       func @g() int64 {
+// CHECK:       ret 3 int64
+
+// a range loop with an early exit, the exit test is before the step: 4 trips
+// (i = 0,1,2,3). Fully unrolled: the copies become a chain of compares against
+// the constant counter values 0,1,2, the early-exit block merges the live-out
+// counter with a new phi, and the fall-through returns -1. No loop back edge.
+func early_ret(x int) int {
+    for i in range(3) {
+        if i == x { return i * 11 }
+    }
+    return -1
+}
+
+// CHECK-LABEL: --- IR Dump After unroll [@early_ret] ---
+// CHECK:       func @early_ret(%x int64) int64 {
+// CHECK:       %0 = cmpeq 0 int64, %x int64
+// CHECK:       branch %0 bool, label %bb3, label %bb1
+// CHECK:       %1 = cmpeq 1 int64, %x int64
+// CHECK:       branch %1 bool, label %bb3, label %bb2
+// CHECK:       %2 = cmpeq 2 int64, %x int64
+// CHECK:       branch %2 bool, label %bb3, label %bb4
+// CHECK:       %3 = phi 2 int64, 0 int64, 1 int64
+// CHECK-NEXT:  %4 = mul %3 int64, 11 int64
+// CHECK-NEXT:  ret %4 int64
+// CHECK:       ret -1 int64
+
+// 15 body trips: the largest range loop fully unrolled in this first cut. The
+// peeled copies fold to constants and the dead original loop is removed, so the
+// whole function reduces to 'ret 105' (0+1+...+14) with no loop left.
+func sum15() int {
+    var s = 0
+    for i in range(15) { s = s + i }
+    return s
+}
+
+// CHECK-LABEL: --- IR Dump After unroll [@sum15] ---
+// CHECK:       func @sum15() int64 {
+// CHECK-NEXT:  %bb0(loop-end):
+// CHECK-NEXT:  ret 105 int64
+// CHECK-NEXT:  }
+
+// 16 body trips: NOT unrolled. simulate() counts HEADER ENTRIES, and a
+// test-before-step loop needs trips+1 entries (the last one takes the exit),
+// so 16 trips already exceeds UNROLL_MAX_TRIPS (16). The loop stays intact.
+func sum16() int {
+    var s = 0
+    for i in range(16) { s = s + i }
+    return s
+}
+
+// CHECK-LABEL: --- IR Dump After unroll [@sum16] ---
+// CHECK:       func @sum16() int64 {
+// CHECK:       %s.phi.0 = phi 0 int64, %1 int64
+// CHECK-NEXT:  %i.phi.0 = phi 0 int64, %2 int64
+// CHECK-NEXT:  %0 = cmplt %i.phi.0 int64, 16 int64
+// CHECK-NEXT:  branch %0 bool, label %bb2, label %bb3
+// CHECK:       %1 = add %s.phi.0 int64, %i.phi.0 int64
+// CHECK-NEXT:  %2 = add %i.phi.0 int64, 1 int64
+// CHECK-NEXT:  jmp label %bb1
+// CHECK:       ret %s.phi.0 int64
+
+// 17 body trips: also NOT unrolled (partial unroll on SSA is deferred to a later
+// batch). The whole loop stays: both phis, the exit test against 17, the body
+// and the back edge.
+func too_many() int {
+    var s = 0
+    for i in range(17) { s = s + i }
+    return s
+}
+
+// CHECK-LABEL: --- IR Dump After unroll [@too_many] ---
+// CHECK:       func @too_many() int64 {
+// CHECK:       %s.phi.0 = phi 0 int64, %1 int64
+// CHECK-NEXT:  %i.phi.0 = phi 0 int64, %2 int64
+// CHECK-NEXT:  %0 = cmplt %i.phi.0 int64, 17 int64
+// CHECK-NEXT:  branch %0 bool, label %bb2, label %bb3
+// CHECK:       %1 = add %s.phi.0 int64, %i.phi.0 int64
+// CHECK-NEXT:  %2 = add %i.phi.0 int64, 1 int64
+// CHECK-NEXT:  jmp label %bb1
+// CHECK:       ret %s.phi.0 int64
+
+// the bound is a parameter (not a constant): NOT unrolled, the loop stays.
+func sum_to(n int) int {
+    var s = 0
+    for i in range(1, n) { s = s + i }
+    return s
+}
+
+// CHECK-LABEL: --- IR Dump After unroll [@sum_to] ---
+// CHECK:       func @sum_to(%n int64) int64 {
+// CHECK:       %i.phi.0 = phi 1 int64, %2 int64
+// CHECK:       cmplt %i.phi.0 int64, %n int64
+// CHECK:       jmp label %bb1
+
+// the exit test is after the step and the bound is a parameter: NOT unrolled,
+// the loop stays with its phi and back edge.
+func rotated(n int) int {
+    var s = 0
+    var i = 0
+    while true {
+        s = s + i
+        i += 1
+        if i >= n { break }
+    }
+    return s
+}
+
+// CHECK-LABEL: --- IR Dump After unroll [@rotated] ---
+// CHECK:       func @rotated(%n int64) int64 {
+// CHECK:       %i.phi.0 = phi 0 int64, %1 int64
+// CHECK:       cmpge {{.*}}, %n int64
+// CHECK:       jmp label %bb1

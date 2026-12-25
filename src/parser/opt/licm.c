@@ -6,7 +6,7 @@
 /*
  * Loop-invariant code motion on the SSA IR.
  *
- * A loop is the natural loop of a header H (as in unroll.c): the latches are
+ * A loop is the natural loop of a header H (looptree.h): the latches are
  * the preds of H dominated by H, the body is H plus the blocks reaching a
  * latch without passing H. The loops are processed from the outermost one, so
  * that an instruction invariant in an outer loop is hoisted straight to its
@@ -32,6 +32,7 @@
 #include "cmd.h"
 #include "domtree.h"
 #include "log.h"
+#include "looptree.h"
 #include "mm.h"
 #include "opt.h"
 
@@ -39,70 +40,14 @@
 extern "C" {
 #endif
 
-typedef struct _Loop {
-    KlrDomTree *kdt;
-    KlrBasicBlock *header;
-    /* dom index -> in the loop */
-    char *in_loop;
-} Loop;
-
-static int in_loop(Loop *loop, KlrBasicBlock *bb) { return loop->in_loop[bb->dom_index]; }
-
-/* the natural loop of `header` */
-static void find_loop(Loop *loop, KlrDomTree *kdt, KlrBasicBlock *header)
-{
-    loop->kdt = kdt;
-    loop->header = header;
-    loop->in_loop = mm_alloc(kdt->num_blocks);
-
-    /*
-     * a block is marked when pushed, so it is pushed at most once; the header
-     * itself is never pushed: a block outside of the loop must not be reached
-     * through its in-edges
-     */
-    KlrBasicBlock **stack = mm_alloc(sizeof(KlrBasicBlock *) * kdt->num_blocks);
-    int top = 0;
-    loop->in_loop[header->dom_index] = 1;
-    KlrEdge *edge;
-    edge_in_foreach(edge, header) {
-        KlrBasicBlock *src = edge->src;
-        if (!klr_reachable(kdt, src) || !klr_dominates(kdt, header, src)) continue;
-        if (loop->in_loop[src->dom_index]) continue;
-        loop->in_loop[src->dom_index] = 1;
-        stack[top++] = src;
-    }
-
-    while (top > 0) {
-        KlrBasicBlock *bb = stack[--top];
-        edge_in_foreach(edge, bb) {
-            KlrBasicBlock *src = edge->src;
-            if (!klr_reachable(kdt, src) || loop->in_loop[src->dom_index]) continue;
-            loop->in_loop[src->dom_index] = 1;
-            stack[top++] = src;
-        }
-    }
-    mm_free(stack);
-}
-
-static void free_loop(Loop *loop) { mm_free(loop->in_loop); }
-
-/* a reachable block which is the destination of a back edge */
-static int is_loop_header(KlrDomTree *kdt, KlrBasicBlock *bb)
-{
-    if (!klr_reachable(kdt, bb)) return 0;
-    KlrEdge *edge;
-    edge_in_foreach(edge, bb) {
-        if (klr_reachable(kdt, edge->src) && klr_dominates(kdt, bb, edge->src)) return 1;
-    }
-    return 0;
-}
+static int in_loop(KlrLoop *loop, KlrBasicBlock *bb) { return klr_loop_contains(loop, bb); }
 
 /*
  * The blocks of the loop, the header first and every block after the one it is
  * dominated by: the header dominates the loop, so the tree of the header
  * covers it.
  */
-static void push_blocks(Loop *loop, int id, KlrBasicBlock **blocks, int *num_blocks)
+static void push_blocks(KlrLoop *loop, int id, KlrBasicBlock **blocks, int *num_blocks)
 {
     DomTree *dt = &loop->kdt->dt;
     blocks[(*num_blocks)++] = loop->kdt->blocks[id];
@@ -194,7 +139,7 @@ static int is_pure_number_op(KlrInsn *insn)
 }
 
 /* Is the operand the same value at every iteration of the loop? */
-static int invariant_operand(Loop *loop, KlrValue *val)
+static int invariant_operand(KlrLoop *loop, KlrValue *val)
 {
     if (!klr_is_insn(val)) return 1;
 
@@ -220,21 +165,6 @@ static void hoist(KlrInsn *insn, KlrBasicBlock *pre, KlrInsn *term)
     ++pre->num_insns;
 }
 
-/* the only pred of the header outside of the loop, NULL if there are several */
-static KlrBasicBlock *outside_pred(Loop *loop)
-{
-    KlrDomTree *kdt = loop->kdt;
-    KlrBasicBlock *pred = NULL;
-    KlrEdge *edge;
-    edge_in_foreach(edge, loop->header) {
-        KlrBasicBlock *src = edge->src;
-        if (!klr_reachable(kdt, src) || in_loop(loop, src)) continue;
-        if (pred) return NULL;
-        pred = src;
-    }
-    return pred;
-}
-
 /*
  * Hoist the invariant instructions of the loop of `header` into its preheader. A
  * preheader is inserted on the edge entering the loop only when there is
@@ -243,12 +173,12 @@ static KlrBasicBlock *outside_pred(Loop *loop)
  */
 static int licm_loop(KlrFunc *fn, KlrBasicBlock *header)
 {
-    Loop loop;
-    find_loop(&loop, fn->domtree, header);
+    KlrLoop loop;
+    klr_find_loop(&loop, fn->domtree, header);
 
-    KlrBasicBlock *pre = outside_pred(&loop);
+    KlrBasicBlock *pre = loop.preheader;
     if (!pre) {
-        free_loop(&loop);
+        klr_loop_fini(&loop);
         return 0;
     }
 
@@ -313,7 +243,7 @@ static int licm_loop(KlrFunc *fn, KlrBasicBlock *header)
 
     mm_free(hoisted_insns);
     mm_free(blocks);
-    free_loop(&loop);
+    klr_loop_fini(&loop);
     return num_hoisted;
 }
 
@@ -328,7 +258,7 @@ int klr_licm_pass(KlrFunc *fn)
     int num_headers = 0;
     KlrBasicBlock *bb;
     basic_block_foreach(bb, fn) {
-        if (is_loop_header(kdt, bb)) headers[num_headers++] = bb;
+        if (klr_is_loop_header(kdt, bb)) headers[num_headers++] = bb;
     }
 
     /* outermost first: a loop nested in another one has a deeper header */

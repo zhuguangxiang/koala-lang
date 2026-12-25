@@ -4,6 +4,7 @@
  */
 
 #include "opt.h"
+#include <stdio.h>
 #include "cmd.h"
 #include "pass.h"
 
@@ -125,6 +126,43 @@ static void run_pipeline(KlrPassManager *pm, KlrModule *m)
     }
 }
 
+/*
+ * SCCP and GVN to a fixed point: the constants SCCP folds and the blocks
+ * it removes bring equal expressions to GVN, and a merge of GVN brings a
+ * constant to SCCP, a phi or a comparison of two values it made one. Each
+ * pass ends with the CFG cleanups and DCE. A round changing nothing ends
+ * the loop; the cap guards against the two undoing each other.
+ */
+static void sccp_gvn_fixpoint(KlrModule *m)
+{
+    for (int round = 0; round < 4; round++) {
+        int changed = kl_do_sccp(m);
+        kl_verify(m, "sccp");
+        changed += kl_do_gvn(m);
+        kl_verify(m, "gvn");
+        if (!changed) break;
+    }
+}
+
+/* the IR after the unroll stage (peel + re-fold), one header per function */
+static void dump_unroll_ir(KlrModule *m)
+{
+    KlrFunc *fn;
+    func_foreach(fn, m) {
+        if (!fn) continue;
+        fprintf(stdout, "--- IR Dump After unroll [@%s] ---\n", fn->name);
+        klr_print_func(fn, stdout);
+    }
+    KlrKlass *kls;
+    vector_foreach(kls, &m->klasses) {
+        func_foreach(fn, kls) {
+            if (!fn) continue;
+            fprintf(stdout, "--- IR Dump After unroll [@%s::%s] ---\n", kls->name, fn->name);
+            klr_print_func(fn, stdout);
+        }
+    }
+}
+
 void kl_ssa_opt(KlrModule *m)
 {
     if (!m || m->errors > 0) return;
@@ -158,22 +196,24 @@ void kl_ssa_opt(KlrModule *m)
     kl_verify(m, "ssa");
 
     /*
-     * SCCP and GVN to a fixed point: the constants SCCP folds and the blocks
-     * it removes bring equal expressions to GVN, and a merge of GVN brings a
-     * constant to SCCP, a phi or a comparison of two values it made one. Each
-     * pass ends with the CFG cleanups and DCE. A round changing nothing ends
-     * the loop; the cap guards against the two undoing each other.
+     * fold constants and range-loop selects first, so unroll recognizes the
+     * simplified exit tests
      */
-    for (int round = 0; round < 4; round++) {
-        int changed = kl_do_sccp(m);
-        kl_verify(m, "sccp");
-        changed += kl_do_gvn(m);
-        kl_verify(m, "gvn");
-        if (!changed) break;
-    }
+    sccp_gvn_fixpoint(m);
 
     kl_do_licm(m);
     kl_verify(m, "licm");
+
+    /*
+     * peel small constant-trip-count loops, then re-fold: the copies' counters
+     * become constants and the now unreachable original loop is removed
+     */
+    if (unroll_enabled()) {
+        kl_unroll_ssa(m);
+        kl_verify(m, "unroll");
+        sccp_gvn_fixpoint(m);
+        if (dump_ssa_enabled()) dump_unroll_ir(m);
+    }
 
     kl_exit_ssa(m);
 

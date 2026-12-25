@@ -1,0 +1,27 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ --ssa | filecheck %s
+//
+// de-SSA copy propagation: a let chain forwards to its single definition,
+// a let bound to a `var` that is assigned again must NOT be forwarded.
+
+func chain(x int) int {
+    let a = x
+    let b = a
+    let c = b
+    return c + 1
+}
+
+func var_src(a int) int {
+    var y = a
+    let t = y
+    y = 5
+    return t
+}
+
+func main() {
+    print(chain(10))
+    print(var_src(7))
+}
+
+// CHECK: 11
+// CHECK: 7

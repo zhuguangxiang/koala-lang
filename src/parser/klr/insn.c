@@ -535,6 +535,69 @@ void klr_append_phi_operand(KlrInsn *phi, KlrValue *val, KlrBasicBlock *pred)
     phi->phi_preds[phi->filled - 1] = pred;
 }
 
+/*
+ * Create a phi at the head of `bb` with room for `num_opers` unset operands
+ * (filled == 0); the caller fills them with klr_append_phi_operand. `target` is
+ * the original local whose SSA versions it merges, or NULL for a phi inserted by
+ * an optimization (de-ssa builds its own slot and ignores the target).
+ */
+KlrInsn *klr_new_phi_head(KlrBasicBlock *bb, TypeSpec *ts, KlrValue *target, char *name,
+                          int num_opers)
+{
+    ASSERT(num_opers >= 0);
+
+    KlrInsn *new = new_insn(OP_IR_PHI, num_opers, name);
+    new->ts = ts;
+    new->target = target;
+    new->phi_preds = mm_alloc(sizeof(KlrBasicBlock *) * num_opers);
+
+    KlrBuilder bldr;
+    klr_builder_head(&bldr, bb);
+    klr_append_insn(&bldr, new);
+    return new;
+}
+
+/*
+ * Clone a phi into the head of `bb` with room for `num_opers` operands, keeping
+ * its identity (target local, type, name, phi index). The operands are left
+ * unset (filled == 0); the caller fills them with klr_append_phi_operand. Used
+ * by SSA loop unrolling, which copies a loop's phis into each peeled copy.
+ */
+KlrInsn *klr_clone_phi_head(KlrBasicBlock *bb, KlrInsn *orig, int num_opers)
+{
+    ASSERT(orig->code == OP_IR_PHI);
+    KlrInsn *new = klr_new_phi_head(bb, orig->ts, orig->target, orig->name, num_opers);
+    new->phi_index = orig->phi_index;
+    new->flags = orig->flags & ~(KLR_INSN_FLAGS_DEAD | KLR_INSN_FLAGS_VISITED);
+    return new;
+}
+
+/*
+ * Rebuild a phi with room for `num_opers` operands, keeping its identity (the
+ * target local, name, type). The new phi is inserted just before the old one,
+ * its operands unset (filled == 0); the caller fills them with
+ * klr_append_phi_operand, then replace_all_uses_with(new, old) and erases the
+ * old one. A phi cannot grow in place: KlrInsn operands are a flexible array
+ * and the instruction address is pinned by its use list and every map.
+ */
+KlrInsn *klr_phi_grow(KlrInsn *old, int num_opers)
+{
+    ASSERT(old->code == OP_IR_PHI);
+    ASSERT(num_opers >= old->filled);
+
+    KlrInsn *new = new_insn(OP_IR_PHI, num_opers, old->name);
+    new->ts = old->ts;
+    new->target = old->target;
+    new->phi_index = old->phi_index;
+    new->flags = old->flags & ~(KLR_INSN_FLAGS_DEAD | KLR_INSN_FLAGS_VISITED);
+    new->phi_preds = mm_alloc(sizeof(KlrBasicBlock *) * num_opers);
+
+    KlrBuilder bldr;
+    klr_builder_before(&bldr, old);
+    klr_append_insn(&bldr, new);
+    return new;
+}
+
 /**
  * Insert a move instruction at the logical exit point of a predecessor block.
  * Shared by PHI Coalescing (rewrite) and De-SSA passes.

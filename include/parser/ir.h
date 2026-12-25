@@ -1150,6 +1150,15 @@ void kl_verify(KlrModule *m, const char *stage);
 KlrInsn *klr_build_phi(KlrBasicBlock *bb, KlrValue *var, char *name);
 void klr_append_phi_operand(KlrInsn *phi, KlrValue *val, KlrBasicBlock *pred);
 
+KlrInsn *klr_phi_grow(KlrInsn *old, int num_opers);
+
+/* clone a phi into the head of 'bb' with 'num_opers' unset operands (SSA unrolling) */
+KlrInsn *klr_clone_phi_head(KlrBasicBlock *bb, KlrInsn *orig, int num_opers);
+
+/* create a phi at the head of 'bb' with 'num_opers' unset operands; target may be NULL */
+KlrInsn *klr_new_phi_head(KlrBasicBlock *bb, TypeSpec *ts, KlrValue *target, char *name,
+                          int num_opers);
+
 void klr_build_move_before_terminator(KlrBasicBlock *bb, KlrValue *dst, KlrValue *src);
 
 static inline void set_raw_reg(KlrRawOper *r, int vreg)

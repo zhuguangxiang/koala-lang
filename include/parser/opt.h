@@ -35,6 +35,12 @@ void kl_optimize(KlrModule *m);
 /* Unroll small counted loops, returns the number of unrolled loops. */
 int kl_unroll(KlrModule *m);
 
+/*
+ * Full unroll (peel) of constant-trip-count loops on the SSA IR, returns the
+ * number of unrolled loops. Partial unroll is deferred.
+ */
+int kl_unroll_ssa(KlrModule *m);
+
 void kl_do_ssa(KlrModule *m);
 void kl_exit_ssa(KlrModule *m);
 
@@ -50,6 +56,10 @@ int klr_licm_pass(KlrFunc *fn);
 void kl_do_licm(KlrModule *m);
 
 int klr_phi_coalescing_exit_ssa_pass(KlrFunc *fn);
+
+/* de-SSA cleanup: forward let copies, no folding; returns the number of moves forwarded */
+int klr_copy_prop_pass(KlrFunc *fn);
+
 void kl_ssa_opt(KlrModule *m);
 
 #ifdef __cplusplus

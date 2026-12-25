@@ -426,19 +426,34 @@ void kl_do_ssa(KlrModule *m)
     }
 }
 
+/* de-SSA one function; kls_name is NULL for a module function, the klass name otherwise */
+static void exit_ssa_func(KlrFunc *fn, const char *kls_name)
+{
+    klr_phi_coalescing_exit_ssa_pass(fn);
+    /*
+     * non-SSA again: forward let copies so DCE erases them with their locals;
+     * propagation only, SCCP's folds and the ops it left keep run-time semantics
+     */
+    klr_copy_prop_pass(fn);
+    klr_dce_pass(fn, NULL);
+    klr_normalize_pass(fn, NULL);
+    if (dump_ssa_enabled()) {
+        if (kls_name) {
+            fprintf(stdout, "--- IR Dump After de-ssa [@%s::%s] ---\n", kls_name, fn->name);
+        } else {
+            fprintf(stdout, "--- IR Dump After de-ssa [@%s] ---\n", fn->name);
+        }
+        klr_print_func(fn, stdout);
+    }
+}
+
 void kl_exit_ssa(KlrModule *m)
 {
     if (!m || m->errors > 0) return;
 
     KlrFunc *fn;
     func_foreach(fn, m) {
-        klr_phi_coalescing_exit_ssa_pass(fn);
-        klr_dce_pass(fn, NULL);
-        klr_normalize_pass(fn, NULL);
-        if (dump_ssa_enabled()) {
-            fprintf(stdout, "--- IR Dump After de-ssa [@%s] ---\n", fn->name);
-            klr_print_func(fn, stdout);
-        }
+        exit_ssa_func(fn, NULL);
     }
 
     KlrKlass *kls;
@@ -446,13 +461,7 @@ void kl_exit_ssa(KlrModule *m)
         ASSERT(kls);
         KlrFunc *fn;
         func_foreach(fn, kls) {
-            klr_phi_coalescing_exit_ssa_pass(fn);
-            klr_dce_pass(fn, NULL);
-            klr_normalize_pass(fn, NULL);
-            if (dump_ssa_enabled()) {
-                fprintf(stdout, "--- IR Dump After de-ssa [@%s::%s] ---\n", kls->name, fn->name);
-                klr_print_func(fn, stdout);
-            }
+            exit_ssa_func(fn, kls->name);
         }
     }
 }

@@ -256,7 +256,7 @@ func test11(a int) int {
 // CHECK-LABEL: --- IR Dump After de-ssa [@test1_1] ---
 // CHECK-LABEL: func @test1_1(%a int64) int64
 // CHECK: %0 = add %a int64, 1 int64
-// CHECK: %1 = add %x int64, 2 int64
+// CHECK: %1 = add %0 int64, 2 int64
 // CHECK: ret %1 int64
 
 // CHECK-LABEL: --- IR Dump After de-ssa [@test2] ---

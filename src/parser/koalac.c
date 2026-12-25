@@ -658,8 +658,11 @@ static int compile(ParserModule *pm)
         }
     }
 
-    // unrolling needs the dominator tree, re-optimize the unrolled loops
-    if (unroll_enabled()) {
+    /*
+     * traditional (pre-SSA) unroll, independent of the SSA pipeline; with --ssa
+     * the unrolling runs inside kl_ssa_opt instead
+     */
+    if (unroll_enabled() && !ssa_enabled()) {
         if (!domtree_enabled() || !opt_enabled()) {
             fprintf(stderr, "warning: --unroll needs --opt and --domtree, ignored\n");
         } else {
