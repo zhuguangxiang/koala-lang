@@ -1,4 +1,5 @@
 // RUN: koalac %s --opt 2>&1 | filecheck %s
+// RUN: koalac %s --ssa 2>&1 | filecheck %s
 
 // ---------- float64 source -> int8 ----------
 

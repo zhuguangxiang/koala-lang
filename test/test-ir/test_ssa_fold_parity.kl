@@ -1,0 +1,68 @@
+// RUN: koalac %s --opt --dump=ir | filecheck %s --check-prefix=OPT
+// RUN: koalac %s --ssa --dump=ssa | filecheck %s --check-prefix=SSA
+
+// gh-160 phase 1: the SSA pipeline runs const_copy_prop before SSA construction,
+// so -O1 and -O2 fold the same shapes to the same final IR: str comparison,
+// range field read, comparison inversion and immutable global propagation.
+
+let G = 42
+
+func f_str() bool {
+    return "a" == "a"
+}
+
+func f_range() int {
+    return range(10).end
+}
+
+func f_not(a int, b int) bool {
+    return !(a < b)
+}
+
+func f_global() int {
+    return G + 1
+}
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter 2) [@f_str] ---
+// OPT-LABEL: func @f_str() bool
+// OPT: ret true bool
+// OPT-NOT: cmpeq
+
+// SSA-LABEL: --- IR Dump After de-ssa [@f_str] ---
+// SSA-LABEL: func @f_str() bool
+// SSA: ret true bool
+// SSA-NOT: cmpeq
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter 2) [@f_range] ---
+// OPT-LABEL: func @f_range() int64
+// OPT: ret 10 int64
+// OPT-NOT: get_field
+
+// SSA-LABEL: --- IR Dump After de-ssa [@f_range] ---
+// SSA-LABEL: func @f_range() int64
+// SSA: ret 10 int64
+// SSA-NOT: get_field
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter 2) [@f_not] ---
+// OPT-LABEL: func @f_not(%a int64, %b int64) bool
+// OPT: %0 = cmpge %a int64, %b int64
+// OPT: ret %0 bool
+// OPT-NOT: cmplt
+// OPT-NOT: lnot
+
+// SSA-LABEL: --- IR Dump After de-ssa [@f_not] ---
+// SSA-LABEL: func @f_not(%a int64, %b int64) bool
+// SSA: %0 = cmpge %a int64, %b int64
+// SSA: ret %0 bool
+// SSA-NOT: cmplt
+// SSA-NOT: lnot
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter 2) [@f_global] ---
+// OPT-LABEL: func @f_global() int64
+// OPT: ret 43 int64
+// OPT-NOT: global_get
+
+// SSA-LABEL: --- IR Dump After de-ssa [@f_global] ---
+// SSA-LABEL: func @f_global() int64
+// SSA: ret 43 int64
+// SSA-NOT: global_get

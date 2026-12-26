@@ -1,4 +1,5 @@
 // RUN: koalac %s --opt --float-trap 2>&1 | filecheck %s
+// RUN: koalac %s --ssa 2>&1 | filecheck %s
 
 // Test: float → float narrowing precision loss (strict mode with --float-trap)
 // Covers all klr_error paths in check_float_const_cast_valid: float → float

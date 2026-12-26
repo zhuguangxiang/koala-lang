@@ -9,13 +9,14 @@
 
 ## 1. 总览
 
-SSA 管线是**可选路径**：只有加 `--ssa` 才启用，默认 VM 路径不经过它。
+SSA 管线是**可选路径**：只有加 `koalac --ssa`（驱动入口为 `koala -O2`）才启用，默认 VM 路径不经过它。
 入口在 `src/parser/opt/opt.c` 的 `kl_ssa_opt()`，由 `src/parser/koalac.c` 在
 `ssa_enabled()` 时调用，位于 inline / 传统 unroll 之后、domtree dump / isel 之前。
 
 ```mermaid
 flowchart LR
-A[normalize + CFG 清理 + DCE] --> B[kl_do_ssa<br/>Braun 算法构建 SSA]
+P[const_copy_prop<br/>编译期诊断 + 常量折叠] --> A[normalize + CFG 清理 + DCE]
+A --> B[kl_do_ssa<br/>Braun 算法构建 SSA]
 B --> C[SCCP ⇄ GVN 不动点<br/>最多 4 轮]
 C --> D[kl_do_licm]
 D --> E[unroll_ssa<br/>小循环剥离 + 再跑 SCCP/GVN]
@@ -24,6 +25,13 @@ F --> G[再跑一次非 SSA 清理管线]
 ```
 
 每个阶段之后都有 `kl_verify` 校验 IR 合法性。
+
+预处理与收尾用**两个独立的 pass manager**（`pre_pm` / `post_pm`，gh-160 一期）：
+`const_copy_prop` 只挂在 `pre_pm`（SSA 构建前，非 SSA IR，pass 前提成立），
+保证 `-O2` 与 `-O1` 的编译期诊断（除零、常量 cast 溢出等）和常量折叠
+（str 比较、`range(10).end`、比较取反、不可变全局传播）一致；`pre_pm` 跑完
+若 `m->errors > 0` 立即短路返回，不再进 SSA。`post_pm` 不含 `const_copy_prop`，
+避免对同一指令重复报错。
 
 ---
 
@@ -107,7 +115,7 @@ F --> G[再跑一次非 SSA 清理管线]
 | pass | 文件 | 作用 |
 |---|---|---|
 | normalize | `opt/normalize.c` | IR 规范化 |
-| const_copy_prop | `opt/const_copy_prop.c` | 非 SSA 常量 / 拷贝传播 |
+| const_copy_prop | `opt/const_copy_prop.c` | 非 SSA 常量 / 拷贝传播 + 编译期诊断；仅 `pre_pm`（SSA 前，gh-160 一期），`post_pm` 不含 |
 | lvn | `opt/lvn.c` | 局部值编号 |
 | cfg_bb_opt | `opt/cfg_bb_opt.c` | 删纯跳转块 / 分支折叠 / 删无用块 / 合并块 |
 | dce | `opt/dce.c` | 死代码消除 |
@@ -125,28 +133,31 @@ F --> G[再跑一次非 SSA 清理管线]
 
 | 开关 | 说明 |
 |---|---|
-| `--ssa` | 启用 `kl_ssa_opt`（`koala` 驱动透传给 `koalac`，见 `src/koala.c` / `include/args.h`） |
+| `koala -O2` | 驱动传 `--ssa` 给 `koalac`，启用 `kl_ssa_opt`；`--debug` 下退回 `-O1`（`--opt`）并输出 warning |
+| `koalac --ssa` | 编译器侧开关：启用 SSA 流水线，并关闭传统 opt |
 | `--unroll` | 循环展开；`--ssa` 下走 `unroll_ssa`，否则需 `--opt --domtree` 走传统 `unroll.c` |
 | `--dump=ssa` | `DUMP_SSA_IR`：dump SSA 构建后、unroll 后、de-SSA 后的 IR |
 | `--dump=ir` | `DUMP_IR`：pass manager 各 pass 后的 IR |
-| `--dump=unroll` | `DUMP_UNROLL_IR`：传统 unroll 的 dump |
+| `--dump=unroll-ir` | `DUMP_UNROLL_IR`：传统 unroll 的 dump |
 
 ## 4. 现有测试
 
 - `test/test-run/`：`test_ssa_loop_if.kl`、`test_ssa_parallel_copy.kl`、
   `test_func_value_ssa_merge.kl`、`test_sccp.kl`、`test_gvn.kl`、
-  `test_licm.kl`、`test_unroll.kl`、`test_unroll_partial.kl`
+  `test_licm.kl`、`test_unroll.kl`、`test_unroll_partial.kl`、
+  `test_range_direct_field.kl`（gh-162：常量 range 直接字段访问，默认 / `-O2` 双 RUN）
 - `test/test-ir/`：`test_ssa.kl`、`test_ssa_parallel_copy.kl`、
-  `test_unroll_ssa.kl`、`test_sccp.kl`、`test_licm.kl`、`test_unroll.kl`
+  `test_unroll_ssa.kl`、`test_sccp.kl`、`test_licm.kl`、`test_unroll.kl`、
+  `test_ssa_fold_parity.kl`（gh-160 一期：`--opt`/`--ssa` 最终 IR 折叠对照）
+- `test/test-kl/`：除零 / 常量 cast 溢出 / 移位越界等报错测试均为
+  `--opt`/`--ssa` 双 RUN，两侧诊断一致（gh-160 一期）
 
 ---
 
 ## 5. 已知问题
 
-- **issue-94（未修复）**：phi coalescing 把常量当空区间，同一函数里两个
-  循环的累加器被合并到同一个 local，第一个累加器被清零。**只在 `--ssa`
-  下出现**，默认 VM 路径正确。这是把 `--ssa` 推向默认开启的前置阻塞项。
-  详见 `issues/issue-94.md`。
+- 暂无。issue-94（常量空区间导致累加器被合并）与 gh-161（线性区间不感知 CFG）
+  均已修复，见 `issues/done/issue-94.md`、`issues/done/issue-gh-161.md`。
 
 ---
 
@@ -156,7 +167,7 @@ F --> G[再跑一次非 SSA 清理管线]
 
 | # | 方向 | 说明 | 难度 |
 |---|---|---|---|
-| 1 | **修 issue-94** | coalescing 常量区间处理；`--ssa` 设默认路径的前提 | 中 |
+| 1 | ~~修 issue-94~~（已完成） | phi coalescing 改为基于 CFG 支配关系 + 活跃性判干涉（gh-161） | — |
 | 2 | **SSA 内 copy propagation / 冗余 phi 删除** | 现在只在 exit 后跑 `copy_prop`；构建时 `OP_MOVE` 未删（`klr_erase_insn` 被注释），可在 SSA 形态下统一前传并清理 | 低 |
 | 3 | **尾递归转循环** | SSA 上把自尾调用改写为循环 + phi，实现自然 | 低 |
 | 4 | **ADCE（激进死代码消除）** | 基于控制依赖（后支配树）删除无用分支，强于现有 mark-sweep 式 `dce.c` | 中 |
@@ -172,7 +183,9 @@ F --> G[再跑一次非 SSA 清理管线]
 
 ### 建议推进顺序
 
-1. 修 issue-94，补「双循环累加器」回归测试，评估把 `--ssa` 设为默认。
+1. issue-94 / gh-161 已修复，「双循环累加器」与 CFG 干涉回归测试已补
+   （`test_phi_const_coalesce.kl`、`test_phi_cfg_interference.kl`）；
+   下一步评估把 `-O2`（SSA）设为默认。
 2. 做 #2（copy prop）与 #3（尾递归），改动小、见效快。
 3. 做 #5（归纳变量）与 #6（范围分析），对循环性能收益最大。
 4. #7–#11 属中长期，开工时各自建 GitHub issue（`issues/issue-gh-<N>.md`）跟踪。

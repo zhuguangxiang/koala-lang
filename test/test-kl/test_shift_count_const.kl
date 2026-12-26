@@ -1,4 +1,5 @@
 // RUN: ! koalac %s 2>&1 | filecheck %s
+// RUN: ! koalac %s --ssa 2>&1 | filecheck %s
 
 // A constant shift count is a language rule checked by the parser, with or without the optimizer,
 // whatever the left side is. A constant is a literal, a negated literal or a `const`: negative is an

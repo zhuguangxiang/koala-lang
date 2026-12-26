@@ -1,4 +1,5 @@
 // RUN: koalac %s --opt 2>&1 | filecheck %s
+// RUN: koalac %s --ssa 2>&1 | filecheck %s
 
 // A shift count that is constant only after propagation is checked by the optimizer, whatever the
 // left side is. The backend never sees a bad constant count or a shift of two constants.

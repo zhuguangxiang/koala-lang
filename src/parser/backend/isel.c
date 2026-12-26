@@ -1041,10 +1041,14 @@ static void isel_lower_cast(KlrInsn *insn)
 {
     KlrValue *src = insn_oper_value(insn, 0);
 
-    /* SSA renaming may feed a function/class symbol into the unwrap cast a
-     * shadow-var load emitted (the ssa pipeline runs no const_copy_prop fold):
-     * the symbol is never nil, so the cast only materializes it (same type) or
-     * boxes it into any, the same representation a call argument slot uses */
+    /*
+     * SSA renaming may feed a function/class symbol into the unwrap cast a
+     * shadow-var load emitted: const_copy_prop keeps nil-unwrap casts intact
+     * (replace_uses_except_nil_unwrap), so the cast survives into SSA where
+     * renaming can replace its operand with the symbol itself. The symbol is
+     * never nil, so the cast only materializes it (same type) or boxes it into
+     * any, the same representation a call argument slot uses.
+     */
     if (is_function_symbol(src) || is_type_symbol(src)) {
         TypeSpec *val_ts;
         if (is_function_symbol(src)) {

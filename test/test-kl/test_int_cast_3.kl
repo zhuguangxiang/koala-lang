@@ -1,4 +1,5 @@
 // RUN: koalac --opt %s 2>&1 | filecheck %s
+// RUN: koalac --ssa %s 2>&1 | filecheck %s
 
 func test_7() {
     var a1 uint64 = 10

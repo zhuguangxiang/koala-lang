@@ -1,4 +1,5 @@
 // RUN: koalac %s --opt 2>&1 | filecheck %s
+// RUN: koalac %s --ssa 2>&1 | filecheck %s
 
 // Compile-time constant casts to/from bfloat16 must be validated exactly
 // like the other narrow floats: precision loss and overflow are errors.
