@@ -1,9 +1,10 @@
 // RUN: koalac %s --opt --dump=ir | filecheck %s --check-prefix=OPT
 // RUN: koalac %s --ssa --dump=ssa | filecheck %s --check-prefix=SSA
 
-// gh-160 phase 1: the SSA pipeline runs const_copy_prop before SSA construction,
-// so -O1 and -O2 fold the same shapes to the same final IR: str comparison,
-// range field read, comparison inversion and immutable global propagation.
+// gh-160 phase 2: the SSA pipeline folds these shapes in SCCP (sccp_fold.c),
+// so -O1 (const_copy_prop) and -O2 (SCCP) fold the same shapes to the same final
+// IR: str comparison, range field read, comparison inversion and immutable
+// global propagation. The two rule sets are kept consistent by this dual RUN.
 
 let G = 42
 

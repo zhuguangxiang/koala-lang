@@ -1,0 +1,21 @@
+// RUN: koalac %s --opt --domtree --unroll -o %t.opt.klc
+// RUN: koalac %s --ssa --unroll -o %t.ssa.klc
+// RUN: koalac %s --ssa --unroll --dump=ssa | filecheck %s
+//
+// gh-160 phase 2: SSA unroll clones carry KLR_INSN_FLAGS_INLINED, so the
+// constants they expose are folded but not diagnosed. Peeling the three
+// iterations turns 10 / (i - 1) into 10 / -1, 10 / 0 and 10 / 1: the first
+// folds to -10, the zero-divisor clone stays and traps at run time, exactly
+// as --opt --unroll (unroll.c marks its copies INLINED too).
+
+func main() {
+    var s = 0
+    for i in range(3) {
+        s += 10 / (i - 1)
+    }
+    print(s)
+}
+
+// CHECK-LABEL: --- IR Dump After unroll [@main] ---
+// CHECK: %0 = div 10 int64, 0 int64
+// CHECK: add -10 int64, %0 int64

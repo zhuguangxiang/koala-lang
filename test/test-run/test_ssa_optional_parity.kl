@@ -1,0 +1,98 @@
+// RUN: koala %s ++ -O1 | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ -O1 | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ -O2 | filecheck %s
+
+// gh-163: de-ssa coalescing must not rename an optional use (the nil check of
+// while-let / if-let) onto the unwrapped class local, or the check never sees
+// nil. -O1 and -O2, JIT and interpreter, must produce the same output.
+
+class Counter {
+    var n = 0
+    pub func next() int? {
+        if self.n >= 3 { return nil }
+        self.n = self.n + 1
+        return self.n
+    }
+}
+
+class Spec {
+    var p int? = nil
+    var k = 1
+    pub func protocol() int? { return self.p }
+    pub func kind() int { return self.k }
+}
+
+// while-let over an optional-returning method, appending inside the loop
+// (sqlite3 Cursor.fetchall shape); the bound value also feeds arithmetic,
+// which isel must still lower with the unwrapped type (UNWRAPPED flag)
+func collect() {
+    let c = Counter()
+    var rows list[int] = []
+    var sum = 0
+    while let row = c.next() {
+        rows.append(row)
+        sum = sum + row
+    }
+    print(rows.len())
+    print(rows[0] + rows[1] + rows[2])
+    print(sum)
+}
+
+// if-let 'as' with a second 'as' branch (shlex / argparse shape)
+func punct(punctuation_chars bool | str = false) str {
+    var punct = ""
+    if let text = punctuation_chars as str {
+        punct = text
+    } else if let on = punctuation_chars as bool {
+        if on { punct = "();<>|&" }
+    }
+    return punct
+}
+
+// an earlier if produces a phi, then if-let binds an optional method result
+// (socket _dial_one shape)
+func dial(s Spec) int {
+    var sock_type = 100
+    if s.kind() == 2 { sock_type = 200 }
+    var proto = 0
+    if let p = s.protocol() { proto = p }
+    return proto + sock_type
+}
+
+// a T? phi joining nil and non-nil, then a nil check via if-let
+func pick(flag bool) int {
+    var x int? = nil
+    if flag { x = 7 }
+    if let v = x { return v }
+    return -1
+}
+
+// forced unwrap of a T? phi: non-nil prints, nil panics in both pipelines
+func unwrap(flag bool) {
+    var x int? = nil
+    if flag { x = 5 }
+    print(x!)
+}
+
+collect()
+print(punct().len())
+print(punct("xy").len())
+print(punct(true).len())
+print(dial(Spec()))
+print(pick(false))
+print(pick(true))
+unwrap(true)
+unwrap(false)
+
+// CHECK: 3
+// CHECK-NEXT: 6
+// CHECK-NEXT: 6
+// CHECK-NEXT: 0
+// CHECK-NEXT: 2
+// CHECK-NEXT: 7
+// CHECK-NEXT: 100
+// CHECK-NEXT: -1
+// CHECK-NEXT: 7
+// CHECK-NEXT: 5
+// CHECK: Error: forced unwrap (`!`) of a nil value

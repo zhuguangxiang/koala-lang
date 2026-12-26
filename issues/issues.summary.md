@@ -557,6 +557,10 @@
 
 - [ ] 已立单（2026-12-23 复现取证；**用户裁定暂不修复**）：顶层 `if true { return }`（及 for/while 体内 return）使 `parse_return`（parser.c:4114）对 `get_current_function()` 返回的 NULL 无条件解引用 `fn_sym->ret` → SIGSEGV（139，debug/release 皆现，gdb 栈坐实）；对照 `parse_break/continue` 有 `find_loop_scope` 判空守卫而 return 缺同类函数上下文守卫，irgen `build_return`（irgen.c:3001）同缺口；方案为镜像守卫干净报错「return statement must be inside a function.」+ 回归测试；关联 gh-40（关键字文案）/gh-44（break/continue 越界，潜伏）均不同 → [详情](issue-gh-154.md)
 
-## gh-160. SSA 管线缺少 const_copy_prop.c 的多数常量折叠与编译期诊断
+## gh-164. -O2 下 isel 断言：双常量二元未折叠 / trait 恒等 cast 未消除
 
-- [ ] 一期完成、二期待做（2026-12-26：`kl_ssa_opt` SSA 前补跑 const_copy_prop（pre/post pm 拆分 + errors 短路），`-O1`/`-O2` 编译期诊断与折叠一致；9 个报错测试双 RUN + `test_ssa_fold_parity` 折叠对照；isel 绕行复评为保留（nil-unwrap cast 被刻意保留，SSA 重命名仍喂符号）仅更正注释；暴露并修复存量 gh-162；全量回归双绿 debug/asan lit 755 + C 18/17）；二期：规则并入 fold.c+SCCP 覆盖 unroll 后再折叠 → [详情](issue-gh-160.md)
+- [ ] 已立单待修（2026-12-26：`test_number_move_no_prop`/`test_number_narrow_values` 触发 isel.c:395 `ASSERT(INLINED)`（双常量二元未折叠），`test_class_to_trait` 触发 isel.c:1181（`cast Animal to Animal` 恒等 cast 未消除）；-O1 正常；gh-163 守卫开关对照实验证明为 -O2 既有缺口、与 de-ssa optional 修复无关） → [详情](issue-gh-164.md)
+
+## gh-165. readline.input 交互 PTY 下崩溃：JIT 段错误 / 解释器 to_obj 断言（tag>65）
+
+- [ ] 已立单待修（2026-12-26：`test_readline_exit_seq.kl` 在 PTY 下 `readline.input` 崩溃，默认 JIT SIGSEGV（`kl_call_code` eval.c:399 进 JIT 码）、`--no-jit` 触发 object.h:316 `to_obj` 断言 `tag>65`（原始值被当对象/接口）；最小 PTY print 正常，专属 editor.kl `_edit` 交互路径；走默认 -O1，与 gh-160 二期 SSA 改动无关，PTY 计时敏感曾偶发通过） → [详情](issue-gh-165.md)

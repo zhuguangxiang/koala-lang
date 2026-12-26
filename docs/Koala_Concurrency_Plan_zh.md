@@ -799,7 +799,7 @@ static TValue _os_pipe(TValue *self, TValue *args, int nargs)
 
 ### 8.5 显式 `free` 与逃逸分析
 
-有栈协程不改写函数体，所以 `free`、编译器插入的 `free` 和 `noesc` 照常工作。`src/parser/opt/` 中逃逸分析的新规则：
+有栈协程不改写函数体，所以 `free`、编译器插入的 `free` 和 `noesc` 照常工作。`src/klr/opt/` 中逃逸分析的新规则：
 
 - `co.spawn`、`Group.spawn`、`Channel.send`、`try_send` 的实参，以及传给 `spawn` 的 lambda 所捕获的值，**总是逃逸**。编译器绝不自动 free 它们。
 - 显式 `free(x)` 一个别的 task 仍能看到的对象是 use-after-free，正如今天单 task 内有别名时一样。并发不创造新种类的 bug，但使其更容易触发。写进文档，并在 debug 构建中给已释放块下毒，使这类读取快速失败。

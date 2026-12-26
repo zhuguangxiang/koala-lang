@@ -3,9 +3,9 @@
 // gh-136: the runtime ABI signal of a native library is the SHA-256 of
 // libkoala.so's content, not its mtime. One record per dist, named after
 // the library it fingerprints: dist/.wombat/libkoala.so.sha256. A fake
-// toolchain prefix (copies of the running toolchain's koala, koalac and
-// libkoala.so) lets these tests move the runtime's mtime without touching
-// the real installation.
+// toolchain prefix (copies of the running toolchain's koala, koalac,
+// libkoala.so and libklir.so) lets these tests move the runtime's mtime
+// without touching the real installation.
 
 import "koala/wombat" as wb
 import "std/fs"
@@ -41,8 +41,12 @@ func _fake_prefix() str? {
         fs.copy(prefix.cat("bin").cat(name).to_str(), dst)
         fs.chmod(dst, 0o755)
     }
+
     fs.copy(prefix.cat("lib/libkoala.so").to_str(),
             fake.cat("lib/libkoala.so").to_str())
+
+    fs.copy(prefix.cat("lib/libklir.so").to_str(),
+            fake.cat("lib/libklir.so").to_str())
 
     let old_path = os.getenv("PATH")
     var new_path = fake.cat("bin").to_str()

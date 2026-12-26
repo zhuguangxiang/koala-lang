@@ -138,6 +138,8 @@ static void sccp_gvn_fixpoint(KlrModule *m)
     for (int round = 0; round < 4; round++) {
         int changed = kl_do_sccp(m);
         kl_verify(m, "sccp");
+        /* a compile-time diagnostic (SCCP) stops the fixpoint */
+        if (m->errors > 0) break;
         changed += kl_do_gvn(m);
         kl_verify(m, "gvn");
         if (!changed) break;
@@ -169,24 +171,11 @@ void kl_ssa_opt(KlrModule *m)
 
     int dump = dump_ir_enabled();
 
-    /*
-     * The pre-SSA group runs const-copy-prop first, exactly as kl_optimize
-     * does, so its compile-time diagnostics (division by zero, constant cast
-     * overflow, shift out of range, ...) fire on -O2 as they do on -O1. The
-     * pass is written for non-SSA IR: it must run before kl_do_ssa, and the
-     * post-SSA group omits it so no instruction is diagnosed twice.
-     */
-    KlrPassManager pre_pm;
-    pm_init(&pre_pm, "ssa_opt_pre_pass");
-
-    pm_add_pass(&pre_pm, &const_copy_prop_pass, dump);
-    pm_add_pass(&pre_pm, &normalize_pass, dump);
-
-    KlrPassManager post_pm;
-    pm_init(&post_pm, "ssa_opt_post_pass");
+    KlrPassManager pm;
+    pm_init(&pm, "ssa_opt_pass");
 
     // normalize_pass
-    pm_add_pass(&post_pm, &normalize_pass, dump);
+    pm_add_pass(&pm, &normalize_pass, dump);
 
     // 1. cfg_bb_opt_pass
     KlrPassManager cfg_bb_opt_pm;
@@ -196,22 +185,12 @@ void kl_ssa_opt(KlrModule *m)
     pm_add_pass(&cfg_bb_opt_pm, &cfg_remove_unused_pass, 0);
     pm_add_pass(&cfg_bb_opt_pm, &cfg_merge_block_pass, 0);
 
-    pm_add_pm_as_pass(&pre_pm, &cfg_bb_opt_pm, dump);
-    pm_add_pm_as_pass(&post_pm, &cfg_bb_opt_pm, dump);
+    pm_add_pm_as_pass(&pm, &cfg_bb_opt_pm, dump);
 
     // 2. dce_pass
-    pm_add_pass(&pre_pm, &dce_pass, dump);
-    pm_add_pass(&post_pm, &dce_pass, dump);
+    pm_add_pass(&pm, &dce_pass, dump);
 
-    run_pipeline(&pre_pm, m);
-
-    /* a compile-time diagnostic stops the pipeline before SSA construction */
-    if (m->errors > 0) {
-        pm_fini(&cfg_bb_opt_pm);
-        pm_fini(&post_pm);
-        pm_fini(&pre_pm);
-        return;
-    }
+    run_pipeline(&pm, m);
 
     kl_verify(m, "ssa-opt before ssa");
 
@@ -224,6 +203,13 @@ void kl_ssa_opt(KlrModule *m)
      */
     sccp_gvn_fixpoint(m);
 
+    /* a compile-time diagnostic (SCCP) stops the pipeline after the fixpoint */
+    if (m->errors > 0) {
+        pm_fini(&cfg_bb_opt_pm);
+        pm_fini(&pm);
+        return;
+    }
+
     kl_do_licm(m);
     kl_verify(m, "licm");
 
@@ -235,18 +221,22 @@ void kl_ssa_opt(KlrModule *m)
         kl_unroll_ssa(m);
         kl_verify(m, "unroll");
         sccp_gvn_fixpoint(m);
+        if (m->errors > 0) {
+            pm_fini(&cfg_bb_opt_pm);
+            pm_fini(&pm);
+            return;
+        }
         if (dump_ssa_enabled()) dump_unroll_ir(m);
     }
 
     kl_exit_ssa(m);
 
-    run_pipeline(&post_pm, m);
+    run_pipeline(&pm, m);
 
     kl_verify(m, "ssa-opt exit");
 
     pm_fini(&cfg_bb_opt_pm);
-    pm_fini(&post_pm);
-    pm_fini(&pre_pm);
+    pm_fini(&pm);
 }
 
 #ifdef __cplusplus

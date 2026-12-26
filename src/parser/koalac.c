@@ -745,6 +745,11 @@ int main(int argc, char *argv[])
         rc = compile(&module);
     }
 
+    /*
+     * the driver ran codegen, so it also tears the backend state down;
+     * no-op when codegen did not run (m or m->mach is NULL)
+     */
+    kl_fini_codegen(module.m);
     klr_destroy_module(module.m);
     vector_fini(&module.links);
 

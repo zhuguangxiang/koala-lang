@@ -364,7 +364,7 @@ KLR（带类型的 SSA）
 | 逃逸分析与自动 free | 没有逃逸的临时 Tensor 由编译器插入 `tensor_free`（运行时会检查 `SHARED`） | V2 |
 | 原地化改写 | 满足 §4.3 的条件时，把 `y = a op b` 改写为 `a.op_(b)` | V2 |
 | 常量 Tensor | 常量折叠后写入 klc 常量池，运行时使用 perm storage | V2 |
-| 新增文件 | `src/parser/opt/tensor_l1.c`，不改动已有的 pass | — |
+| 新增文件 | `src/klr/opt/tensor_l1.c`，不改动已有的 pass | — |
 
 ### 9.3 抓图：编译期静态提取
 
@@ -663,7 +663,7 @@ for _ in range(2000) {
   - `backend/isel.c`、`lower_operands.c`、`klr/printer.c`；
   - klc 的读写（`write_klc.c`/`read_klc.c`）支持常量 Tensor。
 - VM/JIT：`include/runtime/vm_ops.h`、`src/jit/jit.c`；同步更新 `src/jit/DESIGN.md` 的 opcode 核对表。
-- 逃逸分析：新增 `src/parser/opt/tensor_l1.c`，在 pass 管理器（`opt/pass.c`）中注册，默认开启，可用 `--no-tensor-l1` 关闭。
+- 逃逸分析：新增 `src/klr/opt/tensor_l1.c`，在 pass 管理器（`opt/pass.c`）中注册，默认开启，可用 `--no-tensor-l1` 关闭。
 
 **步骤**：
 

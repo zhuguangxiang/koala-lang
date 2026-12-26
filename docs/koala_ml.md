@@ -1005,7 +1005,7 @@ assert isclose(w, 2.0) && isclose(b, 1.0)
 
 #### T3 — 逐元素融合（内置的最大收益，单独立项）
 
-- 新增优化 pass（如 `src/parser/opt/tensor_fuse.c`）：
+- 新增优化 pass（如 `src/klr/opt/tensor_fuse.c`）：
   - `x * w + b - y` 合并为一个循环，不产生 3 个中间 Tensor；
   - `(err * x).mean()` 融合为"逐元素 + 归约"一次遍历，不产生临时数组。
 - **安全前提**：只融合中间结果**无逃逸、无别名、未被原地修改**的纯表达式；
@@ -1020,7 +1020,7 @@ assert isclose(w, 2.0) && isclose(b, 1.0)
 | 库 | `libs/std/builtin/tensor.kl`（新建）+ 包内 `test/` 新增 ut |
 | 运行时 | `src/objects/tensorobj.c`、`include/runtime/tensorobj.h`（新建）；`src/modules/builtin.c`；`src/CMakeLists.txt` |
 | 类型系统 | `include/parser/typespec.h`；`src/parser/parser_expr.c`（`parse_binary`） |
-| IR / 后端 | `include/common/opcode_list.h`；`src/parser/irgen.c`；`src/parser/backend/isel.c`、`lower_operands.c`；`src/parser/klr/printer.c`；klc 读写 |
+| IR / 后端 | `include/common/opcode_list.h`；`src/parser/irgen.c`；`src/parser/backend/isel.c`、`lower_operands.c`；`src/klr/printer.c`；klc 读写 |
 | VM / JIT | `include/runtime/vm_ops.h`；`src/jit/jit.c`；`src/jit/DESIGN.md`（核对表） |
 | 基准 | `bench/` 新增 Tensor 项 |
 | 文档 | 本文档；后续 `docs/koala_tensor_api.md` |

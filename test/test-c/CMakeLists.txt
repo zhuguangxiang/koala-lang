@@ -155,6 +155,10 @@ set_tests_properties(c_proc_asan PROPERTIES
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_proc_asan)
 
 add_executable(test_inline_cost test_inline_cost.c)
-target_link_libraries(test_inline_cost parser)
+# inline_cost lives in libklir.so; the test only exercises the cost model,
+# so klir's parser-side references (typespec/symbol, used by other passes)
+# are never called here and may stay unresolved at link time.
+target_link_libraries(test_inline_cost klir)
+target_link_options(test_inline_cost PRIVATE "-Wl,--allow-shlib-undefined")
 add_test(NAME c_inline_cost COMMAND test_inline_cost)
 set_property(GLOBAL APPEND PROPERTY KOALA_C_TEST_TARGETS test_inline_cost)

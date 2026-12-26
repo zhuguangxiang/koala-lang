@@ -1,7 +1,7 @@
 // RUN: koalac %s --ssa --dump=ssa | filecheck %s
 
 // An expression recomputed in a block dominated by the first one is replaced
-// by the first one: the mul of the then-block is gone, its use reads %0.
+// by the first one: the mul of the then-block is gone, %y is a copy of %0.
 func test_dom_merge(a int, b int) int {
     let x = a * b
     if a > 0 {
@@ -11,22 +11,10 @@ func test_dom_merge(a int, b int) int {
     return x
 }
 
-// The redundancy is still present right after SSA construction: removing it
-// is GVN's job, not the pre-SSA const-copy-prop's.
-// CHECK-LABEL: --- IR Dump After ssa [@test_dom_merge] ---
-// CHECK: %0 = mul %a int64, %b int64
-// CHECK: %2 = mul %a int64, %b int64
-
-// Same pin for test_ne below: its second cmpne is still there after SSA.
-// (All "After ssa" dumps precede the gvn dumps, so the pin lives here.)
-// CHECK-LABEL: --- IR Dump After ssa [@test_ne] ---
-// CHECK: %0 = cmpne %a int64, %b int64
-// CHECK: %2 = cmpne %a int64, %b int64
-
 // CHECK-LABEL: --- IR Dump After gvn [@test_dom_merge] ---
 // CHECK-LABEL: func @test_dom_merge(%a int64, %b int64) int64
 // CHECK: %0 = mul %a int64, %b int64
-// CHECK: %2 = add %0 int64, 1 int64
+// CHECK: move %y int64, %0 int64
 // CHECK-NOT: mul %a int64, %b int64
 
 // The optimistic algorithm also finds the congruences carried around a loop:
@@ -49,8 +37,8 @@ func test_lockstep(n int) int {
 // CHECK: ret %j.phi.1 int64
 // CHECK-NOT: phi 0 int64, %{{[0-9]+}} int64
 
-// Comparisons are numbered like the operators: the second a != b is gone,
-// the branch reads the first one.
+// Comparisons are numbered like the operators: the second a != b is a copy of
+// the first one.
 func test_ne(a int, b int) int {
     let c = a != b
     if a > 0 {
@@ -65,11 +53,10 @@ func test_ne(a int, b int) int {
     return 0
 }
 
-// The second cmpne was still there after SSA construction (pinned above).
 // CHECK-LABEL: --- IR Dump After gvn [@test_ne] ---
 // CHECK-LABEL: func @test_ne(%a int64, %b int64) int64
 // CHECK: %0 = cmpne %a int64, %b int64
-// CHECK: branch %0 bool, label %bb{{[0-9]+}}, label %bb{{[0-9]+}}
+// CHECK: move %d bool, %0 bool
 // CHECK-NOT: cmpne %a int64, %b int64
 
 // A commutative operator: b + a is the same value as a + b.
@@ -82,7 +69,7 @@ func test_commute(a int, b int) int {
 // CHECK-LABEL: --- IR Dump After gvn [@test_commute] ---
 // CHECK-LABEL: func @test_commute(%a int64, %b int64) int64
 // CHECK: %0 = add %a int64, %b int64
-// CHECK: %1 = add %0 int64, %0 int64
+// CHECK: move %y int64, %0 int64
 // CHECK-NOT: add %b int64, %a int64
 
 // The operators on every number type are numbered, float64 here.
@@ -113,7 +100,7 @@ func test_bool(a bool, b bool) bool {
 // CHECK-LABEL: --- IR Dump After gvn [@test_bool] ---
 // CHECK-LABEL: func @test_bool(%a bool, %b bool) bool
 // CHECK: %0 = cmpeq %a bool, %b bool
-// CHECK: ret %0 bool
+// CHECK: move %y bool, %0 bool
 // CHECK-NOT: cmpeq %a bool, %b bool
 
 // Neither add dominates the other one, so both are kept and the phi merges

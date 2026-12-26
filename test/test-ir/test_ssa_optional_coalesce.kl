@@ -1,0 +1,34 @@
+// RUN: koalac %s --ssa --dump=ssa | filecheck %s
+
+// gh-163: after de-ssa the nil check of an if-let must still read the optional
+// value, not the unwrapped class local; coalescing keeps the unwrap move (the
+// same one -O1 emits for the binding) and adds no extra moves.
+
+class Spec {
+    var p int? = nil
+    var k = 1
+    pub func protocol() int? { return self.p }
+    pub func kind() int { return self.k }
+}
+
+func dial(s Spec) int {
+    var sock_type = 100
+    if s.kind() == 2 { sock_type = 200 }
+    var proto = 0
+    if let p = s.protocol() { proto = p }
+    return proto + sock_type
+}
+
+// CHECK-LABEL: --- IR Dump After de-ssa [@dial] ---
+// CHECK-NOT: move
+// CHECK: move %lc.sock_type.phi.{{[0-9]+}} int64, 100 int64
+// CHECK-NOT: move
+// CHECK: move %lc.sock_type.phi.{{[0-9]+}} int64, 200 int64
+// CHECK-NOT: move
+// the unwrap move stays, and the nil check reads its optional source
+// CHECK: move %lc.proto.phi.{{[0-9]+}} int64, [[VAL:%[0-9]+]] int64?
+// CHECK-NEXT: %{{[0-9]+}} = cmpne [[VAL]] int64?, nil
+// CHECK-NOT: move
+// CHECK: move %lc.proto.phi.{{[0-9]+}} int64, 0 int64
+// CHECK-NOT: move
+// CHECK: ret

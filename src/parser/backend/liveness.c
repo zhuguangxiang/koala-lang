@@ -23,6 +23,7 @@
 
 #include "liveness.h"
 #include "log.h"
+#include "mm.h"
 
 #ifdef __cplusplus
 extern "C" {

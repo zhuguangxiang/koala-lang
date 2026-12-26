@@ -25,11 +25,11 @@
 
 #include <stdint.h>
 #include "cmd.h"
-#include "fold.h"
 #include "log.h"
 #include "mm.h"
 #include "opt.h"
 #include "queue.h"
+#include "sccp_fold.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -185,6 +185,15 @@ static LatticeValue fold_binary(SCCPContext *ctx, KlrInsn *insn, LatticeValue lv
     return out ? lv_const(out) : lv_bottom();
 }
 
+/*
+ * A class literal used as a value: an immutable type-object singleton, compared
+ * by identity (irgen resolves every reference of a class to the same pointer).
+ */
+static int is_class_symbol(KlrValue *val)
+{
+    return val->kind == KLR_VALUE_KLASS || val->kind == KLR_VALUE_EXT_KLASS;
+}
+
 static LatticeValue eval_insn(SCCPContext *ctx, KlrInsn *insn)
 {
     /* ---- Phi: meet of operands from executable predecessors ---- */
@@ -211,9 +220,41 @@ static LatticeValue eval_insn(SCCPContext *ctx, KlrInsn *insn)
     if (insn->code >= OP_BINARY_ADD && insn->code <= OP_BINARY_GE) {
         KlrValue *lhs_val = insn_oper_value(insn, 0);
         KlrValue *rhs_val = insn_oper_value(insn, 1);
+
+        /* class symbols compare by identity: T == T is true, T1 == T2 is false */
+        if ((insn->code == OP_BINARY_EQ || insn->code == OP_BINARY_NE) &&
+            is_class_symbol(lhs_val) && is_class_symbol(rhs_val)) {
+            int eq = lhs_val == rhs_val;
+            if (insn->code == OP_BINARY_NE) eq = !eq;
+            return lv_const(klr_const_bool(eq, ctx->fn->module));
+        }
+
         LatticeValue lhs = get_lattice(ctx, lhs_val);
         LatticeValue rhs = get_lattice(ctx, rhs_val);
         return fold_binary(ctx, insn, lhs, rhs);
+    }
+
+    /* ---- Logical and/or: short-circuit on a constant operand ---- */
+    if (insn->code == OP_LAND || insn->code == OP_LOR) {
+        LatticeValue lhs = get_lattice(ctx, insn_oper_value(insn, 0));
+        LatticeValue rhs = get_lattice(ctx, insn_oper_value(insn, 1));
+        int is_and = insn->code == OP_LAND;
+
+        /* AND: false absorbs, true is identity; OR: true absorbs, false is identity */
+        if (lhs.kind == LATTICE_CONST) {
+            KlrConst *lc = (KlrConst *)lhs.val;
+            ASSERT(lc->which == CONST_BOOL);
+            if (lc->bval == is_and) return rhs;
+            return lv_const(klr_const_bool(!is_and, ctx->fn->module));
+        }
+        if (rhs.kind == LATTICE_CONST) {
+            KlrConst *rc = (KlrConst *)rhs.val;
+            ASSERT(rc->which == CONST_BOOL);
+            if (rc->bval == is_and) return lhs;
+            return lv_const(klr_const_bool(!is_and, ctx->fn->module));
+        }
+        if (lhs.kind == LATTICE_BOTTOM || rhs.kind == LATTICE_BOTTOM) return lv_bottom();
+        return lv_top();
     }
 
     /* ---- Local declaration: does not produce a value ---- */
@@ -266,6 +307,30 @@ static LatticeValue eval_insn(SCCPContext *ctx, KlrInsn *insn)
 
         KlrValue *out = klr_fold_seq_get((KlrConst *)obj.val, (KlrConst *)idx.val);
         if (out) return lv_const(out);
+        return lv_bottom();
+    }
+
+    /* ---- Range field read: a constant range's start / end / step folds ---- */
+    if (insn->code == OP_GET_FIELD) {
+        LatticeValue obj = get_lattice(ctx, insn_oper_value(insn, 0));
+        if (obj.kind != LATTICE_CONST) {
+            if (obj.kind == LATTICE_BOTTOM) return lv_bottom();
+            return lv_top();
+        }
+        KlrValue *fld = insn_oper_value(insn, 1);
+        KlrValue *out = klr_fold_range_field((KlrConst *)obj.val, fld->name);
+        if (out) return lv_const(out);
+        return lv_bottom();
+    }
+
+    /* ---- Immutable global read: a recorded constant folds ---- */
+    if (insn->code == OP_GLOBAL_GET) {
+        KlrValue *gvar = insn_oper_value(insn, 0);
+        if (gvar->kind != KLR_VALUE_GLOBAL) return lv_bottom();
+        KlrGlobal *global = (KlrGlobal *)gvar;
+        if (!global->mutable && global->kval && type_allowed_to_prop(global->kval->ts)) {
+            return lv_const((KlrValue *)global->kval);
+        }
         return lv_bottom();
     }
 
@@ -380,6 +445,20 @@ static void evaluate_terminator(SCCPContext *ctx, KlrInsn *insn)
     }
 }
 
+/* record the constant of an immutable global set, for later global_get folds */
+static void record_global_set(SCCPContext *ctx, KlrInsn *insn)
+{
+    KlrValue *gvar = insn_oper_value(insn, 0);
+    if (gvar->kind != KLR_VALUE_GLOBAL) return;
+    KlrGlobal *global = (KlrGlobal *)gvar;
+    if (global->mutable) return;
+
+    LatticeValue src = get_lattice(ctx, insn_oper_value(insn, 1));
+    if (src.kind != LATTICE_CONST) return;
+    KlrConst *c = (KlrConst *)src.val;
+    if (type_allowed_to_prop(c->ts)) global->kval = c;
+}
+
 /* first reach: evaluate everything in the block */
 static void process_all_insns(SCCPContext *ctx, KlrBasicBlock *bb)
 {
@@ -414,6 +493,12 @@ static void process_all_insns(SCCPContext *ctx, KlrBasicBlock *bb)
             if (set_lattice(ctx, (KlrValue *)target, src_lv)) {
                 push_use_to_eval_wklist(ctx, (KlrValue *)target);
             }
+            continue;
+        }
+
+        /* Special case: an immutable global set records its constant */
+        if (insn->code == OP_GLOBAL_SET) {
+            record_global_set(ctx, insn);
             continue;
         }
 
@@ -512,6 +597,12 @@ static void process_ssa_value(SCCPContext *ctx, KlrValue *val)
         return;
     }
 
+    /* Special case: an immutable global set records its constant */
+    if (insn->code == OP_GLOBAL_SET) {
+        record_global_set(ctx, insn);
+        return;
+    }
+
     /* Re-evaluate instruction */
     LatticeValue new_lv = eval_insn(ctx, insn);
     if (set_lattice(ctx, val, new_lv)) {
@@ -550,6 +641,65 @@ static void sccp_analyze(SCCPContext *ctx)
     }
 }
 
+/* the constant operand of an instruction, or NULL when it is not constant */
+static KlrConst *operand_const(SCCPContext *ctx, KlrInsn *insn, int i)
+{
+    if (i >= insn->num_opers) return NULL;
+    KlrValue *val = insn_oper_value(insn, i);
+    if (!val) return NULL;
+    LatticeValue lv = get_lattice(ctx, val);
+    if (lv.kind == LATTICE_CONST && klr_is_const(lv.val)) return (KlrConst *)lv.val;
+    return NULL;
+}
+
+/*
+ * Report compile-time diagnostics on the final constants of reachable blocks,
+ * after the analysis fixed point and before the rewrite. Only reachable blocks
+ * are walked (an unreachable block is dead code, its constants never run), PHIs
+ * are skipped, and inlined instructions are exempt inside klr_sccp_diagnose.
+ */
+static void sccp_diagnose(SCCPContext *ctx)
+{
+    KlrFunc *fn = ctx->fn;
+    KlrBasicBlock *bb;
+    basic_block_foreach(bb, fn) {
+        if (!bb->visited) continue;
+        KlrInsn *insn;
+        insn_foreach(insn, bb) {
+            if (klr_is_phi((KlrValue *)insn)) continue;
+            KlrConst *lhs = operand_const(ctx, insn, 0);
+            KlrConst *rhs = operand_const(ctx, insn, 1);
+            klr_sccp_diagnose(insn, lhs, rhs, fn->module);
+        }
+    }
+}
+
+/* 'x!' with 'x' a nil: keep the cast so isel lowers it to nil_check (runtime panic) */
+static int is_nil_unwrap_use(KlrInsn *insn, KlrValue *val)
+{
+    if (insn->code != OP_IR_CAST || !klr_is_const_none(val) || type_is_optional(insn->ts)) {
+        return 0;
+    }
+    return 1;
+}
+
+/* replace_all_uses_with, but a nil is not propagated into the unwrapping cast */
+static int replace_uses_except_nil_unwrap(KlrValue *val, KlrValue *def)
+{
+    if (!klr_is_const_none(val)) return replace_all_uses_with(val, def);
+
+    int changed = 0;
+    KlrUse *use, *next;
+    use_foreach_safe(use, next, def) {
+        KlrInsn *insn = use->insn;
+        if (insn->code == OP_MOVE && use->oper == &insn->opers[0]) continue;
+        if (is_nil_unwrap_use(insn, val)) continue;
+        set_operand(use->oper, insn, val);
+        changed = 1;
+    }
+    return changed;
+}
+
 /*
  * Replace constants via RAUW
  *
@@ -577,8 +727,11 @@ static void replace_constants(SCCPContext *ctx, KlrFunc *fn)
             log_info("[sccp-rewrite] replace const:");
             log_insn(insn);
 
-            /* RAUW: replace all uses of this insn with the constant */
-            replace_all_uses_with(lv.val, (KlrValue *)insn);
+            /*
+             * RAUW: replace all uses of this insn with the constant, but a nil
+             * stays out of an unwrapping cast (isel lowers it to nil_check)
+             */
+            replace_uses_except_nil_unwrap(lv.val, (KlrValue *)insn);
         }
     }
 }
@@ -873,6 +1026,74 @@ static int simplify_single_pred_phi(KlrFunc *fn)
     return changed;
 }
 
+/*
+ * The comparison with the inverted result, or 0 when it has none: `!(a < b)` is
+ * not `a >= b` for floats, both are false when a or b is NaN; `==` and `!=` are
+ * inverses for any type.
+ */
+static OpCode invert_cmp(KlrInsn *cmp)
+{
+    if (cmp->num_opers != 2) return 0;
+    int is_float = type_is_float(insn_oper_ts(cmp, 0)) || type_is_float(insn_oper_ts(cmp, 1));
+    switch (cmp->code) {
+        case OP_BINARY_EQ:
+            return OP_BINARY_NE;
+        case OP_BINARY_NE:
+            return OP_BINARY_EQ;
+        case OP_BINARY_LT:
+            if (is_float) return 0;
+            return OP_BINARY_GE;
+        case OP_BINARY_LE:
+            if (is_float) return 0;
+            return OP_BINARY_GT;
+        case OP_BINARY_GT:
+            if (is_float) return 0;
+            return OP_BINARY_LE;
+        case OP_BINARY_GE:
+            if (is_float) return 0;
+            return OP_BINARY_LT;
+        default:
+            return 0;
+    }
+}
+
+/*
+ * Logical-not peepholes the lattice cannot fold:
+ *   lnot (lnot %x)   -> %x
+ *   lnot (lt %a, %b) -> ge %a, %b   (the comparison has no other use; not for floats)
+ * The constant case (lnot true -> false) is already folded by the lattice.
+ */
+static int fold_lnot(KlrFunc *fn)
+{
+    int changed = 0;
+    KlrBasicBlock *bb;
+    basic_block_foreach(bb, fn) {
+        KlrInsn *insn, *nxt;
+        insn_foreach_safe(insn, nxt, bb) {
+            if (insn->code != OP_LNOT) continue;
+            KlrValue *val = insn_oper_value(insn, 0);
+
+            /* a dead lnot must not flip its comparison (again and again) */
+            if (insn->use_count == 0 || !klr_is_insn(val)) continue;
+
+            KlrInsn *def = (KlrInsn *)val;
+            if (def->code == OP_LNOT) {
+                replace_all_uses_with(insn_oper_value(def, 0), (KlrValue *)insn);
+                changed = 1;
+                continue;
+            }
+
+            OpCode inv = invert_cmp(def);
+            if (inv && def->use_count == 1) {
+                def->code = inv;
+                replace_all_uses_with(val, (KlrValue *)insn);
+                changed = 1;
+            }
+        }
+    }
+    return changed;
+}
+
 static void sccp_rewrite(SCCPContext *ctx)
 {
     replace_constants(ctx, ctx->fn);
@@ -887,6 +1108,7 @@ static void sccp_rewrite(SCCPContext *ctx)
         changed |= klr_remove_only_jump_block(ctx->fn, NULL);
         changed |= simplify_single_pred_phi(ctx->fn);
         changed |= klr_merge_block_pass(ctx->fn, NULL);
+        changed |= fold_lnot(ctx->fn);
         changed |= klr_dce_pass(ctx->fn, NULL);
     }
 }
@@ -935,6 +1157,7 @@ int klr_sccp_pass(KlrFunc *fn)
     int size = func_size(fn);
 
     sccp_analyze(&ctx);
+    sccp_diagnose(&ctx);
     sccp_rewrite(&ctx);
 
     hashmap_fini(&ctx.lattice, NULL, NULL);

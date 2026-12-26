@@ -129,12 +129,9 @@ func unary(c bool) int {
     return -a + ~b
 }
 
-func uint_ops(c bool) uint64 {
-    // (13 >> 2) + (13 / 3) + (13 % 5) + (~13 + 14), the last wrapping to 0
-    var u = uint64(0)
-    if true {
-        u = uint64(13)
-    }
+func uint_ops(u uint64) uint64 {
+    // (13 >> 2) + (13 / 3) + (13 % 5) + (~13 + 14), the last wrapping to 0 at run
+    // time: u is not a compile-time constant, so the wrapping add is not diagnosed
     return (u >> 2) + (u / 3) + (u % 5) + (~u + uint64(14))
 }
 
@@ -147,11 +144,12 @@ func casts(c bool) int {
     return int(int32(a)) + 1
 }
 
-func wraps(c bool) int {
-    // the addition wraps, as it does at run time
+func wraps(n int) int {
+    // the addition wraps at run time: n is not a compile-time constant, so SCCP
+    // cannot fold it (a constant overflow would be a compile-time error)
     var a = 0
     if true {
-        a = 9223372036854775807
+        a = n
     }
     return a + 1
 }
@@ -176,9 +174,10 @@ func main() {
     print(fold_to_loop(5))
     print(bitwise(true))
     print(unary(true))
-    print(uint_ops(true))
+    let u13 = uint64(13)
+    print(uint_ops(u13))
     print(casts(true))
-    print(wraps(true))
+    print(wraps(9223372036854775807))
     print(float_mod(true))
 }
 

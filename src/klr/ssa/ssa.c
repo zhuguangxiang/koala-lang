@@ -434,7 +434,7 @@ static void exit_ssa_func(KlrFunc *fn, const char *kls_name)
      * non-SSA again: forward let copies so DCE erases them with their locals;
      * propagation only, SCCP's folds and the ops it left keep run-time semantics
      */
-    klr_copy_prop_pass(fn);
+    klr_ssa_copy_prop_pass(fn);
     klr_dce_pass(fn, NULL);
     klr_normalize_pass(fn, NULL);
     if (dump_ssa_enabled()) {

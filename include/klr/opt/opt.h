@@ -58,7 +58,7 @@ void kl_do_licm(KlrModule *m);
 int klr_phi_coalescing_exit_ssa_pass(KlrFunc *fn);
 
 /* de-SSA cleanup: forward let copies, no folding; returns the number of moves forwarded */
-int klr_copy_prop_pass(KlrFunc *fn);
+int klr_ssa_copy_prop_pass(KlrFunc *fn);
 
 void kl_ssa_opt(KlrModule *m);
 

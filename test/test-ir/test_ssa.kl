@@ -19,7 +19,7 @@ func test1_1(a int) int {
 // CHECK-LABEL: --- IR Dump After ssa [@test1_1] ---
 // CHECK-LABEL: func @test1_1(%a int64) int64
 // CHECK: %0 = add %a int64, 1 int64
-// CHECK: %1 = add %0 int64, 2 int64
+// CHECK: %1 = add %x int64, 2 int64
 // CHECK: ret %1 int64
 
 func test2(a int) int {
@@ -114,7 +114,7 @@ func test5(n int) int {
 // CHECK-LABEL: --- IR Dump After ssa [@test5] ---
 // CHECK-LABEL: func @test5(%n int64) int64
 
-// CHECK: %0 = cmpgt %n int64, 0 int64
+// CHECK: %0 = cmplt 0 int64, %n int64
 // CHECK: branch %0 bool, label %bb1, label %bb2
 
 // CHECK: %i.phi.0 = phi 0 int64, %1 int64
@@ -178,8 +178,10 @@ func test8(a int) int {
 // CHECK-LABEL: --- IR Dump After ssa [@test8] ---
 // CHECK-LABEL: func @test8(%a int64) int64
 // CHECK: %0 = add %a int64, 1 int64
-// CHECK: %1 = add %0 int64, 2 int64
-// CHECK: %2 = add %1 int64, %0 int64
+// CHECK: %x = local [immutable] int64
+// CHECK: move %x int64, %0 int64
+// CHECK: %1 = add %x int64, 2 int64
+// CHECK: %2 = add %1 int64, %x int64
 // CHECK: ret %2 int64
 
 func test9(a int, b int) int {

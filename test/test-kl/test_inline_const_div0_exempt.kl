@@ -1,0 +1,20 @@
+// RUN: koalac %s --opt --inline -o %t.opt.klc
+// RUN: koalac %s --ssa --inline -o %t.ssa.klc
+// RUN: koalac %s --ssa --inline --dump=ssa | filecheck %s
+//
+// gh-160 phase 2: constants exposed by inlining are folded but not diagnosed.
+// div(10, 0) inlines to 10 / 0 with KLR_INSN_FLAGS_INLINED: both pipelines
+// compile silently and the division stays in the IR, trapping at run time.
+// A direct constant 10 / 0 is a compile error (test_div_by_zero_error.kl);
+// the exemption covers inlined bodies only, matching --opt --inline.
+
+func div(a int, b int) int {
+    return a / b
+}
+
+func main() {
+    print(div(10, 0))
+}
+
+// CHECK-LABEL: --- IR Dump After de-ssa [@main] ---
+// CHECK: %0 = div 10 int64, 0 int64

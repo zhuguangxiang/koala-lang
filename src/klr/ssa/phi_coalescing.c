@@ -180,6 +180,21 @@ static bool _const_interferes(KlrCoalesceContext *ctx, KlrValue *c, KlrValue *v)
 }
 
 /*
+ * A 'T?' value and a 'T' value may share one class local (a single TValue
+ * holds both), but a use must keep reading a value whose declared type
+ * matches what the use expects: isel lowers 'cmpne v, nil' by that type,
+ * and an unwrapped 'T' local would turn the nil check into a plain int
+ * compare that never sees nil (gh-163). Such uses keep the original SSA
+ * value, whose register is live there anyway, so no extra move is needed.
+ */
+static bool _optional_mismatch(TypeSpec *a, TypeSpec *b)
+{
+    if (!a || !b) return false;
+    if (type_is_optional(a) == type_is_optional(b)) return false;
+    return true;
+}
+
+/*
  * Do two SSA values interfere (cannot share one local)? On SSA, two values can
  * only be live together if one is still live at the other's definition, and that
  * one's definition dominates the other's (Boissinot et al.). So order the two
@@ -1137,6 +1152,13 @@ static void klr_coalesce_rewrite(KlrFunc *fn, KlrCoalesceContext *ctx)
                     KlrValue *src = insn_oper_value(insn, 1);
                     if (src == val && dst == lc) continue;
                 }
+
+                /*
+                 * a use whose optional-ness differs from the class local keeps
+                 * reading the original value, see _optional_mismatch (gh-163)
+                 */
+                if (_optional_mismatch(val->ts, lc->ts)) continue;
+
                 set_operand(use->oper, use->insn, lc);
             }
         }

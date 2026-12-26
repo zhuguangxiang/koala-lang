@@ -1043,7 +1043,7 @@ static void isel_lower_cast(KlrInsn *insn)
 
     /*
      * SSA renaming may feed a function/class symbol into the unwrap cast a
-     * shadow-var load emitted: const_copy_prop keeps nil-unwrap casts intact
+     * shadow-var load emitted: SCCP keeps nil-unwrap casts intact
      * (replace_uses_except_nil_unwrap), so the cast survives into SSA where
      * renaming can replace its operand with the symbol itself. The symbol is
      * never nil, so the cast only materializes it (same type) or boxes it into

@@ -362,7 +362,8 @@ func test_cast_kept(c bool) int {
     if true {
         a = 300
     }
-    // 300 is out of the range of an int8: the cast stays, trapping or wrapping at run time
+    // 300 is out of the range of an int8: a constant cast overflow is a
+    // compile-time error, the cast is not folded and stays in the IR
     return int(int8(a))
 }
 
@@ -370,26 +371,25 @@ func test_cast_kept(c bool) int {
 // CHECK-LABEL: func @test_cast_kept(%c bool) int64
 // CHECK: = cast 300 int64 to int8
 
-func test_wrap(c bool) int {
-    var a = 0
-    if true {
-        a = 9223372036854775807
-    }
-    // as at run time, the addition wraps
+func test_wrap(n int) int {
+    // a constant integer overflow is a compile-time error: the addition is not
+    // folded and stays in the IR (the run time would wrap it)
+    let a = 9223372036854775807
     return a + 1
 }
 
 // CHECK-LABEL: --- IR Dump After sccp [@test_wrap] ---
-// CHECK-LABEL: func @test_wrap(%c bool) int64
-// CHECK: ret -9223372036854775808 int64
+// CHECK-LABEL: func @test_wrap(%n int64) int64
+// CHECK: %0 = add 9223372036854775807 int64, 1 int64
+// CHECK: ret %0 int64
 
 func test_kept(n int) int {
     var z = 1
     if false {
         z = 2
     }
-    // a division or modulo by zero and a shift count out of 0..63 fail at run
-    // time: the operations stay, on constant operands
+    // a constant zero divisor and a shift count out of 0..63 are compile-time
+    // errors: the operations are not folded and stay, on constant operands
     return n / (z - 1) + n % (z - 1) + (n << (z + 100))
 }
 

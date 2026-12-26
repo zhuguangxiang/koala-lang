@@ -15,6 +15,40 @@ run_bison(
     ${PROJECT_BINARY_DIR}/src/parser/koala_yacc.c
     ${PROJECT_BINARY_DIR}/include/parser/koala_yacc.h)
 
+set(KLR_SOURCES
+    klr/opcode.c
+    klr/ir.c
+    klr/specialize.c
+    klr/insn.c
+    klr/printer.c
+    klr/domtree.c
+    klr/looptree.c
+    klr/verify.c
+    # traditional (-O1) passes and the passes shared by both pipelines
+    klr/opt/const_copy_prop.c
+    klr/opt/dce.c
+    klr/opt/cfg_bb_opt.c
+    klr/opt/normalize.c
+    klr/opt/lvn.c
+    klr/opt/unroll.c
+    klr/opt/inline.c
+    klr/opt/inline_cost.c
+    klr/opt/opt.c
+    klr/opt/pass.c
+    # SSA (-O2) only
+    klr/ssa/ssa.c
+    klr/ssa/sccp.c
+    klr/ssa/sccp_fold.c
+    klr/ssa/gvn.c
+    klr/ssa/licm.c
+    klr/ssa/unroll_ssa.c
+    klr/ssa/phi_coalescing.c
+    klr/ssa/ssa_copy_prop.c
+    )
+
+add_library(klir SHARED ${KLR_SOURCES})
+target_link_libraries(klir koala_common m)
+
 set(PARSER_SRC
     ${PROJECT_BINARY_DIR}/src/parser/koala_yacc.c
     ${PROJECT_BINARY_DIR}/src/parser/koala_lex.c
@@ -27,47 +61,24 @@ set(PARSER_SRC
     parser/write_klc.c
     parser/read_klc.c
     parser/irgen.c
-    parser/klr/opcode.c
-    parser/klr/ir.c
-    parser/klr/specialize.c
-    parser/klr/insn.c
-    parser/klr/printer.c
-    parser/klr/ssa.c
-    parser/klr/domtree.c
-    parser/klr/looptree.c
-    parser/klr/verify.c
     parser/backend/isel.c
     parser/backend/liveness.c
     parser/backend/lsra.c
     parser/backend/simple_reg_alloc.c
     parser/backend/lower_operands.c
     parser/backend/cgen.c
-    parser/opt/const_copy_prop.c
-    parser/opt/copy_prop.c
-    parser/opt/dce.c
-    parser/opt/fold.c
-    parser/opt/gvn.c
-    parser/opt/licm.c
-    parser/opt/inline.c
-    parser/opt/inline_cost.c
-    parser/opt/unroll.c
-    parser/opt/unroll_ssa.c
-    parser/opt/cfg_bb_opt.c
-    parser/opt/normalize.c
-    parser/opt/lvn.c
-    parser/opt/opt.c
-    parser/opt/pass.c
-    parser/opt/phi_coalescing.c
-    parser/opt/sccp.c
     )
 
 add_library(parser STATIC ${PARSER_SRC})
-target_link_libraries(parser koala_common m)
+target_link_libraries(parser klir koala_common m)
 
 add_executable(koalac_out parser/koalac.c)
 target_link_libraries(koalac_out parser)
 set_target_properties(koalac_out PROPERTIES
     OUTPUT_NAME koalac)
+# koalac now links libklir.so; make the installed binary find it next to
+# libkoala.so without LD_LIBRARY_PATH, same as koala_out below.
+set_target_properties(koalac_out PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
 
 set(COMMON_SOURCES
     common/atom.c
@@ -183,6 +194,7 @@ set_target_properties(koala_out PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
 #     OUTPUT_NAME klc-dump)
 
 install(TARGETS koala DESTINATION koala-${KOALA_VERSION_MAIN}/lib)
+install(TARGETS klir DESTINATION koala-${KOALA_VERSION_MAIN}/lib)
 install(TARGETS koalac_out DESTINATION koala-${KOALA_VERSION_MAIN}/bin)
 install(TARGETS koala_out DESTINATION koala-${KOALA_VERSION_MAIN}/bin)
 

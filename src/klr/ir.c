@@ -5,7 +5,6 @@
 
 #include "ir.h"
 #include <string.h>
-#include "cgen.h"
 #include "domtree.h"
 #include "log.h"
 #include "mm.h"
@@ -684,9 +683,6 @@ static void klr_destroy_func(KlrFunc *fn)
 void klr_destroy_module(KlrModule *m)
 {
     if (!m) return;
-
-    /* no-op when codegen did not run (m->mach is NULL) */
-    kl_fini_codegen(m);
 
     KlrFunc *fn;
     func_foreach(fn, m) {

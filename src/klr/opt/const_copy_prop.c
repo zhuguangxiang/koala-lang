@@ -6,7 +6,6 @@
 #include <float.h>
 #include <math.h>
 #include "cmd.h"
-#include "fold.h"
 #include "ir.h"
 #include "log.h"
 
@@ -1467,12 +1466,24 @@ static int do_const_range_fold(KlrInsn *insn, KlrFunc *fn)
         return 0;
     }
 
-    KlrValue *fld = insn_oper_value(insn, 1);
-    KlrValue *elem = klr_fold_range_field((KlrConst *)obj, fld->name);
-    if (!elem) {
+    KlrConst *range = (KlrConst *)obj;
+    if (range->which != CONST_RANGE) {
         return 0;
     }
 
+    KlrValue *fld = insn_oper_value(insn, 1);
+    int idx;
+    if (!strcmp(fld->name, "start")) {
+        idx = 0;
+    } else if (!strcmp(fld->name, "end")) {
+        idx = 1;
+    } else if (!strcmp(fld->name, "step")) {
+        idx = 2;
+    } else {
+        return 0;
+    }
+
+    KlrValue *elem = vector_at(range->list, idx);
     replace_all_uses_with(elem, (KlrValue *)insn);
     log_info("fold range field access to const value.");
     insn->flags |= KLR_INSN_FLAGS_DEAD;
@@ -1501,11 +1512,18 @@ static int do_const_tuple_fold(KlrInsn *insn, KlrFunc *fn)
         return 0;
     }
 
-    KlrValue *elem = klr_fold_seq_get((KlrConst *)obj, (KlrConst *)idx);
-    if (!elem) {
+    KlrConst *tup = (KlrConst *)obj;
+    KlrConst *ic = (KlrConst *)idx;
+    if (tup->which != CONST_TUPLE || ic->which != CONST_INT) {
         return 0;
     }
 
+    int64_t i = (int64_t)ic->ival;
+    if (i < 0 || i >= tup->len) {
+        return 0;
+    }
+
+    KlrValue *elem = vector_at(tup->list, (int)i);
     replace_all_uses_with(elem, (KlrValue *)insn);
     log_info("fold const tuple item access to const value.");
     insn->flags |= KLR_INSN_FLAGS_DEAD;

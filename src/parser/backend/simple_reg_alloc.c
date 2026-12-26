@@ -6,6 +6,7 @@
 #include "cmd.h"
 #include "ir.h"
 #include "lsra.h"
+#include "mm.h"
 
 /* codegen: simple register allocation for the debug profile */
 

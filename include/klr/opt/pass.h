@@ -6,7 +6,7 @@
 #ifndef _KOALA_PASS_H_
 #define _KOALA_PASS_H_
 
-#include "parser.h"
+#include "ir.h"
 
 #ifdef __cplusplus
 extern "C" {

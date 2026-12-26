@@ -5,7 +5,7 @@
 
 /*
  * JIT trace printer. Dumps a compiled function in the same textual style as the
- * compiler's klr IR printer (see src/parser/klr/printer.c): a `func @name {`
+ * compiler's klr IR printer (see src/klr/printer.c): a `func @name {`
  * header, `%bbN:` block labels, 8-space indented instructions and `;;` notes.
  *
  * The "IR" here is the VM bytecode being lowered. Each bytecode op prints one
@@ -15,7 +15,7 @@
  * (see disasm.c), aligned under the op. Branch targets are mapped back to %bbN.
  *
  * Opcode name/format tables are generated locally from opcode_list.h via the
- * X-macro, exactly like src/parser/klr/opcode.c, so the runtime does NOT need to
+ * X-macro, exactly like src/klr/opcode.c, so the runtime does NOT need to
  * link the compiler's parser library (which owns __op_names/__op_formats).
  */
 
@@ -219,8 +219,7 @@ static void print_native_range(FILE *fp, const uint8_t *code, size_t from, size_
 }
 
 void jit_print_code(const char *name, const uint32_t *insns, int n, const size_t *pc_map,
-                    const uint8_t *code, size_t code_len, size_t err_off, size_t osr_off,
-                    FILE *fp)
+                    const uint8_t *code, size_t code_len, size_t err_off, size_t osr_off, FILE *fp)
 {
     if (!name) name = "?";
     if (n <= 0) return;

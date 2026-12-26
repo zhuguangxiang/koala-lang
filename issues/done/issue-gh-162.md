@@ -82,6 +82,6 @@ $ koalac f.kl         → 静默通过（enable_genir 未开启，不跑 irgen�
 <details>
 <summary><b>🔗 关联</b></summary>
 
-- [gh-160](../issue-gh-160.md)：一期折叠对照测试（`range(10).end` 一项）暴露本缺陷；本单修复后该对照测试方可落地。
+- [gh-160](issue-gh-160.md)：一期折叠对照测试（`range(10).end` 一项）暴露本缺陷；本单修复后该对照测试方可落地。
 
 </details>

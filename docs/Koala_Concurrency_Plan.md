@@ -939,7 +939,7 @@ the previous collection, with a minimum (e.g. 4 MB). Make it configurable (`KOAL
 ### 8.5 Explicit `free` and escape analysis
 
 Stackful coroutines don't transform function bodies, so `free`, compiler-inserted `free` and
-`noesc` keep working as before. New rules for the escape analysis in `src/parser/opt/`:
+`noesc` keep working as before. New rules for the escape analysis in `src/klr/opt/`:
 
 - Arguments to `co.spawn`, `Group.spawn`, `Channel.send`, `try_send`, and values captured by a
   lambda passed to `spawn`, **always escape**. The compiler never auto-frees them.

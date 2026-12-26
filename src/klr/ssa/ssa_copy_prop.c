@@ -119,7 +119,7 @@ static int propagate_let_move(KlrInsn *insn)
 }
 
 /* returns the number of let moves forwarded */
-int klr_copy_prop_pass(KlrFunc *fn)
+int klr_ssa_copy_prop_pass(KlrFunc *fn)
 {
     int total = 0;
     int changed = 1;

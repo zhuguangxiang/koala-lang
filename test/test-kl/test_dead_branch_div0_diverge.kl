@@ -1,0 +1,18 @@
+// RUN: koalac %s --opt 2>&1 | filecheck %s --check-prefix=OPT
+// RUN: koalac %s --ssa -o %t.ssa.klc
+//
+// gh-160 phase 2, a documented -O1/-O2 divergence: const_copy_prop (-O1) walks
+// every block, including dead ones that CFG cleanup removes later, so the
+// constant 1 / 0 in an `if false` branch is a compile error. SCCP (-O2) only
+// diagnoses reachable blocks: the dead branch never runs, so -O2 compiles.
+
+func main() {
+    if false {
+        var x = 1 / 0
+        print(x)
+    }
+    print(1)
+}
+
+// OPT: test_dead_branch_div0_diverge.kl:11:17:
+// OPT-SAME: division by zero

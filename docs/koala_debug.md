@@ -299,8 +299,8 @@ opt 照开 + 不复用 RA，得到的是「**-O2 -g**」级体验：
 | 文件 | 改动 |
 | --- | --- |
 | `src/parser/backend/simple_reg_alloc.c` | 改造：fixedslot 公式、nlocals 统计、256 检查 |
-| `src/parser/irgen.c` / `src/parser/klr/insn.c` / `include/parser/ir.h` | issue 167：`klr_build_ret`/`ret_void` 返回指令，`build_return`/`emit_ir_return`/lambda 附语句 loc |
-| `src/parser/opt/const_copy_prop.c` / `src/parser/backend/isel.c` | issue 168：debug 剖面保留命名局部（不转发 let 使用、不钉调用槽） |
+| `src/parser/irgen.c` / `src/klr/insn.c` / `include/klr/ir.h` | issue 167：`klr_build_ret`/`ret_void` 返回指令，`build_return`/`emit_ir_return`/lambda 附语句 loc |
+| `src/klr/opt/const_copy_prop.c` / `src/parser/backend/isel.c` | issue 168：debug 剖面保留命名局部（不转发 let 使用、不钉调用槽） |
 | `src/parser/koalac.c` | 新选项 `-g`（调试信息，隐含 simple RA，不暴露 `--simple-ra`）；接入管线（替代 `kl_do_lsra`） |
 | `include/parser/cmd.h` | `CompileOptions` 加 `enable_simple_ra`/`enable_debug_info` |
 | `include/args.h` + `src/runtime/args.c` | koala 新选项 `--debug` |
