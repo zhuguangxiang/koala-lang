@@ -224,3 +224,6 @@
 ## gh-163. -O2 de-ssa 重命名把 optional 使用点改写为非 optional local，判 nil 失效
 
 - [x] 已修复并验证（2026-12-26）：`phi_coalescing.c` PHASE B 新增 `_optional_mismatch` 守卫，`T?`/`T` 不匹配的使用点保留读原 SSA 值（合并/干涉/A1A2 move 均不动，move 数 4→4 不增）；新增 `test_ssa_optional_parity.kl`（-O1/-O2 × JIT/无 JIT 四 RUN）+ `test_ssa_optional_coalesce.kl`（de-ssa 后 cmpne 保持 `T?`）；4 复现 -O1/-O2 一致；-O1 默认全量 lit debug/asan 756 过/1 败（存量 readline dist）/1 不支持；-O2 库级 111/118（JIT≡无 JIT，修复前 72/118），五类 optional 现象全消除；余 7 败为存量无关问题（readline 6 段错误 -O1 同样、shlex test_lexer 1 -O1/-O2 同样）；3 个 -O2 isel 断言经守卫开关对照证明为存量缺口另立 gh-164；更正 UNWRAPPED 非死标记（insn_oper_ts 读取） → [详情](done/issue-gh-163.md)
+## gh-165. readline.input 交互 PTY 下崩溃：JIT 段错误 / 解释器 to_obj 断言（tag>65）
+
+- [x] 已定位并关闭（2026-12-26）：gdb 现场确认旧 `readline.klc` 的 `Editor$_edit` `OP_GET_FIELD` 读未初始化寄存器（regs[2] tag=0），非 PTY 亦稳定复现；干净重建工具链重新生成 dist 后源码零改动全绿（readline 229 测试 × 2 轮、三配置 lit PTY、用户独立全量）——根因为重构期间中间态增量编译的陈旧 dist 字节码，非源码缺陷，无需代码修复；wombat `same_toolchain` 仅比版本号是坏 klc 留存的机制（同类现象可 `wombat build --force`） → [详情](done/issue-gh-165.md)

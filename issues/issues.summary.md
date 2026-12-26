@@ -560,7 +560,3 @@
 ## gh-164. -O2 下 isel 断言：双常量二元未折叠 / trait 恒等 cast 未消除
 
 - [ ] 已立单待修（2026-12-26：`test_number_move_no_prop`/`test_number_narrow_values` 触发 isel.c:395 `ASSERT(INLINED)`（双常量二元未折叠），`test_class_to_trait` 触发 isel.c:1181（`cast Animal to Animal` 恒等 cast 未消除）；-O1 正常；gh-163 守卫开关对照实验证明为 -O2 既有缺口、与 de-ssa optional 修复无关） → [详情](issue-gh-164.md)
-
-## gh-165. readline.input 交互 PTY 下崩溃：JIT 段错误 / 解释器 to_obj 断言（tag>65）
-
-- [ ] 已立单待修（2026-12-26：`test_readline_exit_seq.kl` 在 PTY 下 `readline.input` 崩溃，默认 JIT SIGSEGV（`kl_call_code` eval.c:399 进 JIT 码）、`--no-jit` 触发 object.h:316 `to_obj` 断言 `tag>65`（原始值被当对象/接口）；最小 PTY print 正常，专属 editor.kl `_edit` 交互路径；走默认 -O1，与 gh-160 二期 SSA 改动无关，PTY 计时敏感曾偶发通过） → [详情](issue-gh-165.md)
