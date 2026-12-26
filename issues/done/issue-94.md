@@ -1,8 +1,8 @@
-# phi coalescing 把常量当空区间，导致两个循环的累加器被合并到同一个 local
+# 94. phi coalescing 把常量当空区间，导致两个循环的累加器被合并到同一个 local
 
-← 返回 [问题列表](issues.summary.md)
+← 返回 [问题列表](../issues.summary.md)
 
-- [ ] 未修复 —— **只在 `--ssa` 下出现**；默认 VM 路径全部正确
+- [x] 已修复并验证（2026-12-26）：常量按 phi copy 落点计算真实区间 `[min-1, max)`，共享常量不再错误桥接两个活跃范围交错的 phi；新增 `test/test-run/test_phi_const_coalesce.kl`（6 场景双 RUN），debug/asan 全量回归双绿
 
 > 来源：`docs/Koala_TODO.md` §92（2026-11-12，待修）
 >
@@ -42,7 +42,7 @@ func main() {
 | 只改第二个初值 | `0` | `7` | 2 | `0 10` | 错，**只有第一个初值起作用** |
 | 只改第一个初值 | `5` | `0` | 2 | `8 3` | 对 |
 | 两个都非 0 | `5` | `7` | 2 | `8 10` | 对 |
-| 同一个累加器贯穿两个循环 | `0` | — | 2 | `3 9` | 对 |
+| 同一个累加器贯穿两个循环 | `0` | — | 2 | `3 6` | 对（原记录 `3 9` 为笔误，3+0+1+2=6） |
 | 两个循环共用一个累加器、末尾才 print | `0` | — | 2 | `6` | 对 |
 | 换成两个 `while` 手写循环 | `0` | `0` | 2 | `3 3` | 对 |
 | 三个循环三个累加器（list 字面量） | `0` | `0` | 3 | `3 3 3` | 对，块布局变了 |
@@ -102,7 +102,7 @@ SSA 层本身是**对的**（`%a.phi.0` 与 `%b.phi.0` 是两个不同的 phi，
 ### 修复方案
 
 <details>
-<summary><b>🧠 根因推断（证据充分，未施工验证）</b></summary>
+<summary><b>🧠 根因推断（已施工验证）</b></summary>
 
 - `src/parser/opt/phi_coalescing.c:108` 的 `_build_interval()` 给常量 `start = 0`，`:77` 的 `_build_interval_end()` 对常量直接 `return 0` —— 常量的活跃区间是**空区间 `[0, 0)`**。
 - `:181` 的 `_intervals_overlap()` 是 `a->start < b->end && b->start < a->end`。代入常量（`start == end == 0`）恒为 false，**常量与任何区间都不干涉**。
@@ -113,19 +113,29 @@ SSA 层本身是**对的**（`%a.phi.0` 与 `%b.phi.0` 是两个不同的 phi，
 </details>
 
 <details>
-<summary><b>🛠 方向（未定，二选一）</b></summary>
+<summary><b>🛠 方向（已定：方向一）</b></summary>
 
-- 给常量算出真实区间（延伸到每个 phi copy 的落点，即 `pred->last_pos`）；
-- **干脆不让常量参与 coalescing** —— 常量的 phi copy 本来就该是一条立即数 `move`，不需要和 phi 共享槽位。**后者改动面更小。**
+- **方向一（采用）**：给常量算出真实区间（延伸到每个 phi copy 的落点，即 `pred->last_pos`）；
+- 方向二（否决）：不让常量参与 coalescing —— 实测会误伤合法合并：`test-ir/test_ssa_parallel_copy.kl` 的 `swap` 里，同一变量的两个 phi（`a.phi.0`/`a.phi.1`）正是经由共享常量 `1` 桥接合并的；一刀切跳过常量后变成跨变量交叉 class，critical edge 多拆一个块、多一组 copy，该测试 CHECK 失配（语义仍正确但代码质量劣化）。
 
 </details>
 
 <details>
-<summary><b>📌 现状与规避</b></summary>
+<summary><b>✅ 修复记录（2026-12-26）</b></summary>
 
-- 全量 **497/497 通过**，现有用例没有覆盖到这个形状。
-- `test/test-run/test_kw_range.kl` 因此**每个函数只放一个 range 循环**，文件头注释记了原因。这是**规避，不是修复**；本节修好后可以把那些循环合回一个函数。
-- 修好后应新增正向用例，至少覆盖上面矩阵里「错」的三档 + 崩溃那一档，两条 RUN（默认 + `--ssa`）。
+- `src/parser/opt/phi_coalescing.c` 新增 `_const_interval()`：常量只被 phi operand 读取（普通指令里是立即数，不读 local），区间取所有 phi 使用点 `pred->last_pos` 的 `[min-1, max)`；无 phi 使用保持空区间 `[0, 0)`。`_build_interval()` 常量分支改走该函数。
+- 效果：issue-94 里常量 `0` 的区间横跨 `bb0` 出口到第一个循环出口，与 `a.phi` 的活跃范围重叠，`b.phi` 经由 `0` 的合并被 `_check_interference()` 拦下；`swap` 里常量 `1`/`2` 只在入口边使用、区间极短，桥接合并保留，`test_ssa_parallel_copy.kl` 原样 CHECK 通过。
+- 验证：三个错误档 + 崩溃档全部输出正确（VM/SSA 一致）；de-ssa dump 确认 `%lc.a.phi.0` 与 `%lc.b.phi.0` 独立；debug 全量 lit 752 通过/1 不支持/0 失败 + C 18/18，asan 全量 lit 752/1/0 + C 17/17（含泄漏检查）。
+- 遗留（另题，不在本单）：线性区间模型不感知 CFG、phi copy 落点不计入 incoming 活跃范围的一般性问题。
+
+</details>
+
+<details>
+<summary><b>📌 测试覆盖（已补）</b></summary>
+
+- 新增 `test/test-run/test_phi_const_coalesce.kl`：基准（0/0 双 range）、`b=7` 档、var 提前档、list+range 崩溃档、同一累加器贯穿两循环（防过度修复）、函数符号常量档，共 6 场景，两条 RUN（默认 + `--ssa`）。
+- `test/test-run/test_kw_range.kl` 保持每函数一个循环（各 kw 形态隔离仍有价值），文件头过时注释已更新为指向本单与新测试。
+- `test/test-ir/test_ssa_parallel_copy.kl` 未改动，作为「常量桥接合法合并」的守门用例原样通过。
 
 </details>
 

@@ -47,6 +47,10 @@
 
 - [x] 已修复（方案改为支持）：类方法 / trait 方法替换成员里的 `T`，泛型函数从实参所属成员推导 `T`；`T | int` 仍拒绝 → [详情](done/issue-80.md)
 
+## 94. phi coalescing 把常量当空区间，导致两个循环的累加器被合并到同一个 local
+
+- [x] 已修复并验证（2026-12-26）：常量按 phi copy 落点计算真实区间 `[min-1, max)`（`_const_interval()`），共享常量不再错误桥接活跃范围交错的两个 phi，同时保留 `swap` 类合法桥接合并；新增 `test_phi_const_coalesce.kl` 6 场景双 RUN，`test_ssa_parallel_copy.kl` 原样通过，debug/asan 全量回归双绿（lit 752/1/0，C 18/18·17/17） → [详情](done/issue-94.md)
+
 ## 125. `let-else` 与 `panic()` 作终结语句：遗留项（已结案）
 
 - [x] 已结案：`let-else` 已实现；panic 落空边决定不做、`unreachable()` 已纳入终结判定 → [详情](done/issue-125.md)

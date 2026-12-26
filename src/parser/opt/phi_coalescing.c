@@ -92,7 +92,7 @@ static inline int _is_const_like(KlrValue *val)
  */
 static int _build_interval_end(KlrValue *val)
 {
-    /* Constants have no uses — end is already set to 0 by caller */
+    /* constants are handled by _const_interval, which scans their PHI uses itself */
     if (_is_const_like(val)) return 0;
 
     int end = -1;
@@ -120,6 +120,45 @@ static int _build_interval_end(KlrValue *val)
     return end;
 }
 
+/*
+ * A constant is read only where it is a PHI operand: the de-ssa copy lands at
+ * the exit of the predecessor the operand arrives by. Its live interval spans
+ * those copy points, [min - 1, max), so it interferes with any value live in
+ * between and two PHIs cannot merge through a shared constant when their live
+ * ranges cross that span (issue-94: two loop accumulators both fed by 0).
+ * With no PHI use the interval stays empty [0, 0).
+ */
+static void _const_interval(KlrValue *val, int *start, int *end)
+{
+    int lo = -1;
+    int hi = 0;
+
+    KlrUse *use;
+    use_foreach(use, val) {
+        KlrInsn *insn = use->insn;
+        if (insn->code != OP_IR_PHI) continue;
+
+        int index = (KlrOper *)use - insn->opers;
+        int point = insn->phi_preds[index]->last_pos;
+
+        if (lo < 0 || point < lo) {
+            lo = point;
+        }
+        if (point > hi) {
+            hi = point;
+        }
+    }
+
+    if (lo < 0) {
+        *start = 0;
+        *end = 0;
+        return;
+    }
+
+    *start = lo - 1;
+    *end = hi;
+}
+
 /* Builds the initial raw boundaries for the congruence value */
 static void _build_interval(KlrCongruenceValue *val)
 {
@@ -127,14 +166,14 @@ static void _build_interval(KlrCongruenceValue *val)
 
     if (klr_is_param(v)) {
         val->start = 0;
+        val->end = _build_interval_end(v);
     } else if (_is_const_like(v)) {
-        val->start = 0; /* Constants are considered to have a start position of 0 */
+        _const_interval(v, &val->start, &val->end);
     } else {
         ASSERT(klr_is_insn(v));
         val->start = ((KlrInsn *)v)->pos;
+        val->end = _build_interval_end(v);
     }
-
-    val->end = _build_interval_end(v);
 }
 
 static KlrCongruenceMember *_find_member(KlrCoalesceContext *ctx, KlrCongruenceValue *cong_val)
@@ -460,7 +499,7 @@ static KlrCongruenceClass *_class_of(KlrCoalesceContext *ctx, KlrValue *val)
 /* The local holding `val` once the PHIs are gone, NULL if it keeps its own register */
 static KlrValue *_loc_of(KlrCoalesceContext *ctx, KlrValue *val)
 {
-    /* a constant joins whatever class (its interval is empty) but is never stored there */
+    /* a constant may join a class as a bridge but is never stored in its local */
     if (_is_const_like(val)) return NULL;
     KlrCongruenceClass *cls = _class_of(ctx, val);
     return cls ? cls->lc : NULL;

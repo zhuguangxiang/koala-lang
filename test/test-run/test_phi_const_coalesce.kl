@@ -1,0 +1,95 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ --ssa | filecheck %s
+//
+// issue-94: phi coalescing treated a constant as an empty live interval [0, 0),
+// so it never interfered with anything and every PHI fed by the same constant
+// object was merged into one congruence class (one local). Two accumulators
+// both initialized to 0 in the same function then shared a slot, and the
+// second initializer cleared the first result. Constants must not coalesce;
+// their PHI copy is an immediate move on the incoming edge.
+
+type IntFn = func() int
+
+func one() int { return 1 }
+func two() int { return 2 }
+
+// baseline: two range loops, both accumulators start at 0
+func two_range_loops() {
+    var a = 0
+    for i in range(3) { a = a + i }
+    print(a)
+    var b = 0
+    for i in range(3) { b = b + i }
+    print(b)
+}
+
+// only the first initializer matters: a = 0, b = 7 used to print 0 10
+func second_init_nonzero() {
+    var a = 0
+    for i in range(3) { a = a + i }
+    print(a)
+    var b = 7
+    for i in range(3) { b = b + i }
+    print(b)
+}
+
+// both declarations hoisted to the top: same defect, var position is irrelevant
+func hoisted_vars() {
+    var a = 0
+    var b = 0
+    for i in range(3) { a = a + i }
+    print(a)
+    for i in range(3) { b = b + i }
+    print(b)
+}
+
+// list loop then range loop: this shape used to crash cgen (UNREACHABLE)
+func list_then_range() {
+    var a = 0
+    for i in [0, 1, 2] { a = a + i }
+    print(a)
+    var b = 0
+    for i in range(3) { b = b + i }
+    print(b)
+}
+
+// one accumulator across two loops: non-constant operands must still coalesce
+func shared_accumulator() {
+    var s = 0
+    for i in range(3) { s = s + i }
+    print(s)
+    for i in range(3) { s = s + i }
+    print(s)
+}
+
+// symbol constants (function values) are const-like too: two PHIs sharing the
+// same function symbol must not share a local either
+func sym_const_loops() {
+    var f IntFn = one
+    for i in range(2) { f = two }
+    print(f())
+    var g IntFn = one
+    for i in range(2) { g = two }
+    print(g())
+}
+
+func main() {
+    two_range_loops()
+    // CHECK: 3
+    // CHECK-NEXT: 3
+    second_init_nonzero()
+    // CHECK-NEXT: 3
+    // CHECK-NEXT: 10
+    hoisted_vars()
+    // CHECK-NEXT: 3
+    // CHECK-NEXT: 3
+    list_then_range()
+    // CHECK-NEXT: 3
+    // CHECK-NEXT: 3
+    shared_accumulator()
+    // CHECK-NEXT: 3
+    // CHECK-NEXT: 6
+    sym_const_loops()
+    // CHECK-NEXT: 2
+    // CHECK-NEXT: 2
+}
