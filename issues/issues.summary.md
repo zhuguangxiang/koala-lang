@@ -553,9 +553,10 @@
 
 - [ ] 待拍板（2026-12-23 拍板：独立 issue 跟踪，暂不解决）：gh-146 遗留的两个收尾决策——放开 §11.2 全类型 cms 验收 + `gc.snap_enabled` 默认 0→1；技术前提已具备（步骤 6 容器缺口全闭合、gc.c 退役），维持现状无功能损失（cms 仍 opt-in、白盒显式开快照）；**全量 cms 试跑已零失败**（2026-12-23 导出 KOALA_GC_MODE=cms：三套 gate lit 744/0/1 + C 18/18·18/18·17/17、0 ASan 报告，全量库 4408 断言 0 失败）；**co_perf 收益实测**（同日，留档 results-coperf-cms.md）：alloc_obj 单 P 1.80× 反超 Go、alloc_mt 1.5–1.9×（P=8 追平 Go），str_concat 代价场景慢 2× 已归因大块锁护送（判别实验：改 span 路径 cms 反超 1.25×，非 cms 本征）；**时延补测** cms 最大停顿普遍低一个数量级（alloc_mt P=8 21.9×、累计 125×），map 系反劣 2.7× 根因已证实另立 gh-153（已修复归档，见 issues.done.md） → [详情](issue-gh-152.md)
 
-
-
 ## gh-154. return 脱离函数作用域致 parse_return 空指针 SIGSEGV（顶层 if/for/while 体内 return）
 
 - [ ] 已立单（2026-12-23 复现取证；**用户裁定暂不修复**）：顶层 `if true { return }`（及 for/while 体内 return）使 `parse_return`（parser.c:4114）对 `get_current_function()` 返回的 NULL 无条件解引用 `fn_sym->ret` → SIGSEGV（139，debug/release 皆现，gdb 栈坐实）；对照 `parse_break/continue` 有 `find_loop_scope` 判空守卫而 return 缺同类函数上下文守卫，irgen `build_return`（irgen.c:3001）同缺口；方案为镜像守卫干净报错「return statement must be inside a function.」+ 回归测试；关联 gh-40（关键字文案）/gh-44（break/continue 越界，潜伏）均不同 → [详情](issue-gh-154.md)
 
+## gh-160. SSA 管线缺少 const_copy_prop.c 的多数常量折叠与编译期诊断
+
+- [ ] 一期完成、二期待做（2026-12-26：`kl_ssa_opt` SSA 前补跑 const_copy_prop（pre/post pm 拆分 + errors 短路），`-O1`/`-O2` 编译期诊断与折叠一致；9 个报错测试双 RUN + `test_ssa_fold_parity` 折叠对照；isel 绕行复评为保留（nil-unwrap cast 被刻意保留，SSA 重命名仍喂符号）仅更正注释；暴露并修复存量 gh-162；全量回归双绿 debug/asan lit 755 + C 18/17）；二期：规则并入 fold.c+SCCP 覆盖 unroll 后再折叠 → [详情](issue-gh-160.md)

@@ -213,3 +213,7 @@
 ## gh-161. phi coalescing 线性区间不感知 CFG：跨回边活跃值漏判干涉，--ssa 结果错误
 
 - [x] 已修复并验证（2026-12-26）：干涉判断改为 CFG（支配 + 活跃性，Boissinot），删除线性区间模型；LICM 提升的跨回边活跃值不再漏判干涉，then 边 copy 落在 if-then 块每轮执行（`cond_param` SSA≡VM：11/18/28）；并修复实现中过期 repr 触发 `_union_class(A,A)` 自合并清空成员表导致的不动点死循环（`_try_merge` 加 `cls_dst==cls_src` 守卫 + 合并后刷新 repr）；新增 `test_phi_cfg_interference.kl`（3 形状 n=0..5 双 RUN），`test_phi_const_coalesce`/`test_ssa_parallel_copy` 原样 CHECK 通过；驱动 `--ssa` 退役、`-O2`→SSA，回归用例与 `parse_args.test` 迁移 `-O2`；docs §2.7 更新；全量回归双绿（debug lit 753+C 18/18、asan lit 753+C 17/17，无 sanitizer 报错） → [详情](done/issue-gh-161.md)
+
+## gh-162. irgen: range(10).end 直接字段访问在 get_field 处 panic（常量 range 未折叠）
+
+- [x] 已修复并关闭（2026-12-26）：`emit_ir_dot` LOAD 分支把常量对象物化为匿名只读临时 local + move（与 `let` 写法同形，irgen 只发射 IR 不做优化），字段折叠留给 opt 的 `const_copy_prop`/`do_const_range_fold`（`-O1` 与一期后 `-O2` 均折为常量）；irgen 直调 `opt/fold.c` 的越层方案已否决撤回；新增 `test_range_direct_field.kl`（默认 / `-O2` 双 RUN，0/10/1/1/10/2）；全量回归双绿（debug lit 755+C 18/18、asan lit 755+C 17/17，无 sanitizer 报错） → [详情](done/issue-gh-162.md)

@@ -1796,7 +1796,18 @@ static void emit_ir_dot(ParserState *ps, Expr *exp)
             // load field
             KlrBuilder bldr;
             klr_builder_end(&bldr, ps->scope->bb);
-            KlrValue *val = build_get_field(obj_ts, dot->id.name, &bldr, lhs_val, exp->ts, ps);
+            KlrValue *obj = lhs_val;
+            if (klr_is_const(obj)) {
+                /*
+                 * get_field needs a reg/param object: put the constant into a
+                 * readonly temporary local first, as a `let` binding does.
+                 * Folding the field read is the optimizer's job.
+                 */
+                KlrValue *tmp = klr_build_local(&bldr, obj->ts, "");
+                klr_build_move(&bldr, tmp, obj);
+                obj = tmp;
+            }
+            KlrValue *val = build_get_field(obj_ts, dot->id.name, &bldr, obj, exp->ts, ps);
             SET_IR_LOC(val, exp);
             exp->ir_val = val;
         }

@@ -1,0 +1,21 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
+
+// gh-162: a range built from constant bounds is a KlrConst, so reading its
+// fields directly (no binding) must fold instead of building a get_field
+// on a const object.
+func main() {
+    print(range(10).start)
+    print(range(10).end)
+    print(range(10).step)
+    print(range(1, 10, 2).start)
+    print(range(1, 10, 2).end)
+    print(range(1, 10, 2).step)
+}
+
+// CHECK: 0
+// CHECK: 10
+// CHECK: 1
+// CHECK: 1
+// CHECK: 10
+// CHECK: 2
