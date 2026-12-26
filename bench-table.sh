@@ -5,7 +5,7 @@
 #   BUILD=build/debug ./bench-table.sh      use another koala build (default build/release)
 #   RUNS=10 WARMUP=3 ./bench-table.sh       hyperfine runs / warmup
 #
-# koala runs with all the optimizations: inline (default), recursive-self-inline, domtree, unroll.
+# koala runs with all the optimizations: inline (default), rsi, domtree, unroll.
 # The Go column is the `go build` binary of bench/go/<bench>.go (`-' becomes `_',
 # e.g. loop-sum -> loop_sum.go); a bench without that file shows `-'.
 # The table is printed and written to bench-table.md.
@@ -17,7 +17,7 @@ source env.sh
 BUILD=${BUILD:-build/release}
 RUNS=${RUNS:-10}
 WARMUP=${WARMUP:-3}
-KOALA_OPTS=${KOALA_OPTS:-"--domtree --unroll --recursive-self-inline --strip-lineinfo"}
+KOALA_OPTS=${KOALA_OPTS:-"--domtree --unroll --rsi --strip-lineinfo"}
 
 # koala spawns koalac from PATH and loads libkoala.so: use the ones of the same
 # build (LD_LIBRARY_PATH is searched before the binary's RUNPATH).

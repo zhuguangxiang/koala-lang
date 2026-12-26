@@ -1,5 +1,5 @@
 // RUN: koalac %s --isel --tail-call --dump=lir | filecheck %s --check-prefix=TAIL
-// RUN: koalac %s --isel --tail-call --recursive-self-inline --dump=lir | filecheck %s --check-prefix=TAIL-INLINE
+// RUN: koalac %s --isel --tail-call --rsi --dump=lir | filecheck %s --check-prefix=TAIL-INLINE
 // RUN: koalac %s --isel --dump=lir | filecheck %s --check-prefix=OFF
 
 func rotate(n int, a int, b int, c int) int {
@@ -65,7 +65,7 @@ class Counter {
 // TAIL-LABEL: --- IR Dump After isel [@Counter::down] ---
 // TAIL: tail_call @Counter:down, nargs=2
 
-// With --recursive-self-inline, self tail calls are spliced: args are copied
+// With --rsi, self tail calls are spliced: args are copied
 // into locals and the body is cloned, leaving one real tail_call at the deepest
 // level. Non-tail self calls expand through self-inline-cont blocks.
 // TAIL-INLINE-LABEL: --- IR Dump After isel [@rotate] ---

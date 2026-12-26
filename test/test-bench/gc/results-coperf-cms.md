@@ -1,7 +1,7 @@
 # co_perf cms vs stw vs Go 收益实测（2026-12-23）
 
 > 背景：gh-152（决策 B）拍板前的收益实证。用户指令：跑 `docs/koala_co_perf.md` 里与 Go 对比的基准，看 cms 是否有收益。
-> 口径：release JIT 全优化预编译 `.klc`（`--domtree --unroll --recursive-self-inline --strip-lineinfo`），hyperfine `-N` 同会话交错 A/B（stw / cms / Go 三方同调用内交替，控制漂移），单 P 基准 `--warmup 3 --min-runs 10`、alloc_mt `--warmup 2 --min-runs 10`。Go 1.26.8 AOT，`GOMAXPROCS` 对齐 `KOALA_THREADS`。22 核 / 31 GB（会话期桌面占用 ~14 GB）。
+> 口径：release JIT 全优化预编译 `.klc`（`--domtree --unroll --rsi --strip-lineinfo`），hyperfine `-N` 同会话交错 A/B（stw / cms / Go 三方同调用内交替，控制漂移），单 P 基准 `--warmup 3 --min-runs 10`、alloc_mt `--warmup 2 --min-runs 10`。Go 1.26.8 AOT，`GOMAXPROCS` 对齐 `KOALA_THREADS`。22 核 / 31 GB（会话期桌面占用 ~14 GB）。
 > **跨会话警示**：本会话 stw 绝对值与 §14.2/§15.2 会话不可直接比（机器负载 + 触发模型重构后基线已变）；**同会话交错 A/B 的 cms/stw 比值可归因**。
 > 正确性：7 个基准输出 stw/cms/Go **三方逐位一致**（alloc_obj/map_ops 499999500000、alloc_list 1999999000000、map_fill 1000000、map_del 0、str_concat 20000、alloc_mt 1000012000000）。
 > 原始数据：`/tmp/coperf/{sp_*,mt_*,noop,sc_p*}.json`、stats 抓取 `stats_*.txt`。

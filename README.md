@@ -203,7 +203,7 @@ Run `wombat help <command>` for details. See the [wombat API reference](docs/std
 
 ## Performance
 
-**Koala vs Go vs LuaJIT vs Lua 5.4** — hyperfine (mean ms, lower is better), release build. `JIT` = Drop Bear baseline JIT (v1, with the write-back register cache); `int` = bare interpreter. Koala runs with `++ --recursive-self-inline --domtree --unroll`; `Go` is the `go build` binary of `bench/go/<bench>.go` (Go 1.26, AOT). Regenerate the table with `./bench-table.sh`.
+**Koala vs Go vs LuaJIT vs Lua 5.4** — hyperfine (mean ms, lower is better), release build. `JIT` = Drop Bear baseline JIT (v1, with the write-back register cache); `int` = bare interpreter. Koala runs with `++ --rsi --domtree --unroll`; `Go` is the `go build` binary of `bench/go/<bench>.go` (Go 1.26, AOT). Regenerate the table with `./bench-table.sh`.
 
 | Benchmark   | Koala JIT | Koala int | Go        | LuaJIT JIT | LuaJIT int | Lua 5.4 |
 | ----------- | --------: | --------: | --------: | ---------: | ---------: | ------: |
@@ -219,7 +219,7 @@ Run `wombat help <command>` for details. See the [wombat API reference](docs/std
 
 `sum` and `shuffle` are tail-recursive in Koala and Lua (both apply tail-call optimization); the Go versions are the equivalent iterative loops, since Go has no tail calls.
 
-⚡ **fib** is run with `--recursive-self-inline` (the compiler inlines the two self-recursive
+⚡ **fib** is run with `--rsi` (the compiler inlines the two self-recursive
 calls, then the JIT compiles the flattened body): **289 ms, 2.4× faster than LuaJIT and 1.2×
 faster than Go**. Without that flag fib is ~1.0 s (~0.7× of LuaJIT). The recursive-inline + JIT
 combo is where static typing pays off most.

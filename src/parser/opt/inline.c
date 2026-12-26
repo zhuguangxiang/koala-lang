@@ -737,8 +737,8 @@ static int self_inline_func(KlrFunc *fn)
         self_inline_finish(work[i].call, &work[i].copy, work[i].tail);
     if (!prepared) return 0;
     klr_func_free_domtree(fn);
-    if (dump_recursive_inline_ir_enabled()) {
-        fprintf(stdout, "--- IR Dump After recursive-self-inline ---\n");
+    if (dump_rsi_ir_enabled()) {
+        fprintf(stdout, "--- IR Dump After rsi ---\n");
         klr_print_func(fn, stdout);
     }
     return prepared;

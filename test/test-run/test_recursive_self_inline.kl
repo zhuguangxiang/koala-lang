@@ -1,8 +1,8 @@
-// RUN: koala %s ++ --recursive-self-inline | filecheck %s
-// RUN: env KOALA_JIT=0 koala %s ++ --recursive-self-inline | filecheck %s
+// RUN: koala %s ++ --rsi | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ --rsi | filecheck %s
 // RUN: koala %s | filecheck %s
 // RUN: env KOALA_JIT=0 koala %s | filecheck %s
-// RUN: koalac %s --opt --recursive-self-inline --dump=recursive-self-inline-ir | filecheck %s --check-prefix=IR
+// RUN: koalac %s --opt --rsi --dump=rsi-ir | filecheck %s --check-prefix=IR
 
 class Log {
     var value int = 0

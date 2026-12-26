@@ -1,7 +1,7 @@
-// RUN: koalac %s --opt --recursive-self-inline --dump=recursive-self-inline-ir | filecheck %s
-// RUN: koalac %s --inline --opt --dump=inline-ir,recursive-self-inline-ir | filecheck %s --check-prefix=OFF
-// RUN: koalac %s --opt --ssa --recursive-self-inline --dump=recursive-self-inline-ir 2>&1 | filecheck %s --check-prefix=SSA-OFF
-// RUN: koalac %s --ssa --opt --recursive-self-inline --dump=recursive-self-inline-ir | filecheck %s --check-prefix=CHECK
+// RUN: koalac %s --opt --rsi --dump=rsi-ir | filecheck %s
+// RUN: koalac %s --inline --opt --dump=inline-ir,rsi-ir | filecheck %s --check-prefix=OFF
+// RUN: koalac %s --opt --ssa --rsi --dump=rsi-ir 2>&1 | filecheck %s --check-prefix=SSA-OFF
+// RUN: koalac %s --ssa --opt --rsi --dump=rsi-ir | filecheck %s --check-prefix=CHECK
 //
 // The static 50/50 branch estimate limits fib to seven levels. Mutual recursion
 // is not expanded.
@@ -11,7 +11,7 @@ func fib(n int) int {
     return fib(n - 1) + fib(n - 2)
 }
 
-// CHECK-LABEL: --- IR Dump After recursive-self-inline ---
+// CHECK-LABEL: --- IR Dump After rsi ---
 // CHECK-NEXT:  func @fib(
 // CHECK-COUNT-256: call @fib
 // CHECK-NOT: call @fib
@@ -38,9 +38,9 @@ func fib(n int) int {
 // OFF-NEXT:  func @fib(
 // OFF: call @fib
 // OFF: call @fib
-// OFF-NOT: IR Dump After recursive-self-inline
-// SSA-OFF: warning: --recursive-self-inline needs --opt, ignored
-// SSA-OFF-NOT: IR Dump After recursive-self-inline
+// OFF-NOT: IR Dump After rsi
+// SSA-OFF: warning: --rsi needs --opt, ignored
+// SSA-OFF-NOT: IR Dump After rsi
 
 func block_budget(n int) int {
     if n == 0 { return 0 }

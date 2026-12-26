@@ -1,7 +1,7 @@
-// RUN: koala %s ++ --recursive-self-inline | filecheck %s
-// RUN: env KOALA_JIT=0 koala %s ++ --recursive-self-inline | filecheck %s
-// RUN: koala %s ++ --recursive-self-inline --domtree --unroll | filecheck %s
-// RUN: env KOALA_JIT=0 koala %s ++ --recursive-self-inline --domtree --unroll | filecheck %s
+// RUN: koala %s ++ --rsi | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ --rsi | filecheck %s
+// RUN: koala %s ++ --rsi --domtree --unroll | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ --rsi --domtree --unroll | filecheck %s
 
 // Mixed tail / non-tail self calls: the outer call is a tail call whose argument
 // is another self call. A tail call nested inside a generic (non-tail) inline copy

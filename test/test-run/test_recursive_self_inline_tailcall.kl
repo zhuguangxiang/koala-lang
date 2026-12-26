@@ -1,8 +1,8 @@
-// RUN: koala %s ++ --recursive-self-inline | filecheck %s
-// RUN: env KOALA_JIT=0 koala %s ++ --recursive-self-inline | filecheck %s
-// RUN: koalac %s --opt --tail-call --cgen --recursive-self-inline --dump=code | filecheck %s --check-prefix=CODE
-// RUN: koalac %s --opt --recursive-self-inline --dump=recursive-self-inline-ir | filecheck %s --check-prefix=INLINE
-// RUN: koalac %s --opt --tail-call --cgen --recursive-self-inline --dump=recursive-self-inline-ir | filecheck %s --check-prefix=TAIL
+// RUN: koala %s ++ --rsi | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ --rsi | filecheck %s
+// RUN: koalac %s --opt --tail-call --cgen --rsi --dump=code | filecheck %s --check-prefix=CODE
+// RUN: koalac %s --opt --rsi --dump=rsi-ir | filecheck %s --check-prefix=INLINE
+// RUN: koalac %s --opt --tail-call --cgen --rsi --dump=rsi-ir | filecheck %s --check-prefix=TAIL
 
 func sum(n int, acc int) int {
     if n == 0 { return acc }

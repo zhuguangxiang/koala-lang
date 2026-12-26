@@ -3,7 +3,7 @@
 > 日期：2026-12-09（map 系重测刷新：dictmap / fast-exit 落地，见 §13.5–13.6；上一版 2026-12-08 见 git 历史）；2026-12-11 GC span 分配器刷新见 §14；2026-12-17 NOSCAN + 透明大页刷新见 §15；2026-12-23 CMS 并发 GC 收益实测见 §16
 > 对比对象：Koala（**M:N 调度**）vs Go 1.26.8（`GOMAXPROCS(1)`）
 > 测试环境：Linux x86_64，22 核，31 GB RAM，`vm.max_map_count=1048576`
-> Koala 口径：**仅 release 构建 + JIT**；计算基准开 `--domtree --unroll --recursive-self-inline` 全优化。不再列 debug / 解释器。
+> Koala 口径：**仅 release 构建 + JIT**；计算基准开 `--domtree --unroll --rsi` 全优化。不再列 debug / 解释器。
 > 栈模型：含 issue #140（`MADV_GUARD_INSTALL` guard）、#141（task C 栈 512K / main G 8M 分离）、#142（C 栈顶与 VM 栈底共享物理页）；S1/M1 runtime 优化已在基线内（§13）。
 > 关联文档：[`concurrency_design.md`](./concurrency_design.md)、[`Koala_Concurrency_Plan_zh.md`](./Koala_Concurrency_Plan_zh.md)
 
@@ -171,7 +171,7 @@ KOALA_THREADS=2 KOALA_GC_PARK=1000000000 KOALA_CO_STATS=1 $K /tmp/idle.kl &
 go build -o /tmp/idle_go bench/go/co_idle.go && /tmp/idle_go   # 同样采样峰值 RSS
 
 # §11–12 计算（预编译隔离编译开销，release JIT 全优化）
-$K -c --domtree --unroll --recursive-self-inline -o /tmp/fib.klc bench/fib.kl
+$K -c --domtree --unroll --rsi -o /tmp/fib.klc bench/fib.kl
 $K /tmp/fib.klc                                            # 墙钟中位（5 次）扣 noop 基线
 go build -o /tmp/fib_go bench/go/fib.go && /tmp/fib_go
 ```
@@ -188,7 +188,7 @@ go build -o /tmp/fib_go bench/go/fib.go && /tmp/fib_go
 - **上限未推到 OOM**：Koala ≥ 150 万（受本机可用 19 GB 约束的安全规模）、Go ≥ 400 万均为「已成功且仍有余量」，非真实极限。
 - **内存为峰值采样**：0.3 s 间隔采 VmRSS/VmPTE，可能略低估瞬时峰值；100 万 G 的每 region 驻留页数已用 pagemap 交叉验证（issue #142）。
 - **切换/计算仅单 P**：`KOALA_THREADS=1` 公平对比；多 P work-stealing 扩展性未测。内存项 THREADS=2 的公平性说明见 §7。
-- **仅 release JIT**：不含 debug/解释器；计算基准开全优化（`--domtree --unroll --recursive-self-inline`）。
+- **仅 release JIT**：不含 debug/解释器；计算基准开全优化（`--domtree --unroll --rsi`）。
 - **基准规模固定**：fib(40)、ack(3,10)、tak(32,16,8)、loop-sum/sum 1e8、alloc_list 2M、alloc_obj/map_ops/map_fill/map_del 1M、str_concat 20000。
 
 ---
@@ -196,7 +196,7 @@ go build -o /tmp/fib_go bench/go/fib.go && /tmp/fib_go
 ## 11. JIT 计算基准（Koala release JIT vs Go AOT）
 
 ### 11.1 方法
-`koala -c --domtree --unroll --recursive-self-inline -o x.klc bench/x.kl` 预编译隔离编译开销，运行 `.klc`（JIT 开）；墙钟中位（5 次，K/G 交错）扣 noop 基线（Koala 7 ms / Go 5 ms）得**纯计算**。Go 为 `go build` AOT 二进制。
+`koala -c --domtree --unroll --rsi -o x.klc bench/x.kl` 预编译隔离编译开销，运行 `.klc`（JIT 开）；墙钟中位（5 次，K/G 交错）扣 noop 基线（Koala 7 ms / Go 5 ms）得**纯计算**。Go 为 `go build` AOT 二进制。
 
 ### 11.2 结果（纯计算，ms）
 
@@ -316,7 +316,7 @@ go build -o /tmp/fib_go bench/go/fib.go && /tmp/fib_go
 ## 14. GC span 分配器性能（Step 4，2026-12-11）
 
 > P-local span 分配器（mcache → mcentral → mheap，见 [`koala_gc_alloc.md`](./koala_gc_alloc.md)）落地后刷新。基线 base = 旧 calloc 方案（`git archive HEAD` 导出，GCLocal 逐块 calloc/free）。
-> **口径**：§14.1 沿用 §12 纯计算口径（预编译 `.klc` + `--domtree --unroll --recursive-self-inline --strip-lineinfo` + 扣 noop，本会话 noop Koala 2.6 ms / Go 0.9 ms，hyperfine `-N` 无 shell fork，故低于 §12 的 7/5 ms）；§14.2 并发用 hyperfine **全程墙钟均值**（含启动/编译，`--warmup 2 --min-runs 6`），单列注明。22 核机器，输出逐项校验一致。
+> **口径**：§14.1 沿用 §12 纯计算口径（预编译 `.klc` + `--domtree --unroll --rsi --strip-lineinfo` + 扣 noop，本会话 noop Koala 2.6 ms / Go 0.9 ms，hyperfine `-N` 无 shell fork，故低于 §12 的 7/5 ms）；§14.2 并发用 hyperfine **全程墙钟均值**（含启动/编译，`--warmup 2 --min-runs 6`），单列注明。22 核机器，输出逐项校验一致。
 > **会话漂移**：跨会话绝对值不可直接比（§12.2 会话漂移注）；本次 Go 普遍比 §12.2 快（alloc_list 26→19.2、str_concat 24→14.4、map_del 179→150.4），比值变化须区分「span 收益」与「Go 会话漂移」。
 
 ### 14.1 单线程主基准（纯计算，ms，`KOALA_THREADS=1` / `GOMAXPROCS=1`）
@@ -367,7 +367,7 @@ span+bump 实测收益**显著高于** issue-149 第 3 步当时 ~1.15–1.3× �
 
 ### 15.1 口径
 
-沿用 §14.1：release JIT，预编译 `.klc`（`--domtree --unroll --recursive-self-inline --strip-lineinfo`），`KOALA_THREADS=1` ↔ `GOMAXPROCS=1`，hyperfine `-N --warmup 3 --min-runs 10` 同一调用内 koala/go 交错，扣 noop 基线（本会话 Koala 4 ms / Go 3 ms）。输出与 Go 逐位一致（§12.3 预期值）。
+沿用 §14.1：release JIT，预编译 `.klc`（`--domtree --unroll --rsi --strip-lineinfo`），`KOALA_THREADS=1` ↔ `GOMAXPROCS=1`，hyperfine `-N --warmup 3 --min-runs 10` 同一调用内 koala/go 交错，扣 noop 基线（本会话 Koala 4 ms / Go 3 ms）。输出与 Go 逐位一致（§12.3 预期值）。
 
 **归因说明**：本次仅测补丁后（未做同会话 before/after A/B）；以 **Go 侧跨会话稳定性**作漂移对照——本会话 Go 与 §14.1 会话高度吻合（63.7↔63、19.2↔20、106.1↔109、87.0↔81、150.4↔163、14.4↔14），故 Koala 侧变化大概率可归因于代码改动，但严格归因仍需配对 A/B。
 
@@ -398,7 +398,7 @@ span+bump 实测收益**显著高于** issue-149 第 3 步当时 ~1.15–1.3× �
 source env.sh
 export LD_LIBRARY_PATH=$PWD/build/release/lib:$LD_LIBRARY_PATH
 K=$PWD/build/release/bin/koala
-OPTS="--domtree --unroll --recursive-self-inline --strip-lineinfo"
+OPTS="--domtree --unroll --rsi --strip-lineinfo"
 $K -c $OPTS -o /tmp/alloc_obj.klc bench/alloc_obj.kl
 go build -o /tmp/alloc_obj_go bench/go/alloc_obj.go
 hyperfine -N --warmup 3 --min-runs 10 \
@@ -412,7 +412,7 @@ hyperfine -N --warmup 3 --min-runs 10 \
 ## 16. CMS 并发 GC 收益实测（2026-12-23）
 
 > 背景：gh-146（CMS 并发 GC）已结案、旧 `gc.c` 退役，cms 为 opt-in（`KOALA_GC_MODE=cms`，默认仍 stw）；全类型验收放开与快照默认值翻转待拍板（gh-152）。本节为拍板前的收益实证：同会话 **stw / cms / Go 三方交错 A/B**。
-> **口径**：release JIT 全优化预编译 `.klc`（`--domtree --unroll --recursive-self-inline --strip-lineinfo`），hyperfine `-N` 同一调用内三方交替（控制漂移），单 P 基准 `--warmup 3 --min-runs 10`、alloc_mt `--warmup 2 --min-runs 10`；Go 1.26.8 AOT，`GOMAXPROCS` 对齐 `KOALA_THREADS`；22 核 / 31 GB（会话期桌面占用 ~14 GB）。noop 基线（ms）：stw 5.3 / cms 5.7 / Go 3.3。
+> **口径**：release JIT 全优化预编译 `.klc`（`--domtree --unroll --rsi --strip-lineinfo`），hyperfine `-N` 同一调用内三方交替（控制漂移），单 P 基准 `--warmup 3 --min-runs 10`、alloc_mt `--warmup 2 --min-runs 10`；Go 1.26.8 AOT，`GOMAXPROCS` 对齐 `KOALA_THREADS`；22 核 / 31 GB（会话期桌面占用 ~14 GB）。noop 基线（ms）：stw 5.3 / cms 5.7 / Go 3.3。
 > **跨会话警示**：本会话 stw 绝对值与 §14.2/§15.2 会话不可直接比（机器负载 + 触发模型重构后基线已变）；**同会话交错的 cms/stw 比值可归因**。
 > **正确性**：7 基准输出 stw/cms/Go 三方逐位一致（§12.3 预期值 + alloc_mt 1000012000000）。
 > 完整数据与归因留档：[`results-coperf-cms.md`](../test/test-bench/gc/results-coperf-cms.md)。
@@ -554,7 +554,7 @@ alloc_mt 垃圾密集并发：
 source env.sh
 export LD_LIBRARY_PATH=$PWD/build/release/lib:$LD_LIBRARY_PATH
 K=$PWD/build/release/bin/koala
-OPTS="--domtree --unroll --recursive-self-inline --strip-lineinfo"
+OPTS="--domtree --unroll --rsi --strip-lineinfo"
 $K -c $OPTS -o /tmp/alloc_obj.klc bench/alloc_obj.kl
 go build -o /tmp/alloc_obj_go bench/go/alloc_obj.go
 # 三方同调用交错（stw/cms/Go），单 P；alloc_mt 换 KOALA_THREADS/GOMAXPROCS=1/2/4/8

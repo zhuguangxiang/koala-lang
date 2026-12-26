@@ -1118,7 +1118,7 @@ JIT→JIT 直调看到的帧，都是在调用点或出口写回之后的帧。
 
 ### 15.8 收益（Core Ultra 7 155H，release）
 
-同一个 release 二进制，`++ --recursive-self-inline --domtree --unroll`，hyperfine
+同一个 release 二进制，`++ --rsi --domtree --unroll`，hyperfine
 `-N -w 2 -m 8`，单位 ms（均值）。「无缓存」一列是写穿版上线时 `KOALA_JIT_REGCACHE=0` 的数据
 （当时没有展开），luajit 一列来自 `bench-table.md`。
 
