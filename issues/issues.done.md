@@ -209,3 +209,7 @@
 
 - [x] 已修复并关闭（2026-12-24，9/9 项）：const-copy-prop `do_const_tuple_fold` + SCCP `eval_insn` OP_SEQ_GET 分支（嵌套逐层折 / 中间变量形态覆盖；`--ssa` 关闭 kl_optimize，SCCP 是该路径唯一折叠机会）；下标 guard 只认 CONST_INT 依据已核实（元组下标经类型检查限定有符号 int，parser.c:46）；三形态 golden（no-opt/opt/ssa）+ 嵌套强化用例；折叠核心收敛到 fold.c（`klr_fold_seq_get` / `klr_fold_range_field`），SCCP 与 const-copy-prop 共用消重（行为等价重构）；全量回归双绿（debug lit 751+C 18/18、asan lit 751+C 17/17，无 sanitizer 报错；重构后 debug 全量 751+C 18/18 复绿）；gh-157 折叠部分已迁出（本项与逃逸无关），GitHub 159/157 已同步；uint 变号 cast 两路径折叠差异另行讨论 → [详情](done/issue-gh-159.md)
 
+
+## gh-161. phi coalescing 线性区间不感知 CFG：跨回边活跃值漏判干涉，--ssa 结果错误
+
+- [x] 已修复并验证（2026-12-26）：干涉判断改为 CFG（支配 + 活跃性，Boissinot），删除线性区间模型；LICM 提升的跨回边活跃值不再漏判干涉，then 边 copy 落在 if-then 块每轮执行（`cond_param` SSA≡VM：11/18/28）；并修复实现中过期 repr 触发 `_union_class(A,A)` 自合并清空成员表导致的不动点死循环（`_try_merge` 加 `cls_dst==cls_src` 守卫 + 合并后刷新 repr）；新增 `test_phi_cfg_interference.kl`（3 形状 n=0..5 双 RUN），`test_phi_const_coalesce`/`test_ssa_parallel_copy` 原样 CHECK 通过；驱动 `--ssa` 退役、`-O2`→SSA，回归用例与 `parse_args.test` 迁移 `-O2`；docs §2.7 更新；全量回归双绿（debug lit 753+C 18/18、asan lit 753+C 17/17，无 sanitizer 报错） → [详情](done/issue-gh-161.md)

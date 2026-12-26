@@ -1,0 +1,66 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
+//
+// gh-161: phi coalescing judged interference with linear live intervals
+// ([def_pos, last_use_pos) numbered in block layout order), which ignore the
+// CFG. A loop-invariant value hoisted by LICM into the preheader stays live
+// across the back edge (consumed on the then-edge every iteration), but its
+// linear interval ends before the merge PHI's definition, so it was merged
+// into the PHI's class. The "store at definition" copy then landed in the
+// preheader and ran only once; the even-iteration path read a stale value.
+// Interference must be decided on the CFG (dominance + liveness), not on a
+// linear approximation.
+
+// param used in the header compare AND as the then-edge operand of the
+// if-merge PHI: the hoisted n+1 is live across the back edge
+func cond_param(n int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        var t = n
+        if i % 2 == 0 { t = t + 1 }
+        s = s + t
+        i = i + 1
+    }
+    return s
+}
+
+// same shape with the param copied into a local first
+func cond_local(n int) int {
+    var x = n
+    var s = 0
+    var i = 0
+    while i < x {
+        var t = x
+        if i % 2 == 0 { t = t + 1 }
+        s = s + t
+        i = i + 1
+    }
+    return s
+}
+
+// param arrives on the then-edge instead of the else-edge
+func cond_param_else(n int) int {
+    var s = 0
+    var i = 0
+    while i < n {
+        var t = 0
+        if i % 2 == 0 { t = n }
+        s = s + t
+        i = i + 1
+    }
+    return s
+}
+
+func main() {
+    for n in range(6) {
+        print(cond_param(n), cond_local(n), cond_param_else(n))
+    }
+}
+
+// CHECK: 0 0 0
+// CHECK: 2 2 1
+// CHECK: 5 5 2
+// CHECK: 11 11 6
+// CHECK: 18 18 8
+// CHECK: 28 28 15

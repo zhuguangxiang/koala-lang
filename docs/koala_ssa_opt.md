@@ -83,10 +83,20 @@ F --> G[再跑一次非 SSA 清理管线]
 - 与传统（非 SSA）`unroll.c` 互斥：`--ssa` 下展开在 `kl_ssa_opt` 内部进行；
   无 `--ssa` 时 `--unroll` 需要 `--opt` 和 `--domtree`（`koalac.c`）。
 
-### 2.7 退出 SSA：phi coalescing（`src/parser/opt/phi_coalescing.c`，约 1089 行）
+### 2.7 退出 SSA：phi coalescing（`src/parser/opt/phi_coalescing.c`，约 1189 行）
 
 - 同余类（congruence class）合并 phi 与其操作数的活跃区间，减少 de-SSA
   引入的 move。
+- 干涉判断基于 **CFG（支配 + 活跃性）**，而非线性区间（gh-161）：对两个
+  SSA 值，取定义点支配另一方者，若其一在另一方的定义点仍活跃则干涉
+  （Boissinot 方法）；定义点互不支配则必不干涉。常量以其各 copy 落点
+  （前驱出口）为定义点。`_values_interfere()` 复用 `_value_live_in()` 沿
+  CFG 回溯活跃性，支配关系用 `klr/domtree.c`（`klr_dominates`）。旧的
+  `_assign_coord`/`_build_interval*`/`_intervals_overlap` 线性模型已删除。
+- 不动点合并前若两值已属同一同余类则直接跳过（`_try_merge` 的
+  `cls_dst == cls_src` 守卫）：调用方持有的 repr 在前一次合并（含 leader
+  交换）后可能过期，放行会导致 `_union_class(A, A)` 自合并清空成员表、
+  使不动点死循环。
 - phi 转成各入边上的拷贝；**并行拷贝**语义正确处理交换环
   （`a, b = b, a`：先读后写）；**临界边**（critical edge）按需拆分，
   保证拷贝只在自己的边上执行。

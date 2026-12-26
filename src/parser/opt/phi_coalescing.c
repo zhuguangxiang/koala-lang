@@ -4,6 +4,7 @@
  */
 
 #include "atom.h"
+#include "domtree.h"
 #include "log.h"
 #include "mm.h"
 #include "opt.h"
@@ -13,6 +14,10 @@ extern "C" {
 #endif
 
 typedef struct _KlrCoalesceContext {
+    /* the function being de-SSA'd */
+    KlrFunc *fn;
+    /* dominator tree of the SSA CFG, used to order definitions for interference */
+    KlrDomTree domtree;
     /* Tracker of all allocated KlrCongruenceValue nodes */
     Vector values;
     /* Global member directory: Value* -> Member* */
@@ -22,14 +27,11 @@ typedef struct _KlrCoalesceContext {
 } KlrCoalesceContext;
 
 // Congruence Value
-// Binds a raw SSA value with precise live-range time-slice coordinates
+// Binds a raw SSA value into a congruence class; interference is decided on the
+// CFG (dominance + liveness), not on linear coordinates, see _values_interfere.
 typedef struct _KlrCongruenceValue {
     /* The raw SSA variable pointer */
     KlrValue *val;
-    /* Left-closed program point position */
-    int start;
-    /* Right-open boundary program point position */
-    int end;
 } KlrCongruenceValue;
 
 // Congruence Class
@@ -64,20 +66,6 @@ typedef struct _PhiCopy {
     KlrValue *loc;
 } PhiCopy;
 
-static void _assign_coord(KlrFunc *fn)
-{
-    int pos = 1; // Position 0 is reserved for global incoming parameters
-    KlrBasicBlock *bb;
-    basic_block_foreach(bb, fn) {
-        KlrInsn *insn;
-        insn_foreach(insn, bb) {
-            insn->pos = pos++;
-        }
-        /* Open-ended basic block boundary: bb->last_pos acts as the right-open cut point */
-        bb->last_pos = pos;
-    }
-}
-
 /* A function/class symbol behaves like a constant here: no definition point in
  * this function, never stored at a definition, always copied on the edge it
  * arrives by (isel lowers the copy to load_func / load_type). */
@@ -86,94 +74,173 @@ static inline int _is_const_like(KlrValue *val)
     return klr_is_const(val) || klr_is_sym_const(val);
 }
 
-/* Compute interval end as max of all use points in [start, end) model.
- * PHI operand: consumed at pred->last_pos (predecessor exit).
- * Normal use:  consumed at insn->pos.
- */
-static int _build_interval_end(KlrValue *val)
+/* --- Interference, decided on the CFG (gh-161) --- */
+
+/* _value_live_in is defined with the copy placement helpers below */
+static bool _value_live_in(KlrFunc *fn, KlrValue *val, KlrBasicBlock *bb);
+
+/* Block a value is defined in; a parameter is defined in the entry block */
+static KlrBasicBlock *_def_block(KlrCoalesceContext *ctx, KlrValue *val)
 {
-    /* constants are handled by _const_interval, which scans their PHI uses itself */
-    if (_is_const_like(val)) return 0;
-
-    int end = -1;
-
-    KlrUse *use;
-    use_foreach(use, val) {
-        int point;
-
-        KlrInsn *insn = use->insn;
-
-        if (insn->code == OP_IR_PHI) {
-            int index = (KlrOper *)use - insn->opers;
-            KlrBasicBlock *pred = insn->phi_preds[index];
-            point = pred->last_pos; /* Directly references the open-ended boundary */
-        } else {
-            point = insn->pos;
-        }
-
-        // max(op_last_used_pos, pred_bb_pos)
-        if (point > end) {
-            end = point;
-        }
-    }
-
-    return end;
+    if (klr_is_insn(val)) return ((KlrInsn *)val)->bb;
+    return ctx->fn->sbb;
 }
 
 /*
- * A constant is read only where it is a PHI operand: the de-ssa copy lands at
- * the exit of the predecessor the operand arrives by. Its live interval spans
- * those copy points, [min - 1, max), so it interferes with any value live in
- * between and two PHIs cannot merge through a shared constant when their live
- * ranges cross that span (issue-94: two loop accumulators both fed by 0).
- * With no PHI use the interval stays empty [0, 0).
+ * Is the definition of `ix` later than that of `iy` inside one block?
+ * A parameter (NULL) comes first, then the PHIs (all at the block head),
+ * then the normal instructions in order.
  */
-static void _const_interval(KlrValue *val, int *start, int *end)
+static bool _def_later(KlrBasicBlock *bb, KlrInsn *ix, KlrInsn *iy)
 {
-    int lo = -1;
-    int hi = 0;
+    if (!ix) return false;
+    if (!iy) return true;
+
+    bool xphi = ix->code == OP_IR_PHI;
+    bool yphi = iy->code == OP_IR_PHI;
+    if (xphi || yphi) return yphi && !xphi;
+
+    KlrInsn *insn;
+    insn_foreach(insn, bb) {
+        if (insn == ix) return false;
+        if (insn == iy) return true;
+    }
+    return false;
+}
+
+/*
+ * Does `val` have a normal use in `bb` strictly after instruction `after`?
+ * `after == NULL` means after the block head, so every normal use counts.
+ * PHI operands are read on the incoming edges, not inside the block.
+ */
+static bool _used_after(KlrBasicBlock *bb, KlrValue *val, KlrInsn *after)
+{
+    bool seen = false;
+    if (!after) seen = true;
+
+    KlrInsn *insn;
+    insn_foreach(insn, bb) {
+        if (insn == after) {
+            seen = true;
+            continue;
+        }
+        if (!seen) continue;
+        if (insn->code == OP_IR_PHI) continue;
+
+        for (int i = 0; i < insn->num_opers; i++) {
+            if (insn_oper_value(insn, i) == val) return true;
+        }
+    }
+    return false;
+}
+
+/*
+ * Is `val` live at the end of `bb`? Either a PHI reads it on an edge leaving
+ * `bb`, or it is live into some successor.
+ */
+static bool _value_live_out(KlrCoalesceContext *ctx, KlrValue *val, KlrBasicBlock *bb)
+{
+    if (_is_const_like(val)) return false;
 
     KlrUse *use;
     use_foreach(use, val) {
         KlrInsn *insn = use->insn;
         if (insn->code != OP_IR_PHI) continue;
-
-        int index = (KlrOper *)use - insn->opers;
-        int point = insn->phi_preds[index]->last_pos;
-
-        if (lo < 0 || point < lo) {
-            lo = point;
-        }
-        if (point > hi) {
-            hi = point;
-        }
+        int index = use->oper - insn->opers;
+        if (index >= insn->filled) continue;
+        if (insn->phi_preds[index] == bb) return true;
     }
 
-    if (lo < 0) {
-        *start = 0;
-        *end = 0;
-        return;
+    KlrBasicBlock *succ;
+    bb_succ_foreach(succ, bb) {
+        if (_value_live_in(ctx->fn, val, succ)) return true;
     }
-
-    *start = lo - 1;
-    *end = hi;
+    return false;
 }
 
-/* Builds the initial raw boundaries for the congruence value */
-static void _build_interval(KlrCongruenceValue *val)
+/*
+ * A constant has no definition; it is materialized by a copy on each incoming
+ * edge where it feeds a PHI. It interferes with `v` when `v` is still live at
+ * the end of any such predecessor, where that copy would overwrite it. This is
+ * the CFG-correct form of the issue-94 fix (two loop accumulators both fed by 0).
+ */
+static bool _const_interferes(KlrCoalesceContext *ctx, KlrValue *c, KlrValue *v)
 {
-    KlrValue *v = val->val;
+    if (_is_const_like(v)) return false;
 
-    if (klr_is_param(v)) {
-        val->start = 0;
-        val->end = _build_interval_end(v);
-    } else if (_is_const_like(v)) {
-        _const_interval(v, &val->start, &val->end);
-    } else {
-        ASSERT(klr_is_insn(v));
-        val->start = ((KlrInsn *)v)->pos;
-        val->end = _build_interval_end(v);
+    KlrUse *use;
+    use_foreach(use, c) {
+        KlrInsn *insn = use->insn;
+        if (insn->code != OP_IR_PHI) continue;
+        int index = use->oper - insn->opers;
+        if (index >= insn->filled) continue;
+        if (_value_live_out(ctx, v, insn->phi_preds[index])) return true;
     }
+    return false;
+}
+
+/*
+ * Do two SSA values interfere (cannot share one local)? On SSA, two values can
+ * only be live together if one is still live at the other's definition, and that
+ * one's definition dominates the other's (Boissinot et al.). So order the two
+ * definitions by dominance, then ask whether the earlier value is live at the
+ * later definition; definitions that do not dominate each other never interfere.
+ * This replaces the old linear-interval test, which ignored the CFG and missed
+ * values kept live across a back edge (gh-161).
+ */
+static bool _values_interfere(KlrCoalesceContext *ctx, KlrValue *x, KlrValue *y)
+{
+    if (x == y) return false;
+    if (_is_const_like(x)) return _const_interferes(ctx, x, y);
+    if (_is_const_like(y)) return _const_interferes(ctx, y, x);
+
+    KlrFunc *fn = ctx->fn;
+    KlrBasicBlock *bx = _def_block(ctx, x);
+    KlrBasicBlock *by = _def_block(ctx, y);
+    KlrInsn *ix = NULL;
+    KlrInsn *iy = NULL;
+    if (klr_is_insn(x)) ix = (KlrInsn *)x;
+    if (klr_is_insn(y)) iy = (KlrInsn *)y;
+
+    if (bx == by) {
+        /* two PHIs of one block are born together and both live on: they interfere */
+        if (ix && iy && ix->code == OP_IR_PHI && iy->code == OP_IR_PHI) return true;
+
+        /* put the earlier definition in a, the later in b */
+        KlrValue *a = x;
+        KlrInsn *ib = iy;
+        bool b_phi = false;
+        if (iy && iy->code == OP_IR_PHI) b_phi = true;
+        if (_def_later(bx, ix, iy)) {
+            a = y;
+            ib = ix;
+            b_phi = false;
+            if (ix && ix->code == OP_IR_PHI) b_phi = true;
+        }
+
+        if (_value_live_out(ctx, a, bx)) return true;
+        KlrInsn *after = ib;
+        if (b_phi) after = NULL;
+        return _used_after(bx, a, after);
+    }
+
+    if (klr_dominates(&ctx->domtree, bx, by)) {
+        if (!_value_live_in(fn, x, by)) return false;
+        if (_value_live_out(ctx, x, by)) return true;
+        KlrInsn *after = iy;
+        if (iy && iy->code == OP_IR_PHI) after = NULL;
+        return _used_after(by, x, after);
+    }
+
+    if (klr_dominates(&ctx->domtree, by, bx)) {
+        if (!_value_live_in(fn, y, bx)) return false;
+        if (_value_live_out(ctx, y, bx)) return true;
+        KlrInsn *after = ix;
+        if (ix && ix->code == OP_IR_PHI) after = NULL;
+        return _used_after(bx, y, after);
+    }
+
+    return false;
 }
 
 static KlrCongruenceMember *_find_member(KlrCoalesceContext *ctx, KlrCongruenceValue *cong_val)
@@ -199,7 +266,6 @@ static void _register_value(KlrValue *val, KlrCoalesceContext *ctx)
     /* 1. Allocate the profile ledger */
     KlrCongruenceValue *cong_val = mm_alloc_obj(cong_val);
     cong_val->val = val;
-    _build_interval(cong_val);
     vector_push_back(&ctx->values, &cong_val);
 
     /* 2. Allocate the empty singleton class container */
@@ -217,8 +283,7 @@ static void _register_value(KlrValue *val, KlrCoalesceContext *ctx)
 
     hashmap_put(&ctx->member_map, member);
 
-    log_info("[COALESCE] Registered value: %s, interval: [%d, %d)", klr_value_name(val),
-             cong_val->start, cong_val->end);
+    log_info("[COALESCE] Registered value: %s", klr_value_name(val));
 }
 
 /* returns its canonical representative profile. */
@@ -227,16 +292,6 @@ static KlrCongruenceValue *_find_repr(KlrCoalesceContext *ctx, KlrValue *val)
     KlrCongruenceMember *member = _find_member_by_ssa(ctx, val);
     ASSERT(member && member->cls && member->cls->repr);
     return member->cls->repr;
-}
-
-/*
- * Checks if two left-closed, right-open ranges [start, end) overlap.
- * Returns true if ranges collide, returns false if they are perfectly disjoint.
- */
-static bool _intervals_overlap(KlrCongruenceValue *a, KlrCongruenceValue *b)
-{
-    /* Pure positive logic: geometric overlap occurs if and only if both intersect */
-    return a->start < b->end && b->start < a->end;
 }
 
 static bool _check_interference(KlrCoalesceContext *ctx, KlrCongruenceClass *dst,
@@ -248,13 +303,11 @@ static bool _check_interference(KlrCoalesceContext *ctx, KlrCongruenceClass *dst
     /* Match every single member from dst against every member in src */
     for (int i = 0; i < dst_size; i++) {
         KlrCongruenceMember *m_dst = vector_get(&dst->members, i);
-        KlrCongruenceValue *intv_dst = m_dst->key;
 
         for (int j = 0; j < src_size; j++) {
             KlrCongruenceMember *m_src = vector_get(&src->members, j);
-            KlrCongruenceValue *intv_src = m_src->key;
 
-            if (_intervals_overlap(intv_dst, intv_src)) {
+            if (_values_interfere(ctx, m_dst->key->val, m_src->key->val)) {
                 return true;
             }
         }
@@ -321,6 +374,15 @@ static bool _try_merge(KlrCoalesceContext *ctx, KlrCongruenceValue *dst, KlrCong
     KlrCongruenceClass *cls_dst = _get_class(ctx, dst);
     KlrCongruenceClass *cls_src = _get_class(ctx, src);
 
+    /*
+     * Already in the same class: do not merge. The dst/src pointers may
+     * differ yet refer to the same class -- the repr held by the caller can
+     * go stale after a previous merge (including a leader swap). Allowing
+     * it would let _union_class(A, A) self-merge, emptying the member list
+     * and spinning the fixed-point loop forever.
+     */
+    if (cls_dst == cls_src) return false;
+
     /* Direct double-pointer swap layout dynamically aligns the leader ranking */
     _elect_leader(&cls_dst, &cls_src);
 
@@ -368,17 +430,15 @@ static void _dump_congruence_classes(KlrCoalesceContext *ctx, const char *phase_
         class_counter++;
         int class_size = vector_size(&cls->members);
 
-        log_info("[COALESCE] Class #%d [Leader repr: %s, Base LiveInterval: [%d, %d), Members: %d]",
-                 class_counter, klr_value_name(cls->repr->val), cls->repr->start, cls->repr->end,
-                 class_size);
+        log_info("[COALESCE] Class #%d [Leader repr: %s, Members: %d]", class_counter,
+                 klr_value_name(cls->repr->val), class_size);
 
         /* Step inside the class master roster vector to dump all active sub-members */
         for (int i = 0; i < class_size; i++) {
             KlrCongruenceMember *sub_m = vector_get(&cls->members, i);
             ASSERT(sub_m && sub_m->key);
 
-            log_info("[COALESCE]   └─ Member %d: %s, LiveRange: [%d, %d)", i + 1,
-                     klr_value_name(sub_m->key->val), sub_m->key->start, sub_m->key->end);
+            log_info("[COALESCE]   └─ Member %d: %s", i + 1, klr_value_name(sub_m->key->val));
         }
     }
 
@@ -443,6 +503,8 @@ static void klr_coalesce_run_analysis(KlrFunc *fn, KlrCoalesceContext *ctx)
                     /* Try Merge triggers the interval overlap check and migration engine */
                     if (_try_merge(ctx, repr_dst, repr_src)) {
                         changed = true;
+                        /* phi may have joined the operand's class; refresh the repr to avoid a stale one */
+                        repr_dst = _find_repr(ctx, (KlrValue *)op);
                         log_info("[COALESCE] Success: Merged %s with operand %s in iteration %d",
                                  klr_value_name((KlrValue *)op), klr_value_name(oper),
                                  iteration_count);
@@ -929,21 +991,21 @@ func @test9(%a int64, %b int64) int64 {
         jmp label %bb2
 
   %bb2(while-cond):
-        %x.phi.0 = phi %1 int64, %a int64   ; ← 死 PHI，等待 DCE
+        %x.phi.0 = phi %1 int64, %a int64   ; ← dead PHI, awaits DCE
         move %lc, %x.phi.0         ; ← %x.phi.1/%x.phi.2 pred bb2
-        %2 = cmplt %lc int64, 10 int64      ; ← Use 替换
+        %2 = cmplt %lc int64, 10 int64      ; ← use replaced
         branch %2 bool, label %bb3, label %bb4
 
   %bb3(while-body):
-        %x.phi.1 = phi %x.phi.0 int64, %3 int64  ; ← 死 PHI
-        %3 = add %lc int64, 2 int64              ; ← Use 替换
+        %x.phi.1 = phi %x.phi.0 int64, %3 int64  ; ← dead PHI
+        %3 = add %lc int64, 2 int64              ; ← use replaced
         move %lc, %3               ; ← %x.phi.1/%x.phi.2 pred bb3
         %4 = cmplt %3 int64, 10 int64
         branch %4 bool, label %bb3, label %bb4
 
   %bb4(while-end):
-        %x.phi.2 = phi %x.phi.0 int64, %3 int64  ; ← 死 PHI
-        ret %lc int64                            ; ← Use 替换
+        %x.phi.2 = phi %x.phi.0 int64, %3 int64  ; ← dead PHI
+        ret %lc int64                            ; ← use replaced
 }
 */
 static void klr_coalesce_rewrite(KlrFunc *fn, KlrCoalesceContext *ctx)
@@ -1090,10 +1152,10 @@ int klr_phi_coalescing_exit_ssa_pass(KlrFunc *fn)
 
     KlrCoalesceContext ctx;
     klr_coalesce_context_init(&ctx);
+    ctx.fn = fn;
+    klr_domtree_build(&ctx.domtree, fn);
 
-    _assign_coord(fn);
-
-    // 1. Collect all unique values (PHIs and their operands) and build intervals [start, end)
+    // 1. Collect all unique values (PHIs and their operands)
     KlrBasicBlock *bb;
     basic_block_foreach(bb, fn) {
         KlrInsn *op;
@@ -1116,6 +1178,7 @@ int klr_phi_coalescing_exit_ssa_pass(KlrFunc *fn)
     klr_coalesce_rewrite(fn, &ctx);
 
     // 4. Reclaim context resources
+    klr_domtree_fini(&ctx.domtree);
     klr_coalesce_context_fini(&ctx);
 
     log_info("Finished phi coalescing pass for function: %s", fn->name);

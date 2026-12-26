@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
 //
 // issue-94: phi coalescing treated a constant as an empty live interval [0, 0),
 // so it never interfered with anything and every PHI fed by the same constant
