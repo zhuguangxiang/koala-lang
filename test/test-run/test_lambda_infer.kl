@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
 //
 // A lambda parameter may omit its type when an expected function type supplies
 // it (Manual, "Functions"). These are the positions that provide one.

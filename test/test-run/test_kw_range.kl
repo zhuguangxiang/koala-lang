@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
 
 // The range constructor fills in the parameters the caller left out: range(stop)
 // means range(0, stop, 1) and range(start, stop) means range(start, stop, 1).

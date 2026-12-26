@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
 
 // A required positional parameter can also be passed by keyword. Keyword
 // arguments may come in any order, but every parameter that was not already

@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
 
 type IntFn = func(int) int
 

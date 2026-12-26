@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
 //
 // de-SSA copy propagation: a let chain forwards to its single definition,
 // a let bound to a `var` that is assigned again must NOT be forwarded.

@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
 
 // Statically indexing a variadic parameter. The variadic slot is a tuple whose
 // length is only known at the call site, so `xs[1]` has to resolve to the

@@ -82,16 +82,29 @@ static int compile(const char *input, const char *display_name, const char *outp
     if (!opt->debug) {
         argv[n++] = "--fusion";
         argv[n++] = "--tail-call";
+    } else {
+        // In debug mode, do not enable fusion and tail-call optimizations
+        argv[n++] = "-g";
     }
 
     argv[n++] = "--write-klc";
 
-    if (opt->debug) {
-        argv[n++] = "-g";
-    }
-
-    if (opt->enable_ssa) {
-        argv[n++] = "--ssa";
+    if (opt->optimize == 0 || opt->optimize == 1) {
+        argv[n++] = "--opt";
+    } else if (opt->optimize == 2) {
+        if (opt->debug) {
+            /*
+             * The debug profile keeps the traditional pipeline: -O2 falls back
+             * to -O1 (--opt) so SSA is not mixed with -g / simple RA / no inline.
+             */
+            fprintf(stderr, "koala: warning: -O2 ignored in --debug mode\n");
+            argv[n++] = "--opt";
+        } else {
+            // In non-debug mode, -O2 enables SSA-based optimizations
+            argv[n++] = "--ssa";
+        }
+    } else {
+        UNREACHABLE();
     }
 
     if (opt->enable_int_trap) {
@@ -118,8 +131,8 @@ static int compile(const char *input, const char *display_name, const char *outp
         argv[n++] = "--unroll";
     }
 
-    if (opt->enable_recursive_self_inline) {
-        argv[n++] = "--recursive-self-inline";
+    if (opt->enable_rsi) {
+        argv[n++] = "--rsi";
     }
 
     if (opt->dump) {

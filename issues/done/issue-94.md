@@ -144,6 +144,8 @@ SSA 层本身是**对的**（`%a.phi.0` 与 `%b.phi.0` 是两个不同的 phi，
 
 同在 `phi_coalescing.c` 的已修问题：嵌套 for-each + if 的 `move` 放错块（本轮之前已修）。
 
-另有一条待议的 de-ssa critical-edge 问题，与本节同属「phi copy 落点」这一类，宜一并考虑。
+de-ssa critical-edge 问题**已解决**（原记录写作「待议」，系旧版代码状态）：`_split_edge()` + `_place_edge_copies()` + `_emit_parallel_copy()`（`1f1118cb` 引入），由 `test_ssa_parallel_copy.kl` 覆盖。
+
+「线性区间不感知 CFG」遗留项已构造出真实复现并立单 [gh-161](../issue-gh-161.md)（LICM 提升值跨回边活跃被漏判干涉，`--ssa` 结果错误）。
 
 </details>

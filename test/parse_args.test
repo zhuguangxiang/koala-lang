@@ -44,7 +44,7 @@
 // DELIM-NEXT: arg=/tmp/demo
 
 // Case 6: multiple VM options after "++".
-// RUN: %koala %S/inputs/args.kl foo ++ --dump=ast --ssa | filecheck %s --check-prefix=DMULTI
+// RUN: %koala %S/inputs/args.kl foo ++ --dump=ast -O2 | filecheck %s --check-prefix=DMULTI
 // DMULTI: argc=1
 // DMULTI-NEXT: arg=foo
 
@@ -78,7 +78,7 @@
 // ONLYOPTS: {{[Uu]sage}}
 
 // Case 13: VM options both before the script and after "++".
-// RUN: %koala --dump=code %S/inputs/args.kl --lib ++ --ssa | filecheck %s --check-prefix=BOTH
+// RUN: %koala --dump=code %S/inputs/args.kl --lib ++ -O2 | filecheck %s --check-prefix=BOTH
 // BOTH: argc=1
 // BOTH-NEXT: arg=--lib
 
@@ -105,7 +105,7 @@
 // STDIN-NEXT: arg=y
 
 // Case 17: "-" with VM options after "++".
-// RUN: cat %S/inputs/args.kl | %koala - x ++ --ssa | filecheck %s --check-prefix=STDINDELIM
+// RUN: cat %S/inputs/args.kl | %koala - x ++ -O2 | filecheck %s --check-prefix=STDINDELIM
 // STDINDELIM: prog=-
 // STDINDELIM-NEXT: argc=1
 // STDINDELIM-NEXT: arg=x
@@ -115,7 +115,7 @@
 // EVAL: [-e, a, b]
 
 // Case 19: -e code with top-level statements, args before "++" only.
-// RUN: %koala -e 'import "std/sys"; let a = sys.args(); print(a.len(), a[1])' x ++ --ssa | filecheck %s --check-prefix=EVALDELIM
+// RUN: %koala -e 'import "std/sys"; let a = sys.args(); print(a.len(), a[1])' x ++ -O2 | filecheck %s --check-prefix=EVALDELIM
 // EVALDELIM: 2 x
 
 // Case 20: -c cannot be combined with -e.

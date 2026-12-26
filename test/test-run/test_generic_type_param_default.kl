@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
 // A generic function whose TYPE PARAMETER carries a default ([T = int] / [T = str])
 // combined with a value-parameter default. Omitting the type argument fills T from
 // its default; an explicit type argument overrides it. mk() has no value argument to

@@ -28,15 +28,16 @@ static void print_usage(const char *prog)
         "  -e <code>            Run <code> as the program\n"
         "  -c                   Compile only (supports .kl file or directory as module)\n"
         "  -o <file>            Output .klc file\n"
-        "  --ssa                Enable SSA construction stage.\n"
+        "  -O, -O1              Enable basic optimizations (default): const/copy prop,\n"
+        "                       LVN, DCE, CFG cleanup.\n"
+        "  -O2                  Enable SSA-based optimizations: SCCP, GVN, LICM, etc.\n"
         "  --no-inline          Do not inline functions (inlined by default).\n"
         "  --no-jit             Run in the interpreter only (JIT enabled by default).\n"
         "  --debug              Source-level debug mode (implies --no-jit).\n"
         "  --fast-exit          Skip per-object heap teardown at exit (off by default).\n"
         "  --domtree            Build the dominator tree.\n"
         "  --unroll             Unroll small counted loops (needs --domtree).\n"
-        "  --recursive-self-inline\n"
-        "                       Inline direct self-recursive calls (needs opt).\n"
+        "  --rsi                Inline direct self-recursive calls (needs opt).\n"
         "  --int-trap           Enable trap checking for integer cast.\n"
         "  --float-trap         Enable trap checking for float cast.\n"
         "  --dump=<list>        Dump internal information.\n"
@@ -47,7 +48,7 @@ static void print_usage(const char *prog)
         "                           ir        - optimized IR (after opt passes)\n"
         "                           domtree   - dominator tree info\n"
         "                           unroll-ir - IR after loop unrolling\n"
-        "                           recursive-self-inline-ir - IR after recursive self inlining\n"
+        "                           rsi-ir    - IR after recursive self inlining\n"
         "                           lir       - LIR (after isel/regalloc)\n"
         "                           vreg      - dump virtual register info\n"
         "                           code      - codegen output\n"
@@ -119,6 +120,21 @@ static int _parse_args(int argc, char *argv[], const char *optstring,
             case 'o':
                 opt->output = optarg;
                 break;
+            case 'O':
+                /*
+                 * -O / -O1: traditional optimizations; -O2: SSA optimizations.
+                 * The level is an optional attached argument (-O2), so a bare
+                 * -O has no optarg and defaults to level 1.
+                 */
+                if (!optarg || strcmp(optarg, "1") == 0) {
+                    opt->optimize = 1;
+                } else if (strcmp(optarg, "2") == 0) {
+                    opt->optimize = 2;
+                } else {
+                    fprintf(stderr, "%s: unknown optimization level '-O%s'\n", argv[0], optarg);
+                    return -1;
+                }
+                break;
             case 'h':
                 print_usage(argv[0]);
                 return -1;
@@ -139,33 +155,30 @@ static int _parse_args(int argc, char *argv[], const char *optstring,
                 opt->pkg_name[MAX_PATH_LEN - 1] = 0;
                 break;
             case 5:
-                opt->enable_ssa = 1;
-                break;
-            case 6:
                 opt->test_mode = 1;
                 break;
-            case 7:
+            case 6:
                 opt->strip_lineinfo = 1;
                 break;
-            case 8:
+            case 7:
                 opt->disable_inline = 1;
                 break;
-            case 9:
+            case 8:
                 opt->enable_domtree = 1;
                 break;
-            case 10:
+            case 9:
                 opt->enable_unroll = 1;
                 break;
-            case 11:
-                opt->enable_recursive_self_inline = 1;
+            case 10:
+                opt->enable_rsi = 1;
                 break;
-            case 12:
+            case 11:
                 opt->disable_jit = 1;
                 break;
-            case 13:
+            case 12:
                 opt->fast_exit = 1;
                 break;
-            case 14:
+            case 13:
                 opt->debug = 1;
                 break;
             default:
@@ -218,23 +231,14 @@ int kl_parse_args(int argc, char *argv[])
     KoalaOptions *opt = &kl_cmd_opt;
 
     static struct option long_opts[] = {
-        { "dump", required_argument, 0, 1 },
-        { "int-trap", no_argument, 0, 2 },
-        { "float-trap", no_argument, 0, 3 },
-        { "help", no_argument, 0, 'h' },
-        { "version", no_argument, 0, 'v' },
-        { "package-name", required_argument, 0, 4 },
-        { "ssa", no_argument, 0, 5 },
-        { "test", no_argument, 0, 6 },
-        { "strip-lineinfo", no_argument, 0, 7 },
-        { "no-inline", no_argument, 0, 8 },
-        { "domtree", no_argument, 0, 9 },
-        { "unroll", no_argument, 0, 10 },
-        { "recursive-self-inline", no_argument, 0, 11 },
-        { "no-jit", no_argument, 0, 12 },
-        { "fast-exit", no_argument, 0, 13 },
-        { "debug", no_argument, 0, 14 },
-        { 0, 0, 0, 0 },
+        { "dump", required_argument, 0, 1 }, { "int-trap", no_argument, 0, 2 },
+        { "float-trap", no_argument, 0, 3 }, { "help", no_argument, 0, 'h' },
+        { "version", no_argument, 0, 'v' },  { "package-name", required_argument, 0, 4 },
+        { "test", no_argument, 0, 5 },       { "strip-lineinfo", no_argument, 0, 6 },
+        { "no-inline", no_argument, 0, 7 },  { "domtree", no_argument, 0, 8 },
+        { "unroll", no_argument, 0, 9 },     { "rsi", no_argument, 0, 10 },
+        { "no-jit", no_argument, 0, 11 },    { "fast-exit", no_argument, 0, 12 },
+        { "debug", no_argument, 0, 13 },     { 0, 0, 0, 0 },
     };
 
     /* Reset getopt internal state */
@@ -244,7 +248,7 @@ int kl_parse_args(int argc, char *argv[])
      * STAGE 1: Parse VM options before the script path.
      * The "+" prefix enforces POSIX mode, stopping right at the script path.
      */
-    int res = _parse_args(argc, argv, "+ce:o:hv", long_opts, opt);
+    int res = _parse_args(argc, argv, "+ce:o:O::hv", long_opts, opt);
     if (res != 0) return res;
 
     /*
@@ -306,7 +310,7 @@ int kl_parse_args(int argc, char *argv[])
      */
     if (delimiter_idx != -1) {
         optind = delimiter_idx + 1;
-        res = _parse_args(argc, argv, "co:hv", long_opts, opt);
+        res = _parse_args(argc, argv, "co:O::hv", long_opts, opt);
         if (res != 0) {
             free(script_argv);
             return res;

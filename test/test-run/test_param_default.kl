@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
 // A concrete-typed default on a generic function must survive specialization: the
 // clone's ArgInfo has no param VarSymbol, so the default rides on ArgInfo.dfl_val
 // (write_meta_func's no-symbol path). plain() exercises the parsed-func path where

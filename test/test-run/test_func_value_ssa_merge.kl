@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
 //
 // Function values merging across control flow. A function symbol is a
 // constant-like IR value (module-level, no definition point), so an if

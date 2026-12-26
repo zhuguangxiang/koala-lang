@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
 //
 // Exotic but legal lambda spellings: lexical variants ('{' and '|' separated
 // by spaces/tabs, a newline inside the parameter list), bodies ending in every

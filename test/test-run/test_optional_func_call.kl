@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
 //
 // Calling an optional function value after a nil check. Narrowing gives the
 // local a shadow symbol carrying the unwrapped type: parse_call and irgen must

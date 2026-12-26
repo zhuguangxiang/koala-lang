@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
 //
 // A `for` body that contains an `if` splits into several basic blocks, so the
 // source of the loop back-edge is the merge block of the `if` rather than the

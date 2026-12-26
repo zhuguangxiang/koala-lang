@@ -1,6 +1,6 @@
 // RUN: koala %s | filecheck %s
 // RUN: koala %s ++ --domtree --unroll | filecheck %s
-// RUN: koala %s ++ --ssa --unroll | filecheck %s
+// RUN: koala %s ++ -O2 --unroll | filecheck %s
 // RUN: koalac %s --cgen --ssa --unroll --write-klc -o %t.klc && koala %t.klc | filecheck %s
 
 // The unrolled loops give the same results as the loops.

@@ -1,4 +1,4 @@
-// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
 // RUN: koalac %s --cgen --ssa --write-klc -o %t.klc && koala %t.klc | filecheck %s
 
 // Test: Runtime verification that SCCP optimizations preserve correctness.
