@@ -1,0 +1,91 @@
+// RUN: koalac %s --opt --dump=ir | filecheck %s --check-prefix=OPT
+// RUN: koalac %s --ssa --dump=ssa | filecheck %s --check-prefix=SSA
+//
+// gh-166 item 3: 'f!' with 'f' a function symbol is a no-op unwrap, a function is
+// never nil, so both paths drop the cast. -O1 folds it in const-copy-prop
+// (const_copy_prop.c:1432-1441), -O2 in the de-SSA cleanup (ssa_copy_prop.c):
+// phi coalescing is what puts the symbol into the cast, so SCCP never sees it.
+// An extfunc ('len') takes the same path as a koala function.
+//
+// A nil, or a value merged from several definitions, keeps the cast: isel lowers
+// it to nil_check, which panics at run time. See test-run/test_func_unwrap_o2.kl
+// for the run-time semantics.
+
+type IntFn = func(int) int
+type LenFn = func(Sized) int
+
+func twice(v int) int { return v * 2 }
+
+func let_unwrap() int {
+    let a IntFn? = twice
+    return a!(2)
+}
+
+func ext_unwrap() int {
+    let f LenFn? = len
+    return f!("abcd")
+}
+
+// a single-assignment var: -O1 keeps the cast (resolve_func_value() only resolves
+// an immutable local, inline.c:376-388), SSA renaming already replaced the load
+// by the symbol itself. The strength divergence is tracked by gh-171.
+func var_unwrap() int {
+    var a IntFn? = twice
+    return a!(3)
+}
+
+func let_nil() int {
+    let a IntFn? = nil
+    return a!(4)
+}
+
+func merged(c bool) int {
+    var a IntFn? = nil
+    if c { a = twice }
+    return a!(5)
+}
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter {{[0-9]+}}) [@let_unwrap] ---
+// OPT-NOT: cast
+// OPT: %0 = call @twice [const], 2 int64
+// OPT-NEXT: ret %0 int64
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter {{[0-9]+}}) [@ext_unwrap] ---
+// OPT: %0 = make_intf 'abcd' str [intf-table-index = {{[0-9]+}}] to std/builtin.Sized
+// OPT-NEXT: %1 = call @len [path = 'std/builtin'], %0 std/builtin.Sized
+// OPT-NEXT: ret %1 int64
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter {{[0-9]+}}) [@var_unwrap] ---
+// OPT: %0 = cast %a (func(int64)int64)? to func(int64)int64
+// OPT-NEXT: %1 = call %0 func(int64)int64, 3 int64
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter {{[0-9]+}}) [@let_nil] ---
+// OPT: %0 = cast %a (func(int64)int64)? to func(int64)int64
+// OPT-NEXT: %1 = call %0 func(int64)int64, 4 int64
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter {{[0-9]+}}) [@merged] ---
+// OPT: %0 = cast %a (func(int64)int64)? to func(int64)int64
+// OPT-NEXT: %1 = call %0 func(int64)int64, 5 int64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@let_unwrap] ---
+// SSA-NOT: cast
+// SSA: %0 = call @twice [const], 2 int64
+// SSA-NEXT: ret %0 int64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@ext_unwrap] ---
+// SSA: %0 = make_intf 'abcd' str [intf-table-index = {{[0-9]+}}] to std/builtin.Sized
+// SSA-NEXT: %1 = call @len [path = 'std/builtin'], %0 std/builtin.Sized
+// SSA-NEXT: ret %1 int64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@var_unwrap] ---
+// SSA-NOT: cast
+// SSA: %0 = call @twice [const], 3 int64
+// SSA-NEXT: ret %0 int64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@let_nil] ---
+// SSA: %0 = cast %a (func(int64)int64)? to func(int64)int64
+// SSA-NEXT: %1 = call %0 func(int64)int64, 4 int64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@merged] ---
+// SSA: %0 = cast %lc.a.phi.0 (func(int64)int64)? to func(int64)int64
+// SSA-NEXT: %1 = call %0 func(int64)int64, 5 int64

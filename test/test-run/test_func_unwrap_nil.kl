@@ -1,0 +1,30 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ -O2 | filecheck %s
+//
+// gh-166 item 3: the unwrap fold removes the cast of a function symbol only. A
+// nil keeps its nil_check and panics at run time, on -O1 and on -O2 alike, while
+// a value merged from two definitions still calls the function it was given.
+
+type IntFn = func(int) int
+
+func twice(v int) int { return v * 2 }
+
+func let_nil() int {
+    let a IntFn? = nil
+    return a!(2)
+}
+
+func merged(c bool) int {
+    var a IntFn? = nil
+    if c { a = twice }
+    return a!(3)
+}
+
+print(merged(true))
+print(let_nil())
+
+// CHECK: 6
+// CHECK: Failure in func 'let_nil'
+// CHECK: test_func_unwrap_nil.kl", line {{[0-9]+}}, in let_nil
+// CHECK: Error: forced unwrap (`!`) of a nil value

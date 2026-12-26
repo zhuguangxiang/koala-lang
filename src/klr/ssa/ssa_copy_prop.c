@@ -11,11 +11,15 @@
  * runs no const-copy-prop, so without this pass they survive to the back end.
  *
  * Only `let` copies are forwarded, and globally: a let has a single definition,
- * so its source can replace every use. Nothing is folded here — SCCP already
+ * so its source can replace every use. No operation is folded here — SCCP already
  * folded what is safe with run-time semantics, and the operations it left (a
  * trapping division, a wrapping addition) must keep those semantics, not the
  * front-end's literal ones. `var` locals, including the de-SSA class locals, are
  * mutable and are left untouched.
+ *
+ * The one cast this pass removes is the unwrap of a function ('f!'), which is a
+ * no-op rather than a fold: phi coalescing is what puts the function symbol into
+ * the cast, so SCCP never sees that shape.
  */
 
 #include "cmd.h"
@@ -118,7 +122,31 @@ static int propagate_let_move(KlrInsn *insn)
     return 0;
 }
 
-/* returns the number of let moves forwarded */
+/*
+ * 'f!' with 'f' a function symbol: a function is never nil, so the unwrap does
+ * nothing and the cast goes away, matching -O1's const-copy-prop
+ * (const_copy_prop.c:1432-1441). The prototype must match exactly, a cast to a
+ * different function type is a real conversion and stays.
+ */
+static int fold_func_unwrap(KlrInsn *insn)
+{
+    if (insn->error) return 0;
+
+    KlrValue *src = insn_oper_value(insn, 0);
+    TypeSpec *proto = NULL;
+    if (klr_is_func(src)) {
+        proto = ((KlrFunc *)src)->proto;
+    } else if (klr_is_extfunc(src)) {
+        proto = ((KlrExtFunc *)src)->proto;
+    }
+    if (!proto) return 0;
+
+    if (!type_spec_equal_exact(proto, insn->ts)) return 0;
+
+    return replace_all_uses_with(src, (KlrValue *)insn);
+}
+
+/* returns the number of let moves forwarded and function unwraps removed */
 int klr_ssa_copy_prop_pass(KlrFunc *fn)
 {
     int total = 0;
@@ -129,8 +157,13 @@ int klr_ssa_copy_prop_pass(KlrFunc *fn)
         basic_block_foreach(bb, fn) {
             KlrInsn *insn;
             insn_foreach(insn, bb) {
-                if (insn->code != OP_MOVE) continue;
-                if (propagate_let_move(insn)) {
+                int forwarded = 0;
+                if (insn->code == OP_MOVE) {
+                    forwarded = propagate_let_move(insn);
+                } else if (insn->code == OP_IR_CAST) {
+                    forwarded = fold_func_unwrap(insn);
+                }
+                if (forwarded) {
                     changed = 1;
                     total++;
                 }

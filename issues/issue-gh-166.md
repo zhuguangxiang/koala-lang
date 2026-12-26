@@ -4,12 +4,12 @@
 
 - [x] 1. **float div0/mod0 IEEE 折叠**：去掉 `sccp_fold.c:333/337` 的 `y == 0.0` 拒折守卫，按 IEEE 折出 inf/nan（`-O1` 宏生成折叠器本就如此）；消除 `-O2` 编译 `koala/math` 的 `isel.c:395` 崩溃；对拍补 float div0/mod0 用例 + math `INF/NAN` 形状 `-O2` 回归（原 gh-160 三期）（✅ 2026-12-26：对拍 4 例双 RUN + test_float_inf_nan.kl O1/O2 + 最小复现 -O2/--no-inline + math 包 -O2 2 tests + test-debug 761 lit/18 ctest 全绿）
 - [x] 2. **float `%` 负数结果对齐**：SCCP 补 `if (res < 0.0) res += y` Python 式调整，与 `-O1`/前端（`parser_expr.c:4507`）一致（方向 A，按「严格对齐 const_copy_prop」指令）；编译期 vs 运行时（`floatobj.c:220`/`jit.c:1148` 纯 fmod）的既有分裂另行记录；对拍补 `-5.0 % 3.0` 等用例（原 gh-160 三期）（✅ 2026-12-26：对拍 3 例双 RUN（1.0/2.0/-5.0）+ test_sccp.kl float_mod 期望 -1→2（该 -O2 测试原锁定旧 SCCP 行为，-O1 实测输出 2）+ test-debug 761 lit/18 ctest 全绿；运行时分裂实证：解释器 `_float_mod` 与 JIT `emit_float_mod` 均纯 fmod，归 gh-168）
-- [ ] 3. **函数 unwrap cast 折叠**：SCCP 补 `f!`（f 传播为函数值，永不为 nil）的 unwrap 折叠，对齐 `const_copy_prop.c:1432-1441` 的 `klr_is_func/klr_is_extfunc` 分支；对拍用例
+- [x] 3. **函数 unwrap cast 折叠**：`f!`（f 为函数值，永不为 nil）的 unwrap 折叠，对齐 `const_copy_prop.c:1432-1441` 的 `klr_is_func/klr_is_extfunc` 分支；对拍用例（✅ 2026-12-27：折叠点落在 de-ssa 清理 pass `ssa_copy_prop.c` 而非 SCCP——phi coalescing 才把函数符号喂进 cast，SCCP 阶段操作数仍是 let local；新增 `fold_func_unwrap`（func/extfunc + proto 精确相等才折）；新增 `test-ir/test_ssa_func_unwrap.kl` 双 RUN 对拍、`test-run/test_func_unwrap_o2.kl` 与 `test_func_unwrap_nil.kl` 三 RUN（O1 / O2 / O2-no-jit），`test_opt_func_bang_call.kl` 补 `-O2` RUN；全量 debug 766 lit / 18 ctest 全绿）
 - [ ] 4. **内联后窄化整型双常量折叠**（原 gh-164 项 A）：查清 SSA 侧机制（O1 有 `is_number_type_change` move 守卫，SSA phi 路径无等价物），修复 `isel.c:395 ASSERT(INLINED)`；为 `test_number_move_no_prop.kl` / `test_number_narrow_values.kl` 启用 `-O2` RUN
 - [ ] 5. **恒等 `cast T to T` 消除**（原 gh-164 项 B）：trait/class 单例 self 的恒等 cast 在 SCCP/de-ssa 消除或 isel 正确 lower，修复 `isel.c:1181 ASSERT(0)`；为 `test_class_to_trait.kl` 启用 `-O2` RUN
 - [ ] 6. **死分支诊断口径对齐**：O1 对死块也报常量错误，SCCP 只报可达块（`test_dead_branch_div0_diverge.kl` 锁定）；严格对齐需补一遍全块诊断扫描（或经确认保留差异并记录理由）
 - [ ] 7. **-g 调试 let 名字保留验证**：O1 有 `simple_ra_enabled()` 守卫（[done/issue-168](done/issue-168.md)），SCCP/de-ssa 未见等价守卫；验证 `-O2 -g` 是否丢 let 名字，若丢补保护
-- [ ] 8. **机制差异抽查**：ret 转发、var 拷贝传播、OP_IR_LOCAL/MAKE_INTF/UPCAST_INTF let 转发在 SSA 下的等价性抽查（预期等价，逐项对拍确认）
+- [ ] 8. **机制差异抽查**：ret 转发、var 拷贝传播、OP_IR_LOCAL/MAKE_INTF/UPCAST_INTF let 转发在 SSA 下的等价性抽查（预期等价，逐项对拍确认）；var 函数值一项已实证**不等价**（-O1 要求 local immutable，-O2 只看单定义），归 [gh-171](issue-gh-171.md) 跟踪
 - [ ] 9. **全量验证**：对拍套件扩齐后 debug/asan/release 全量回归绿；最小复现 `pub let INF = 1.0/0.0` 在 `-O2` 编译通过；`koala/math` `-O2` 构建通过
 - [ ] 10. **收尾**：恢复 `libs/koala/__ws__.toml`（备份 `/tmp/koala_ws_orig.toml`，是否保留 `-O2` 届时定）；处置 `libs/std` `-O2`/builtin `--ssa` 未安装改动；恢复 19 包 `-O2` 扫描（json kldb logging math random re readline redis shlex socket sse sqlite3 tarfile time tls toml uuid wombat zipfile zlib），遇错即停
 
@@ -148,6 +148,46 @@ func f() float64 { return -5.0 % 3.0 }
 9. **项 9/10（验证收尾）**：全量回归三套；恢复 __ws__.toml；处置 std/builtin 未安装改动；
    恢复 19 包 -O2 扫描（依赖序：time→datetime→logging；socket→tls→redis；zlib→gzip→tarfile/zipfile；
    math→json→sse；base64/crypto→uuid；readline→kldb；toml→wombat；其余独立），遇错即停记录。
+
+</details>
+
+---
+
+<details>
+<summary>✅ 项 3 实施记录（2026-12-27）</summary>
+
+**折叠点与立项描述的偏差**：立项写「SCCP 补」，实测 SCCP 阶段 cast 的操作数还是 let local
+（`cast %g (func)? to func`），函数符号是 `exit_ssa_func` 里 `klr_phi_coalescing_exit_ssa_pass`
+之后才出现的（`ssa.c:430-448`：coalescing → `klr_ssa_copy_prop_pass` → dce → normalize）。
+`type_allowed_to_prop` 对 func 类型返回 0，所以也不是 let 转发做的。因此折叠放在 de-ssa 清理
+pass `ssa_copy_prop.c`，新增 `fold_func_unwrap`：`insn->error == 0` 且操作数为 func/extfunc
+且 `type_spec_equal_exact(proto, insn->ts)` 才 RAUW 掉 cast（proto 不等的真转换保留）。
+
+**形状对拍（`/tmp/probe_unwrap.kl` 实测终态 IR）**：
+
+| 形状 | -O1 | -O2（修复后） |
+|---|---|---|
+| `let a IntFn? = twice; a!(2)` | `call @twice [const], 2` | 同上 ✅ |
+| `let f LenFn? = len; f!("abcd")`（extfunc） | `make_intf` + `call @len [path='std/builtin']` | 逐字相同 ✅ |
+| `var a IntFn? = twice; a!(3)`（单赋值） | 保留 `cast %a (func)? to func` | 折掉 → `call @twice [const], 3`（优化强度差异，已开 [gh-171](issue-gh-171.md)） |
+| `let a IntFn? = nil; a!(4)` | 保留 cast（isel → nil_check） | 保留 ✅ |
+| `var a` 由 nil/函数合并后 `a!(5)` | 保留 cast | 保留 `cast %lc.a.phi.0` ✅ |
+
+**新增/改动用例**：`test/test-ir/test_ssa_func_unwrap.kl`（OPT/SSA 双 RUN，覆盖上表 5 形状）、
+`test/test-run/test_func_unwrap_o2.kl`（let/var/链式 let/参数 unwrap/phi 合并，O1+O2+O2-no-jit）、
+`test/test-run/test_func_unwrap_nil.kl`（nil 仍 panic 的守卫，三 RUN）、
+`test/test-run/test_opt_func_bang_call.kl` 补 `-O2` RUN。
+
+**回归**：`lit` 766 通过 / `LIT_RC=0`，`ctest` 18/18 / `CTEST_RC=0`（日志 `/tmp/reg166_3.log`）。
+
+**顺带发现（既有问题，未在本单修）**：
+
+1. `@intrinsic` 内建（`len`/`hash`）当函数值调用会 panic：`let f LenFn = len; f("abcd")` →
+   `Error: unreachable code executed`（`__builtin__.kl:98-99` 空体，只在直接调用点降级为专用指令）。
+   与 unwrap/优化级别无关，`-O1`/`-O2`/no-jit/`--no-inline` 一致 → 已开 [gh-169](issue-gh-169.md)。
+2. nil 守卫后的 unwrap 告警口径不一致：`let a IntFn? = nil; if a != nil { a!(6) }` 在 `-O1`
+   仍报 `forced unwrap ('!') of a nil value`，`-O2` 不报（`str?` 同样）→ 已开
+   [gh-170](issue-gh-170.md)，方向须与本单项 6 一并拍板。
 
 </details>
 

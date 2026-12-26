@@ -1,0 +1,54 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ -O2 | filecheck %s
+//
+// gh-166 item 3: unwrapping a function value ('f!') before a call, on -O1 and on
+// -O2 with and without the JIT. The unwrap of a symbol is folded away, a merged
+// or nil value keeps its nil check. See test-ir/test_ssa_func_unwrap.kl for the
+// IR of both paths.
+
+type IntFn = func(int) int
+
+func twice(v int) int { return v * 2 }
+
+func let_unwrap() int {
+    let a IntFn? = twice
+    return a!(2)
+}
+
+func var_unwrap() int {
+    var a IntFn? = twice
+    return a!(3)
+}
+
+// the unwrapped value is bound again and called later
+func chained_unwrap() int {
+    let a IntFn? = twice
+    let f = a!
+    return f(7)
+}
+
+// a parameter is not a symbol: the unwrap keeps its nil check
+func param_unwrap(f IntFn?, v int) int {
+    return f!(v)
+}
+
+func merged(c bool) int {
+    var a IntFn? = nil
+    if c { a = twice }
+    return a!(5)
+}
+
+func main() {
+    print(let_unwrap())
+    print(var_unwrap())
+    print(chained_unwrap())
+    print(param_unwrap(twice, 8))
+    print(merged(true))
+}
+
+// CHECK: 4
+// CHECK-NEXT: 6
+// CHECK-NEXT: 14
+// CHECK-NEXT: 16
+// CHECK-NEXT: 10

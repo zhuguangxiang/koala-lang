@@ -559,7 +559,7 @@
 
 ## gh-166. 严格对齐 const_copy_prop，所有功能都对齐（含 gh-160/gh-164）
 
-- [ ] 进行中（2026-12-26）：项 1 float div0/mod0 IEEE 折叠、项 2 float % 负数对齐 O1 已完成（math 包 -O2 解锁，test-debug 761 lit/18 ctest 全绿）；余 ③函数 unwrap cast 不折④内联后窄化双常量（isel.c:395）⑤恒等 cast（isel.c:1181）⑥死分支诊断口径⑦-g let 名字保留待验证。伞形单立项（2026-12-26）吸收 gh-160 三期与 gh-164 全部剩余项（两单已关闭并入 done/）；uint 变号 cast 已实证对齐（gh-159 注记过时）。逐项实现+双 RUN 对拍；2026-12-27 逐包台账（详情页）：koala ws 30 包 `-O2` force 编译 30/30，119 个测试文件在 `-O1`/`-O2` 两种测试驱动 × JIT/no-jit 下均 119/119 全过；`re/test_unicode.kl` 原缺 `@test` 导致 7 个用例空跑，已补属性并复验 7/7（结论仅限 koala ws，项 4/5 的 -O2 isel 崩溃仍未修） → [详情](issue-gh-166.md)
+- [ ] 进行中（2026-12-27）：项 1 float div0/mod0 IEEE 折叠、项 2 float % 负数对齐 O1、项 3 函数 unwrap cast 折叠已完成（项 3 折在 de-ssa 清理 pass `ssa_copy_prop.c`，新增 1 个双 RUN IR 对拍 + 2 个三 RUN 运行用例，test-debug 766 lit/18 ctest 全绿）；余 ④内联后窄化双常量（isel.c:395）⑤恒等 cast（isel.c:1181）⑥死分支诊断口径⑦-g let 名字保留待验证⑧机制抽查⑨三套全量。伞形单立项（2026-12-26）吸收 gh-160 三期与 gh-164 全部剩余项（两单已关闭并入 done/）；uint 变号 cast 已实证对齐（gh-159 注记过时）。逐项实现+双 RUN 对拍；2026-12-27 逐包台账（详情页）：koala ws 30 包 `-O2` force 编译 30/30，119 个测试文件在 `-O1`/`-O2` 两种测试驱动 × JIT/no-jit 下均 119/119 全过；`re/test_unicode.kl` 原缺 `@test` 导致 7 个用例空跑，已补属性并复验 7/7（结论仅限 koala ws，项 4/5 的 -O2 isel 崩溃仍未修） → [详情](issue-gh-166.md)
 
 ## gh-167. de-ssa phi coalescing 在 local 声明处插入 class store 致 use-before-def（readline -O2 崩溃）
 
@@ -568,3 +568,15 @@
 ## gh-168. float `%` 常量折叠与运行时结果不一致（-5.0 % -3.0 折叠得 -5，运行时得 -2）
 
 - [ ] 暂不修（不在 gh-166/gh-167 对齐范围，单独登记）：对齐后 `-O1` 与 `-O2` 常量折叠结果一致，但与运行时不一致（`-5.0 % -3.0` 折叠得 -5、运行时得 -2）；折叠侧三处 `fmod + (res<0) res+=y`（const_copy_prop.c / sccp_fold.c / parser_expr.c），运行时纯 fmod（解释器 `_float_mod`、JIT `emit_float_mod`），语义待议；2026-12-27 裁定：编译期保持对齐 `-O1`、折叠侧不动，分裂由本单跟踪 → [详情](issue-gh-168.md)
+
+## gh-169. @intrinsic 内建 len/hash 当函数值调用 panic：unreachable code executed
+
+- [ ] 待议方向（2026-12-27 立项）：`len`/`hash` 标 `@intrinsic`、函数体空，只在直接调用点降级为专用 IR 指令（`%1 = len %0 Sized`）；取作函数值后是真实 `call @len`，落到空体编译出的 `unreachable` → panic，`-O1`/`-O2`/no-jit/`--no-inline` 表现一致，`@native` 的 `round` 当值正常；方向 A 值调用也做 intrinsic 降级 / B 补 @native 实现 / C 编译期拒绝取作值 → [详情](issue-gh-169.md)
+
+## gh-170. nil 守卫内的 x! 告警口径不一致：-O1 报 forced unwrap of a nil value，-O2 不报
+
+- [ ] 待议方向（2026-12-27 立项）：`let x T? = nil; if x != nil { x! }` 在 -O1 仍报 `forced unwrap ('!') of a nil value`（`const_copy_prop.c:549-559` 逐块扫描、不判可达性），-O2 SCCP 只诊断可达块故不报；`str?` 与可选函数均触发；与 gh-166 项 6 的错误侧同源，方向须一并拍板 → [详情](issue-gh-170.md)
+
+## gh-171. 单赋值 var 的函数值：-O2 去虚化并折 unwrap，-O1 保留间接调用（immutable 门槛）
+
+- [ ] 待议方向（2026-12-27 立项）：`var a IntFn? = twice; a!(3)` 在 -O1 保留 `cast %a` + 间接 call，-O2 折成 `call @twice [const], 3`（非可选 `var f IntFn` 同样）；根因是 -O1 `inline.c:376-388 resolve_func_value()` 要求 local **immutable** 且单定义，-O2 SSA 重命名只看单一定义；`let` 与 int 的 var 无差异，运行结果两路径一致（纯优化强度差异，非正确性）；方向 A 登记不修 / B 放宽 -O1 门槛（需排逃逸）/ C 降 -O2（不建议）；详情页含双路径完整 IR 与用例 → [详情](issue-gh-171.md)

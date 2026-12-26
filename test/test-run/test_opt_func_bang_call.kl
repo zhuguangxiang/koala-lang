@@ -1,4 +1,5 @@
 // RUN: koala %s | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
 // RUN: koalac %s --irgen --dump=no-opt-ir | filecheck %s --check-prefix=IR
 // RUN: koalac %s --cgen --dump=lir,code | filecheck %s --check-prefix=LIR
 
