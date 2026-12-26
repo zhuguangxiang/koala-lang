@@ -56,6 +56,7 @@ class Workspace {
     var root = "."
     var packages = list[Package]()
     var natives = list[WorkspaceNative]()
+    var options = list[str]()
 }
 
 /// Everything needed to compile one native library. Shared by
@@ -233,6 +234,7 @@ func load_workspace(root str) Workspace {
     ws.name = toml_str(sec, "name")
     let ver = toml_str(sec, "version")
     if !ver.empty() { ws.version = ver }
+    ws.options = toml_str_list(sec, "options")
 
     for dir_name in toml_str_list(sec, "packages") {
         let pkg = load_package(root, dir_name)
@@ -266,6 +268,16 @@ func load_workspace(root str) Workspace {
             }
         } else if native_val is toml.Table {
             ws.natives.append(load_workspace_native(native_val))
+        }
+    }
+
+    // A package with no options of its own (absent key or an empty
+    // list) inherits the workspace list. A non-empty list replaces it
+    // entirely: koala has no negation flags, so merging could not undo
+    // a workspace option.
+    for pkg in ws.packages {
+        if pkg.options.len() == 0 {
+            pkg.options = ws.options
         }
     }
 

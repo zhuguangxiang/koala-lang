@@ -2,13 +2,21 @@
 
 ← 返回 [问题列表](../issues.summary.md)
 
+> **本单已并入 [gh-166](../issue-gh-166.md)**（严格对齐 const_copy_prop 超集伞形单，2026-12-26）：
+> 一二期成果保留如下，三期剩余项（float div0/mod0、float % 负数语义、对拍用例）在 gh-166 项 1/2 逐项跟踪实现。
+> 本单关闭（superseded，非修复完成），本页保留历史记录。
+
 - [x] 一期：`kl_ssa_opt` 在 SSA 构建前补跑 `const_copy_prop` pass，消除 `-O1`/`-O2` 编译期诊断差异（含 pm 拆分防重复报错、errors 短路、isel 绕行复评、双 RUN 报错/折叠对照测试）
 - [x] 二期：`fold.c` 改名 `sccp_fold.c` 原地扩展、仅供 SCCP（含二元溢出报错）；`const_copy_prop.c` 与之脱钩；SSA unroll（`unroll_ssa.c`）后的再折叠 + INLINED 诊断豁免（传统 opt 的 `unroll.c`/rsi 不在本单范围）
 - [x] 全量回归：一期 `./test-debug.sh` + `./test-asan.sh` 双绿；二期收尾重跑 debug/asan/release 三配置全绿（lit 759 过 / 761 总 / 1 不支持，唯一失败 `test_readline_exit_seq.kl` 为预存 flaky 已立 gh-165；C 测试 debug/release 18/18、asan 17/17，无 sanitizer 报错）
+- [ ] 三期：浮点 div0/mod0 折叠对齐 const_copy_prop（SCCP `sccp_fold.c:333/337` 拒折，-O1 按 IEEE 折 Inf/NaN；koala/math INF/NAN -O2 崩溃根因）
+- [ ] 三期：浮点 `%` 负结果语义对齐（-O1/前端 Python 风格 `res<0` 调整 vs SCCP/运行时纯 fmod，分裂待拍板）
+- [ ] 三期：对照测试补浮点 div/mod 用例（`test_ssa_fold_parity.kl` 现无覆盖）+ math INF/NAN 形态 -O2 回归
 
 > GitHub：https://github.com/zhuguangxiang/koala-lang/issues/160
 >
 > GitHub 镜像先建（2026-12-25），本详情页为后补的本地事实源（2026-12-26），同号同标题。
+> 2026-12-26 重开：浮点二元折叠迁移不全（见 4️⃣），三期未做。
 > 注意：与存量本地编号 [issue-160](../issue-160.md)（JIT frame clear 开销，GitHub gh-123）**无关**，仅编号撞车。
 
 ---
@@ -85,6 +93,44 @@ $ koalac --ssa cast.kl   → 静默通过
 
 </details>
 
+<details>
+<summary><b>4️⃣ 重开（2026-12-26）：浮点二元折叠迁移缺口，koala/math -O2 编译崩溃</b></summary>
+
+`wombat build koala`（workspace options `-O2`）扫到 math 包：koalac 被 signal 6 中止，
+`isel.c:395 isel_lower_binary: Assertion 'insn->flags & 16' failed`。触发源：
+
+```koala
+pub let INF = 1.0 / 0.0   // libs/koala/math/math.kl:25
+pub let NAN = 0.0 / 0.0   // :28
+```
+
+最小复现：`pub let INF = 1.0 / 0.0` 存单文件，`koala -c -O2` 即崩；`--no-inline` 仍崩
+（与 gh-164 的 inline 交互缺口**独立**）。
+
+机制：`__init__` 里 `div 1.0, 0.0` 喂 `global_set @INF`。-O1 的宏生成折叠器
+（`DEFINE_FOLD_BINARY_FUNC(div, /)`）浮点分支无零守卫，按 IEEE 折出 `inf`/`-nan`，
+global_set 改用常量后 div 死代码被 DCE 删除；-O2 的 `klr_fold_binary`
+（`sccp_fold.c:333/337`）`if (y == 0.0) return NULL` 拒折，div 带双常量活到 isel，
+而 isel 不变量「双常量二元必带 INLINED」被打破 → ASSERT。浮点除零诊断两侧都不报
+（IEEE 有定义，本不该报），缺口纯在折叠。
+
+浮点二元折叠差异全清单（SCCP vs const_copy_prop）：
+
+| 形态 | -O1 const_copy_prop | -O2 sccp_fold.c |
+|---|---|---|
+| `x / 0.0` | IEEE 折 ±Inf/NaN（无守卫） | `:333` 拒折 → isel 断言 |
+| `x % 0.0` | 折 NaN（无守卫） | `:337` 拒折 → 同型隐患 |
+| `x % y` 负结果 | `fmod` 后 `if (res<0) res+=y`（Python 风格，同前端 parser_expr.c:4507） | 纯 `fmod`（C 风格） |
+
+第三行牵出预存语义分裂：运行时 trait natives（floatobj.c:220）与 JIT（jit.c:1148）
+都是纯 fmod——-O1/前端折叠与运行时本就不一致，SCCP 反而与运行时一致。
+常量 `-5.0 % 3.0`：-O1 折 1.0，-O2 折 -2.0。对齐方向待拍板。
+
+对照测试缺口：`test_ssa_fold_parity.kl` 只覆盖 str 比较/range 字段/比较取反/全局传播，
+无浮点 div/mod 用例，故二期收尾全绿未发现本缺口。
+
+</details>
+
 ---
 
 ### 修复方案
@@ -157,6 +203,24 @@ $ koalac --ssa cast.kl   → 静默通过
 </details>
 
 <details>
+<summary><b>🔧 三期：浮点二元折叠对齐（2026-12-26 重开，待授权）</b></summary>
+
+原则沿用二期：SCCP 实现与 const_copy_prop 一致（用户裁定），双 RUN 对照锁一致性。
+
+1. `sccp_fold.c` 浮点分支：DIV/MOD 去掉 `y == 0.0` 守卫，按 IEEE 折叠
+   （`klr_const_float` 可表示 inf/nan，-O1 dump 已证实）；「as the run time
+   computes it」注释随语义决策同步。
+2. 浮点 `%` 负结果：是否加 `if (res < 0) res += y` 取决于语义拍板——
+   对齐 -O1/前端（Python 风格）或维持运行时/JIT（纯 fmod）；若选后者，
+   -O1/前端的调整才是偏差，另行记录。
+3. 测试：`test_ssa_fold_parity.kl` 补浮点 div0/mod0/负 mod 双 RUN；
+   math INF/NAN 形态（`pub let INF = 1.0 / 0.0` + 使用点）-O2 运行回归。
+4. 验收：math 包 -O2 编译通过；koala 全 workspace -O2 扫描续跑；
+   debug/asan/release 三配置全量回归。
+
+</details>
+
+<details>
 <summary><b>⚠️ 风险与边界</b></summary>
 
 - 二期后 SSA 管线不再挂 `const_copy_prop`；`-O1` 的 `kl_optimize` 管线不受影响。
@@ -204,6 +268,7 @@ $ koalac --ssa cast.kl   → 静默通过
 
 - [gh-161](issue-gh-161.md)（已修复）：phi coalescing CFG 干涉，同属 SSA 质量线；其 CLI 配套把驱动 `--ssa` 退役为 `-O2`，本单复现命令中 `--ssa` 均指 `koalac` 编译器开关。
 - [gh-163](issue-gh-163.md)：de-ssa PHASE B 把 optional 使用点重命名为非 optional local（-O2 库级 46 败的统一根因）；出错在 de-ssa 阶段，与本单一期（SSA 前 const_copy_prop）无关。
+- [gh-164](issue-gh-164.md)：同一 isel.c:395 断言的 inline 交互触发（窄化整型）；本单三期的浮点除零触发与其独立（`--no-inline` 仍崩），math INF/NAN 崩溃归本单。
 - `docs/koala_ssa_opt.md` §6 #2（SSA 内 copy prop / 冗余 phi 删除）相邻但独立。
 - 与存量 [issue-160](../issue-160.md)（gh-123，JIT frame clear）无关，仅编号撞车。
 

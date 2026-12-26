@@ -5,6 +5,9 @@
 // so -O1 (const_copy_prop) and -O2 (SCCP) fold the same shapes to the same final
 // IR: str comparison, range field read, comparison inversion and immutable
 // global propagation. The two rule sets are kept consistent by this dual RUN.
+// gh-166 item 1: float div/mod by zero folds per IEEE (inf/nan) on both paths.
+// gh-166 item 2: float '%' of a negative result shifts by the divisor on both
+// paths (the run time keeps plain fmod; that split is gh-168).
 
 let G = 42
 
@@ -22,6 +25,34 @@ func f_not(a int, b int) bool {
 
 func f_global() int {
     return G + 1
+}
+
+func f_div0() float64 {
+    return 1.0 / 0.0
+}
+
+func f_ndiv0() float64 {
+    return -1.0 / 0.0
+}
+
+func f_nan() float64 {
+    return 0.0 / 0.0
+}
+
+func f_mod0() float64 {
+    return 1.0 % 0.0
+}
+
+func f_modneg1() float64 {
+    return -5.0 % 3.0
+}
+
+func f_modneg2() float64 {
+    return 5.0 % -3.0
+}
+
+func f_modneg3() float64 {
+    return -5.0 % -3.0
 }
 
 // OPT-LABEL: --- IR Dump After dead-code-elimination (Iter 2) [@f_str] ---
@@ -67,3 +98,59 @@ func f_global() int {
 // SSA-LABEL: func @f_global() int64
 // SSA: ret 43 int64
 // SSA-NOT: global_get
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter 2) [@f_div0] ---
+// OPT-LABEL: func @f_div0() float64
+// OPT: ret inf float64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@f_div0] ---
+// SSA-LABEL: func @f_div0() float64
+// SSA: ret inf float64
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter 2) [@f_ndiv0] ---
+// OPT-LABEL: func @f_ndiv0() float64
+// OPT: ret -inf float64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@f_ndiv0] ---
+// SSA-LABEL: func @f_ndiv0() float64
+// SSA: ret -inf float64
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter 2) [@f_nan] ---
+// OPT-LABEL: func @f_nan() float64
+// OPT: ret {{-?nan}} float64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@f_nan] ---
+// SSA-LABEL: func @f_nan() float64
+// SSA: ret {{-?nan}} float64
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter 2) [@f_mod0] ---
+// OPT-LABEL: func @f_mod0() float64
+// OPT: ret {{-?nan}} float64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@f_mod0] ---
+// SSA-LABEL: func @f_mod0() float64
+// SSA: ret {{-?nan}} float64
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter 2) [@f_modneg1] ---
+// OPT-LABEL: func @f_modneg1() float64
+// OPT: ret 1.000000 float64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@f_modneg1] ---
+// SSA-LABEL: func @f_modneg1() float64
+// SSA: ret 1.000000 float64
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter 2) [@f_modneg2] ---
+// OPT-LABEL: func @f_modneg2() float64
+// OPT: ret 2.000000 float64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@f_modneg2] ---
+// SSA-LABEL: func @f_modneg2() float64
+// SSA: ret 2.000000 float64
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter 2) [@f_modneg3] ---
+// OPT-LABEL: func @f_modneg3() float64
+// OPT: ret -5.000000 float64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@f_modneg3] ---
+// SSA-LABEL: func @f_modneg3() float64
+// SSA: ret -5.000000 float64

@@ -1,0 +1,24 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
+
+// gh-166 item 1: the math package's INF/NAN shape. Float division/modulo by
+// zero folds per IEEE at -O1 and -O2 alike; -O2 used to leave the double-const
+// div unfolded and crash in isel (isel.c:395 ASSERT(INLINED)).
+
+pub let INF = 1.0 / 0.0
+pub let NEG_INF = -1.0 / 0.0
+pub let NAN = 0.0 / 0.0
+
+func main() {
+    print(INF)
+    print(NEG_INF)
+    print(NAN)
+    print(1.0 % 0.0)
+    print(INF > 0.0, NEG_INF < 0.0, NAN != NAN)
+}
+
+// CHECK: inf
+// CHECK: -inf
+// CHECK: nan
+// CHECK: nan
+// CHECK: true true true

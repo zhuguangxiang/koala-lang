@@ -155,7 +155,8 @@ func wraps(n int) int {
 }
 
 func float_mod(c bool) float64 {
-    // '%' is fmod, which keeps the sign of the dividend
+    // gh-166 item 2: '%' folds as -O1's const-copy-prop: a negative fmod
+    // result shifts by the divisor (-7 % 3 = 2, not fmod's -1)
     var x = 0.0
     if true {
         x = -7.0
@@ -194,4 +195,4 @@ func main() {
 // CHECK: 10
 // CHECK: 301
 // CHECK: -9223372036854775808
-// CHECK: -1
+// CHECK: 2

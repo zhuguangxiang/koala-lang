@@ -557,6 +557,14 @@
 
 - [ ] 已立单（2026-12-23 复现取证；**用户裁定暂不修复**）：顶层 `if true { return }`（及 for/while 体内 return）使 `parse_return`（parser.c:4114）对 `get_current_function()` 返回的 NULL 无条件解引用 `fn_sym->ret` → SIGSEGV（139，debug/release 皆现，gdb 栈坐实）；对照 `parse_break/continue` 有 `find_loop_scope` 判空守卫而 return 缺同类函数上下文守卫，irgen `build_return`（irgen.c:3001）同缺口；方案为镜像守卫干净报错「return statement must be inside a function.」+ 回归测试；关联 gh-40（关键字文案）/gh-44（break/continue 越界，潜伏）均不同 → [详情](issue-gh-154.md)
 
-## gh-164. -O2 下 isel 断言：双常量二元未折叠 / trait 恒等 cast 未消除
+## gh-166. 严格对齐 const_copy_prop，所有功能都对齐（含 gh-160/gh-164）
 
-- [ ] 已立单待修（2026-12-26：`test_number_move_no_prop`/`test_number_narrow_values` 触发 isel.c:395 `ASSERT(INLINED)`（双常量二元未折叠），`test_class_to_trait` 触发 isel.c:1181（`cast Animal to Animal` 恒等 cast 未消除）；-O1 正常；gh-163 守卫开关对照实验证明为 -O2 既有缺口、与 de-ssa optional 修复无关） → [详情](issue-gh-164.md)
+- [ ] 进行中（2026-12-26）：项 1 float div0/mod0 IEEE 折叠、项 2 float % 负数对齐 O1 已完成（math 包 -O2 解锁，test-debug 761 lit/18 ctest 全绿）；余 ③函数 unwrap cast 不折④内联后窄化双常量（isel.c:395）⑤恒等 cast（isel.c:1181）⑥死分支诊断口径⑦-g let 名字保留待验证。伞形单立项（2026-12-26）吸收 gh-160 三期与 gh-164 全部剩余项（两单已关闭并入 done/）；uint 变号 cast 已实证对齐（gh-159 注记过时）。逐项实现+双 RUN 对拍；2026-12-27 逐包台账（详情页）：koala ws 30 包 `-O2` force 编译 30/30，119 个测试文件在 `-O1`/`-O2` 两种测试驱动 × JIT/no-jit 下均 119/119 全过；`re/test_unicode.kl` 原缺 `@test` 导致 7 个用例空跑，已补属性并复验 7/7（结论仅限 koala ws，项 4/5 的 -O2 isel 崩溃仍未修） → [详情](issue-gh-166.md)
+
+## gh-167. de-ssa phi coalescing 在 local 声明处插入 class store 致 use-before-def（readline -O2 崩溃）
+
+- [ ] 两处修复 + readline 收口（2026-12-27）：① `_store_local_class` 改为遍历 local 的 `def_list`、在每个定义指令后补 `move lc, src`（消除 verify abort）；② 新增 `_phi_optional_clash` 合并守卫，拒绝「PHI 归并让块内读点丢掉 optional」的合并（gh-163 守卫只覆盖非 PHI 成员，PHI 走 `replace_all_uses_with` 绕开；readline -O2 崩溃即此：`cmpne _Key?, nil` 变 `cmpne _Key, nil` → isel `OP_NUM_NE` → 兜底 `__ne__` 把 `nil != nil` 判为真）；`-O2` 用 `--force` 重建 readline 后 rl_mem.kl no-jit / JIT 各 30/30 通过（`R=ab`）；新增 `test_phi_coalesce_optional_phi.kl`（默认 / `-O2` 双 RUN），全量 lit 763/764（1 unsupported）+ ctest 18/18 绿；遗留未修：`T? != T?` 在 `cgen.c:951` 断言、兜底 `__ne__` 的 nil 语义 → [详情](issue-gh-167.md)
+
+## gh-168. float `%` 常量折叠与运行时结果不一致（-5.0 % -3.0 折叠得 -5，运行时得 -2）
+
+- [ ] 暂不修（不在 gh-166/gh-167 对齐范围，单独登记）：对齐后 `-O1` 与 `-O2` 常量折叠结果一致，但与运行时不一致（`-5.0 % -3.0` 折叠得 -5、运行时得 -2）；折叠侧三处 `fmod + (res<0) res+=y`（const_copy_prop.c / sccp_fold.c / parser_expr.c），运行时纯 fmod（解释器 `_float_mod`、JIT `emit_float_mod`），语义待议；2026-12-27 裁定：编译期保持对齐 `-O1`、折叠侧不动，分裂由本单跟踪 → [详情](issue-gh-168.md)

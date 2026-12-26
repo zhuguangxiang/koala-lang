@@ -1,0 +1,220 @@
+/*
+ * This file is part of the koala project with MIT License.
+ * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
+ */
+
+// RUN: koala %s --test
+
+// `options` in the manifests:
+//
+// - workspace `options` reach the compiler; a non-empty package list
+//   replaces them entirely, an empty one inherits them.
+// - single-file [[package]] entries and lone package directories
+//   follow the same rules.
+
+import "koala/wombat" as wb
+import "std/fs"
+import "std/ut"
+
+// A workspace `opts` with one directory package `p`. `ws_extra` and
+// `pkg_extra` are extra manifest lines.
+func _workspace(ws_extra str, pkg_extra str) str {
+    let root = fs.make_temp_dir("wombat_opts")!.cat("opts").to_str()
+    fs.mkdir(root)
+    fs.mkdir(fs.Path(root).cat("p").to_str())
+
+    fs.write_str(fs.Path(root).cat("__ws__.toml").to_str(),
+                 "[workspace]\nname = \"opts\"\nversion = \"0.1.0\"\n" +
+                 "packages = [\"p\"]\n" + ws_extra)
+    fs.write_str(fs.Path(root).cat("p").cat("__pkg__.toml").to_str(),
+                 "[package]\nname = \"opts/p\"\ndependencies = []\n" +
+                 "natives = []\n" + pkg_extra)
+    fs.write_str(fs.Path(root).cat("p").cat("p.kl").to_str(),
+                 "pub func one() int { return 1 }\n")
+
+    return root
+}
+
+func _remove(root str) {
+    fs.remove_all(fs.Path(root).parent())
+}
+
+// A workspace `opts` with two directory packages `a` and `b`.
+func _two_pkg_workspace(ws_extra str, a_extra str, b_extra str) str {
+    let root = fs.make_temp_dir("wombat_opts_two")!.cat("opts").to_str()
+    fs.mkdir(root)
+    fs.write_str(fs.Path(root).cat("__ws__.toml").to_str(),
+                 "[workspace]\nname = \"opts\"\nversion = \"0.1.0\"\n" +
+                 "packages = [\"a\", \"b\"]\n" + ws_extra)
+
+    fs.mkdir(fs.Path(root).cat("a").to_str())
+    fs.write_str(fs.Path(root).cat("a").cat("__pkg__.toml").to_str(),
+                 "[package]\nname = \"opts/a\"\ndependencies = []\n" +
+                 "natives = []\n" + a_extra)
+    fs.write_str(fs.Path(root).cat("a").cat("a.kl").to_str(),
+                 "pub func one() int { return 1 }\n")
+
+    fs.mkdir(fs.Path(root).cat("b").to_str())
+    fs.write_str(fs.Path(root).cat("b").cat("__pkg__.toml").to_str(),
+                 "[package]\nname = \"opts/b\"\ndependencies = []\n" +
+                 "natives = []\n" + b_extra)
+    fs.write_str(fs.Path(root).cat("b").cat("b.kl").to_str(),
+                 "pub func one() int { return 1 }\n")
+
+    return root
+}
+
+// A workspace `opts` with one single-file [[package]] `extra.kl`.
+func _inline_workspace(ws_extra str, pkg_extra str) str {
+    let root = fs.make_temp_dir("wombat_opts_inline")!.cat("opts").to_str()
+    fs.mkdir(root)
+    fs.write_str(fs.Path(root).cat("__ws__.toml").to_str(),
+                 "[workspace]\nname = \"opts\"\nversion = \"0.1.0\"\n" +
+                 "packages = []\n" + ws_extra + "\n" +
+                 "[[package]]\nfile = \"extra.kl\"\nname = \"opts/extra\"\n" +
+                 pkg_extra)
+    fs.write_str(fs.Path(root).cat("extra.kl").to_str(),
+                 "pub func one() int { return 1 }\n")
+
+    return root
+}
+
+// A lone package directory `p` without a workspace manifest.
+func _lone_package(pkg_extra str) str {
+    let root = fs.make_temp_dir("wombat_opts_lone")!.cat("p").to_str()
+    fs.mkdir(root)
+    fs.write_str(fs.Path(root).cat("__pkg__.toml").to_str(),
+                 "[package]\nname = \"opts/p\"\ndependencies = []\n" +
+                 "natives = []\n" + pkg_extra)
+    fs.write_str(fs.Path(root).cat("p.kl").to_str(),
+                 "pub func one() int { return 1 }\n")
+
+    return root
+}
+
+@test
+func test_ws_options_reach_compiler() {
+    // An unknown option must make the compiler fail: proof the
+    // workspace list is passed through.
+    let root = _workspace("options = [\"--bogus-opt\"]\n", "")
+    ut.assert_true(wb.build_all(root, "dist") != 0)
+    _remove(root)
+}
+
+@test
+func test_pkg_options_override_ws() {
+    // A non-empty package list replaces the broken workspace list.
+    let root = _workspace("options = [\"--bogus-opt\"]\n", "options = [\"-O2\"]\n")
+    ut.assert_eq(wb.build_all(root, "dist"), 0)
+    _remove(root)
+}
+
+@test
+func test_empty_pkg_options_inherit_ws() {
+    // An empty package list inherits the broken workspace list.
+    let root = _workspace("options = [\"--bogus-opt\"]\n", "options = []\n")
+    ut.assert_true(wb.build_all(root, "dist") != 0)
+    _remove(root)
+}
+
+@test
+func test_pkg_options_reach_compiler() {
+    let root = _workspace("", "options = [\"--bogus-opt\"]\n")
+    ut.assert_true(wb.build_all(root, "dist") != 0)
+    _remove(root)
+}
+
+@test
+func test_valid_ws_options_build() {
+    let root = _workspace("options = [\"-O2\"]\n", "")
+    ut.assert_eq(wb.build_all(root, "dist"), 0)
+    _remove(root)
+}
+
+@test
+func test_no_options_builds() {
+    // Baseline: no options key anywhere.
+    let root = _workspace("", "")
+    ut.assert_eq(wb.build_all(root, "dist"), 0)
+    _remove(root)
+}
+
+@test
+func test_empty_ws_and_pkg_options_build() {
+    // Empty inherits empty: no options reach the compiler.
+    let root = _workspace("options = []\n", "options = []\n")
+    ut.assert_eq(wb.build_all(root, "dist"), 0)
+    _remove(root)
+}
+
+@test
+func test_multiple_options_pass_through() {
+    let root = _workspace("options = [\"-O2\", \"--no-inline\"]\n", "")
+    ut.assert_eq(wb.build_all(root, "dist"), 0)
+    _remove(root)
+}
+
+@test
+func test_mixed_packages_build() {
+    // `a` inherits the workspace list, `b` replaces it; both valid.
+    let root = _two_pkg_workspace("options = [\"-O2\"]\n", "",
+                                  "options = [\"--no-inline\"]\n")
+    ut.assert_eq(wb.build_all(root, "dist"), 0)
+    _remove(root)
+}
+
+@test
+func test_pkg_override_does_not_leak_to_sibling() {
+    // `a` replaces the broken workspace list, `b` still inherits it,
+    // so the workspace build must fail.
+    let root = _two_pkg_workspace("options = [\"--bogus-opt\"]\n",
+                                  "options = [\"-O2\"]\n", "")
+    ut.assert_true(wb.build_all(root, "dist") != 0)
+    _remove(root)
+}
+
+@test
+func test_inline_package_options_override_ws() {
+    // A single-file [[package]] follows the same override rule.
+    let root = _inline_workspace("options = [\"--bogus-opt\"]\n",
+                                 "options = [\"-O2\"]\n")
+    ut.assert_eq(wb.build_all(root, "dist"), 0)
+    _remove(root)
+}
+
+@test
+func test_inline_package_absent_options_inherit_ws() {
+    let root = _inline_workspace("options = [\"--bogus-opt\"]\n", "")
+    ut.assert_true(wb.build_all(root, "dist") != 0)
+    _remove(root)
+}
+
+@test
+func test_inline_package_empty_options_inherit_ws() {
+    let root = _inline_workspace("options = [\"--bogus-opt\"]\n",
+                                 "options = []\n")
+    ut.assert_true(wb.build_all(root, "dist") != 0)
+    _remove(root)
+}
+
+@test
+func test_inline_package_options_reach_compiler() {
+    let root = _inline_workspace("", "options = [\"--bogus-opt\"]\n")
+    ut.assert_true(wb.build_all(root, "dist") != 0)
+    _remove(root)
+}
+
+@test
+func test_single_package_options_reach_compiler() {
+    // A lone package directory has no workspace to inherit from.
+    let root = _lone_package("options = [\"--bogus-opt\"]\n")
+    ut.assert_true(wb.build_all(root, "dist") != 0)
+    _remove(root)
+}
+
+@test
+func test_single_package_valid_options_build() {
+    let root = _lone_package("options = [\"-O2\"]\n")
+    ut.assert_eq(wb.build_all(root, "dist"), 0)
+    _remove(root)
+}

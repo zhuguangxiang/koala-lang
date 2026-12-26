@@ -10,17 +10,19 @@
  * the analysis proved constant, computed on variables, so what a fold must
  * reproduce is what the interpreter and the native code do. An operation the
  * run time leaves in a 64-bit register wraps in 64 bits (unary '-', '~', the
- * bitwise ops and shifts), a division by zero or a shift count out of 0..63
- * fails, and a cast narrows with a check.
+ * bitwise ops and shifts), an integer division by zero or a shift count out of
+ * 0..63 fails, and a cast narrows with a check. A float division by zero is
+ * IEEE-defined (inf/nan) and folds, as -O1's const-copy-prop does.
  *
  * Diagnostics enforce the Go-style constant rules, as the traditional -O1
  * const-copy-prop pass does: a constant integer overflow in '+', '-', '*',
  * '/', '%' is an error (not a wrap), a constant cast overflow or precision loss
- * is an error, a constant zero divisor is an error even when the dividend is a
- * variable, and a shift count out of range is an error. An operation that must
- * fail or overflow is not folded (the fold returns NULL, the lattice stays
- * BOTTOM): the run time then keeps the failure for an inlined instruction,
- * whose operands may come from arguments and which the diagnostics exempt.
+ * is an error, a constant integer zero divisor is an error even when the
+ * dividend is a variable, and a shift count out of range is an error. An
+ * operation that must fail or overflow is not folded (the fold returns NULL,
+ * the lattice stays BOTTOM): the run time then keeps the failure for an inlined
+ * instruction, whose operands may come from arguments and which the
+ * diagnostics exempt.
  *
  * A fold returns the constant replacing the operation, or NULL when the
  * operation must stay: it may fail, its result is not representable in the
@@ -330,12 +332,20 @@ KlrValue *klr_fold_binary(int code, TypeSpec *ts, KlrConst *a, KlrConst *b, KlrM
             case OP_BINARY_MUL:
                 return float_result(ts, x * y, m);
             case OP_BINARY_DIV:
-                if (y == 0.0) return NULL;
+                // float div by zero is IEEE-defined (inf/nan): fold it as -O1's
+                // const-copy-prop does; only an integer zero divisor is an error
                 return float_result(ts, x / y, m);
-            case OP_BINARY_MOD:
-                /* '%' is fmod, as the run time computes it */
-                if (y == 0.0) return NULL;
-                return float_result(ts, fmod(x, y), m);
+            case OP_BINARY_MOD: {
+                /*
+                 * '%' folds as -O1's const-copy-prop and the front end do:
+                 * fmod with a negative result shifted by the divisor. The run
+                 * time (interpreter and JIT) keeps plain fmod; that split is
+                 * tracked in gh-168. fmod(x, 0.0) is nan.
+                 */
+                double res = fmod(x, y);
+                if (res < 0.0) res += y;
+                return float_result(ts, res, m);
+            }
             case OP_BINARY_EQ:
                 return klr_const_bool(x == y, m);
             case OP_BINARY_NE:

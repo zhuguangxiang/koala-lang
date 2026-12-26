@@ -195,6 +195,47 @@ static bool _optional_mismatch(TypeSpec *a, TypeSpec *b)
 }
 
 /*
+ * Does the PHI `val` keep a use that reads it inside a block? A PHI operand is an
+ * edge binding and disappears with the PHIs, so such a use is not a real reader.
+ */
+static bool _phi_used_normally(KlrValue *val)
+{
+    KlrUse *use;
+    use_foreach(use, val) {
+        if (use->insn->code != OP_IR_PHI) return true;
+    }
+    return false;
+}
+
+/*
+ * A PHI has no register of its own, so PHASE B can only rename its uses onto the class
+ * local, and isel lowers a use by the declared type of the value it reads. Renaming a
+ * 'T?' PHI onto a 'T' local therefore turns its nil check into a plain compare, which
+ * reports nil and nil as unequal and takes the wrong branch (gh-163, gh-167). So two
+ * classes may not merge when the merged local would drop the optional of a PHI that is
+ * still read inside a block. The test is symmetric: renaming a 'T' PHI onto a 'T?'
+ * local would retype its arithmetic uses just the same (gh-163). A PHI read only by
+ * PHI operands is safe to rename: those are edge bindings and vanish together with
+ * the PHIs.
+ */
+static bool _phi_optional_clash(KlrCongruenceClass *cls_dst, KlrCongruenceClass *cls_src)
+{
+    TypeSpec *lts = cls_dst->repr->val->ts;
+    KlrCongruenceClass *classes[2] = { cls_dst, cls_src };
+
+    for (int i = 0; i < 2; i++) {
+        KlrCongruenceMember *member;
+        vector_foreach(member, &classes[i]->members) {
+            KlrValue *val = member->key->val;
+            if (!klr_is_phi(val)) continue;
+            if (!_optional_mismatch(val->ts, lts)) continue;
+            if (_phi_used_normally(val)) return true;
+        }
+    }
+    return false;
+}
+
+/*
  * Do two SSA values interfere (cannot share one local)? On SSA, two values can
  * only be live together if one is still live at the other's definition, and that
  * one's definition dominates the other's (Boissinot et al.). So order the two
@@ -401,6 +442,9 @@ static bool _try_merge(KlrCoalesceContext *ctx, KlrCongruenceValue *dst, KlrCong
     /* Direct double-pointer swap layout dynamically aligns the leader ranking */
     _elect_leader(&cls_dst, &cls_src);
 
+    /* a PHI read inside a block keeps its optionality: the class local would retype it */
+    if (_phi_optional_clash(cls_dst, cls_src)) return false;
+
     /* Terminate merging path immediately on true overlap interference */
     if (_check_interference(ctx, cls_dst, cls_src)) return false;
 
@@ -518,7 +562,8 @@ static void klr_coalesce_run_analysis(KlrFunc *fn, KlrCoalesceContext *ctx)
                     /* Try Merge triggers the interval overlap check and migration engine */
                     if (_try_merge(ctx, repr_dst, repr_src)) {
                         changed = true;
-                        /* phi may have joined the operand's class; refresh the repr to avoid a stale one */
+                        /* phi may have joined the operand's class; refresh the repr to avoid a
+                         * stale one */
                         repr_dst = _find_repr(ctx, (KlrValue *)op);
                         log_info("[COALESCE] Success: Merged %s with operand %s in iteration %d",
                                  klr_value_name((KlrValue *)op), klr_value_name(oper),
@@ -1023,6 +1068,43 @@ func @test9(%a int64, %b int64) int64 {
         ret %lc int64                            ; ← use replaced
 }
 */
+
+/*
+ * A local member is stored where it is assigned, never where it is declared:
+ * the declaration is not a definition point and its assignment may sit in a
+ * later block, so reading the local there is a use-before-def (gh-167).
+ * Every defining instruction of the local is followed by a copy into the
+ * class local; PHASE B keeps the source of such a copy like any other
+ * move(lc, val).
+ *
+ * The copy reads the assigned value itself when that value already has the
+ * local's type: the local then keeps no other reader and DCE erases it with
+ * its stores. Without a mismatch, a value of another number type is copied
+ * through the local, which carries the conversion. An optionality mismatch
+ * (gh-163) keeps the readers on the local and copies the assigned value
+ * directly, as the -O1 unwrap does: the copy into the class local then carries
+ * both the number conversion and the optional wrap.
+ */
+static void _store_local_class(KlrValue *lc, KlrValue *local)
+{
+    bool mismatch = _optional_mismatch(local->ts, lc->ts);
+
+    KlrUse *def, *next;
+    list_foreach_safe(def, next, use_link, &local->def_list) {
+        KlrInsn *insn = def->insn;
+
+        KlrValue *src = local;
+        if (insn->code == OP_MOVE) {
+            KlrValue *moved = insn_oper_value(insn, 1);
+            if (mismatch || moved->ts == local->ts) src = moved;
+        }
+
+        KlrBuilder bldr;
+        klr_builder_at(&bldr, insn);
+        klr_build_move(&bldr, lc, src);
+    }
+}
+
 static void klr_coalesce_rewrite(KlrFunc *fn, KlrCoalesceContext *ctx)
 {
     log_info("[COALESCE] Re-mapping IR operands based on high-efficiency Def-Use chains...");
@@ -1070,6 +1152,11 @@ static void klr_coalesce_rewrite(KlrFunc *fn, KlrCoalesceContext *ctx)
         vector_foreach(member, &cls->members) {
             KlrValue *val = member->key->val;
             if (_is_const_like(val) || klr_is_phi(val)) continue;
+
+            if (klr_is_local(val)) {
+                _store_local_class(lc, val);
+                continue;
+            }
 
             KlrBuilder bldr;
             if (klr_is_param(val)) {

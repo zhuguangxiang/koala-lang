@@ -4,4 +4,4 @@ version = "0.1.0"
 dependencies = []
 natives = ["koala"]
 compiler = "koalac"
-options = ["--build-stdlib", "--cgen", "--write-klc", "--fusion"]
+options = ["--build-stdlib", "--cgen", "--write-klc", "--fusion", "--ssa"]

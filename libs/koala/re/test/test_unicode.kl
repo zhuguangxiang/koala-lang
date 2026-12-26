@@ -4,6 +4,7 @@
 import "koala/re"
 import "std/ut"
 
+@test
 func test_search_span_counts_characters() {
     let m = re.search("世界", "你好世界!")!
     ut.assert_eq(m.start(), 2)
@@ -11,11 +12,13 @@ func test_search_span_counts_characters() {
     ut.assert_eq(m.group(), "世界")
 }
 
+@test
 func test_pos_is_a_character_index() {
     let m = re.compile("a").search("éaéa", 2)!
     ut.assert_eq(m.start(), 3)
 }
 
+@test
 func test_endpos_is_a_character_index() {
     let p = re.compile("文")
     ut.assert_true(p.search("中文字", 0, 1) == nil)
@@ -24,6 +27,7 @@ func test_endpos_is_a_character_index() {
     ut.assert_eq(m.end(), 2)
 }
 
+@test
 func test_finditer_empty_matches_step_by_character() {
     let out = list[int]()
     for m in re.finditer("", "é中") {
@@ -35,6 +39,7 @@ func test_finditer_empty_matches_step_by_character() {
     ut.assert_eq(out[2], 2)
 }
 
+@test
 func test_findall_non_ascii() {
     let got = re.findall("中.", "a中b中c")
     ut.assert_eq(got.len(), 2)
@@ -42,11 +47,13 @@ func test_findall_non_ascii() {
     ut.assert_eq(got[1], "中c")
 }
 
+@test
 func test_sub_with_group_reference() {
     ut.assert_eq(re.sub("(中)", "[\\1]", "a中b中"), "a[中]b[中]")
     ut.assert_eq(re.sub("é", "e", "café é"), "cafe e")
 }
 
+@test
 func test_split_non_ascii() {
     let parts = re.split(",", "中,文,字")
     ut.assert_eq(parts.len(), 3)

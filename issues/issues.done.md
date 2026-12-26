@@ -210,9 +210,9 @@
 - [x] 已修复并关闭（2026-12-24，9/9 项）：const-copy-prop `do_const_tuple_fold` + SCCP `eval_insn` OP_SEQ_GET 分支（嵌套逐层折 / 中间变量形态覆盖；`--ssa` 关闭 kl_optimize，SCCP 是该路径唯一折叠机会）；下标 guard 只认 CONST_INT 依据已核实（元组下标经类型检查限定有符号 int，parser.c:46）；三形态 golden（no-opt/opt/ssa）+ 嵌套强化用例；折叠核心收敛到 fold.c（`klr_fold_seq_get` / `klr_fold_range_field`），SCCP 与 const-copy-prop 共用消重（行为等价重构）；全量回归双绿（debug lit 751+C 18/18、asan lit 751+C 17/17，无 sanitizer 报错；重构后 debug 全量 751+C 18/18 复绿）；gh-157 折叠部分已迁出（本项与逃逸无关），GitHub 159/157 已同步；uint 变号 cast 两路径折叠差异另行讨论 → [详情](done/issue-gh-159.md)
 
 
-## gh-160. SSA 管线缺少 const_copy_prop.c 的多数常量折叠与编译期诊断
+## gh-160. SCCP 常量折叠/传播语义对齐 const_copy_prop（-O1/-O2 语义分裂）
 
-- [x] 一期+二期完成（2026-12-26）：一期对照测试（`test_ssa_fold_parity.kl` 14 函数 -O1/-O2 对拍）；二期 `fold.c`→`sccp_fold.c` 原地扩展仅供 SCCP，Go 全量诊断（除零 / int·uint·float·bf16 cast 溢出与精度损失 / 移位越界 / 二元溢出含 `INT64_MIN/-1` / nil 强解包）+ str·bool·类符号比较 / 取反 / LAND·LOR / range·tuple / 不可变全局传播；SCCP 分析不动点后诊断（可达块才报 + INLINED 豁免），回退一期 SSA 前 const_copy_prop（pm 合并 + errors 短路后移）；unroll 后再折叠 `10/-1`→`-10`、克隆 `10/0` 不报错；新增 3 个诊断豁免 lit 用例（内联/unroll/死分支 -O1 报错 vs -O2 不报，已知差异已记录）；debug/asan/release 三配置回归全绿（lit 759/761，唯一失败 readline 为预存 flaky 已立 gh-165） → [详情](done/issue-gh-160.md)
+- [x] 一二期完成（2026-12-26 验收）；三期剩余项并入 [gh-166](issue-gh-166.md) 超集伞形单逐项跟踪（项 1/2），本单关闭（superseded，非修复完成，历史保留） → [详情](done/issue-gh-160.md)
 
 ## gh-161. phi coalescing 线性区间不感知 CFG：跨回边活跃值漏判干涉，--ssa 结果错误
 
@@ -224,6 +224,10 @@
 ## gh-163. -O2 de-ssa 重命名把 optional 使用点改写为非 optional local，判 nil 失效
 
 - [x] 已修复并验证（2026-12-26）：`phi_coalescing.c` PHASE B 新增 `_optional_mismatch` 守卫，`T?`/`T` 不匹配的使用点保留读原 SSA 值（合并/干涉/A1A2 move 均不动，move 数 4→4 不增）；新增 `test_ssa_optional_parity.kl`（-O1/-O2 × JIT/无 JIT 四 RUN）+ `test_ssa_optional_coalesce.kl`（de-ssa 后 cmpne 保持 `T?`）；4 复现 -O1/-O2 一致；-O1 默认全量 lit debug/asan 756 过/1 败（存量 readline dist）/1 不支持；-O2 库级 111/118（JIT≡无 JIT，修复前 72/118），五类 optional 现象全消除；余 7 败为存量无关问题（readline 6 段错误 -O1 同样、shlex test_lexer 1 -O1/-O2 同样）；3 个 -O2 isel 断言经守卫开关对照证明为存量缺口另立 gh-164；更正 UNWRAPPED 非死标记（insn_oper_ts 读取） → [详情](done/issue-gh-163.md)
+## gh-164. -O2 下 isel 断言：双常量二元未折叠 / trait 恒等 cast 未消除
+
+- [x] 两项并入 [gh-166](issue-gh-166.md) 超集伞形单逐项跟踪（项 4/5；math 触发源属项 1 float 折叠缺口），本单关闭（superseded，非修复完成，历史保留） → [详情](done/issue-gh-164.md)
+
 ## gh-165. readline.input 交互 PTY 下崩溃：JIT 段错误 / 解释器 to_obj 断言（tag>65）
 
 - [x] 已定位并关闭（2026-12-26）：gdb 现场确认旧 `readline.klc` 的 `Editor$_edit` `OP_GET_FIELD` 读未初始化寄存器（regs[2] tag=0），非 PTY 亦稳定复现；干净重建工具链重新生成 dist 后源码零改动全绿（readline 229 测试 × 2 轮、三配置 lit PTY、用户独立全量）——根因为重构期间中间态增量编译的陈旧 dist 字节码，非源码缺陷，无需代码修复；wombat `same_toolchain` 仅比版本号是坏 klc 留存的机制（同类现象可 `wombat build --force`） → [详情](done/issue-gh-165.md)

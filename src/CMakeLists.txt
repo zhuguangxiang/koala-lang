@@ -46,9 +46,6 @@ set(KLR_SOURCES
     klr/ssa/ssa_copy_prop.c
     )
 
-add_library(klir SHARED ${KLR_SOURCES})
-target_link_libraries(klir koala_common m)
-
 set(PARSER_SRC
     ${PROJECT_BINARY_DIR}/src/parser/koala_yacc.c
     ${PROJECT_BINARY_DIR}/src/parser/koala_lex.c
@@ -69,16 +66,13 @@ set(PARSER_SRC
     parser/backend/cgen.c
     )
 
-add_library(parser STATIC ${PARSER_SRC})
-target_link_libraries(parser klir koala_common m)
+add_library(parser STATIC ${PARSER_SRC} ${KLR_SOURCES})
+target_link_libraries(parser koala_common m)
 
 add_executable(koalac_out parser/koalac.c)
 target_link_libraries(koalac_out parser)
 set_target_properties(koalac_out PROPERTIES
     OUTPUT_NAME koalac)
-# koalac now links libklir.so; make the installed binary find it next to
-# libkoala.so without LD_LIBRARY_PATH, same as koala_out below.
-set_target_properties(koalac_out PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
 
 set(COMMON_SOURCES
     common/atom.c
@@ -194,7 +188,6 @@ set_target_properties(koala_out PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
 #     OUTPUT_NAME klc-dump)
 
 install(TARGETS koala DESTINATION koala-${KOALA_VERSION_MAIN}/lib)
-install(TARGETS klir DESTINATION koala-${KOALA_VERSION_MAIN}/lib)
 install(TARGETS koalac_out DESTINATION koala-${KOALA_VERSION_MAIN}/bin)
 install(TARGETS koala_out DESTINATION koala-${KOALA_VERSION_MAIN}/bin)
 

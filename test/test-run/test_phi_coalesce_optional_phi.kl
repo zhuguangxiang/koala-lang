@@ -1,0 +1,67 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
+
+// gh-167: a PHI of an optional type that is read inside a block must keep reading a
+// value of that type. Merging it into the class of a non-optional PHI renamed its nil
+// check onto the unwrapped class local, where isel lowers the compare by the local's
+// type instead of testing the nil tag, so the if-let took the wrong branch.
+// The `continue` that leaves `waiting` alone makes the loop header PHI take the join
+// PHI as an operand, so the two classes meet and try to merge.
+
+class Key {
+    var name = "none"
+    pub func __init__(name str) {
+        self.name = name
+    }
+}
+
+func next_key(n int) Key {
+    if n >= 3 { return Key("eof") }
+    return Key("a")
+}
+
+func search(n int) Key {
+    return Key("s")
+}
+
+func edit() int {
+    var waiting Key? = nil
+    var cnt = 0
+
+    while true {
+        var key = Key("none")
+        if let k = waiting {
+            key = k
+            waiting = nil
+        } else {
+            key = next_key(cnt)
+        }
+
+        cnt += 1
+        let name = key.name
+        if name == "eof" { return cnt }
+
+        if cnt == 1 {
+            waiting = search(cnt)
+            continue
+        }
+
+        if cnt == 2 {
+            continue
+        }
+
+        print(name)
+    }
+
+    return 0
+}
+
+func main() {
+    print(edit())
+}
+
+// cnt 1 takes "a" and stores "s" as waiting, cnt 2 unwraps "s" and continues,
+// cnt 3 prints "a", cnt 4 reads "eof" and returns
+// CHECK-NOT: s
+// CHECK: a
+// CHECK-NEXT: 4

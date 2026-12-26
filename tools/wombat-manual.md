@@ -107,6 +107,7 @@ packages = ["math", "app"]
 | name | Workspace name. Also the first component of package names created by `wombat new`. |
 | version | Workspace version. |
 | packages | Directory paths relative to the workspace root. Each entry must contain `__pkg__.toml`. Maintained by `wombat new`. |
+| options | Optional. Default compiler options for every package, see §3.5. |
 
 ### 3.3 \_\_pkg__.toml
 
@@ -125,6 +126,8 @@ natives = []
 | dependencies | Package names this package depends on. Used for topological build order. |
 | natives | Native libraries required at runtime. |
 | test | Optional. Name of the test subdirectory. Defaults to `test`. |
+| compiler | Optional. Compile command instead of `koala -c`, e.g. `"koalac"`. |
+| options | Optional. Compiler options; a non-empty list replaces the workspace `options`, see §3.5. |
 
 The package name and directory path are normally identical, but the artifact path is determined by `name`, not by the directory name.
 
@@ -143,6 +146,33 @@ Its artifact is:
 ```
 
 `wombat build` prepends `<workspace-root>/dist/` to `KOALA_PATH` for child processes, so the import resolves without manual configuration.
+
+### 3.5 Compiler options
+
+`options` are extra command-line options for the compile command.
+They are a plain string array, validated by the tool that receives
+them — koala and koalac accept different option sets, so there is no
+shared whitelist.
+
+```toml
+[workspace]
+name = "demo"
+version = "0.1.0"
+packages = ["math", "app"]
+options = ["-O2"]
+```
+
+Resolution:
+
+- A package with no options of its own — the key absent or
+  `options = []` — inherits the workspace list.
+- A **non-empty** package list replaces the workspace list entirely.
+  There is no merging: koala has no negation flags, so a merge could
+  not undo a workspace option.
+- Single-file `[[package]]` entries in `__ws__.toml` follow the same rule.
+
+`options` go to the command named by `compiler` (default `koala -c`),
+before the source path.
 
 ## 4. Commands
 
@@ -179,7 +209,7 @@ print("hello world")
 
 `wombat new` does not create a `test/` directory. Add one when tests are needed.
 
-### 4.2 wombat build [dir] [-o|--output \<dir\>]
+### 4.2 wombat build [dir] [-o|--output \<dir\>] [--force]
 
 Builds a workspace or a single package.
 

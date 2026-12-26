@@ -68,6 +68,10 @@ class Package {
 
 A package in the workspace.
 
+`options` is resolved when the workspace loads: a package with an
+empty list (absent key or `[]`) inherits the workspace list; a
+non-empty list replaces the workspace list entirely.
+
 ---
 
 **Fields**
@@ -122,10 +126,14 @@ class Workspace {
     var version = "0.1.0"
     var root = "."
     var packages = list[Package]()
+    var options = list[str]()
 }
 ```
 
 The workspace being built.
+
+`options` is the workspace default inherited by packages that have no
+non-empty list of their own.
 
 ---
 
@@ -146,6 +154,10 @@ The workspace being built.
 <a id="workspace.packages"></a>
 
 **`var packages = list[Package]()`**
+
+<a id="workspace.options"></a>
+
+**`var options = list[str]()`**
 
 ## Functions
 
@@ -474,7 +486,7 @@ If `name` matches a package in the workspace at `ws_root`, return
 ### `run`
 
 ```kl
-pub func run(target str, args list[str]) int
+pub func run(target str, args list[str], no_jit bool = false) int
 ```
 
 `wombat run <target> [args...]`
@@ -489,6 +501,8 @@ pub func run(target str, args list[str]) int
 The workspace's `dist/` directory is prepended to `KOALA_PATH` for
 the child process, so the program can `import` packages built by
 `wombat build` without the caller setting `KOALA_PATH` by hand.
+
+`no_jit` adds `KOALA_JIT=0` for the program.
 
 <a id="find_dist_dir"></a>
 
@@ -517,7 +531,7 @@ characters the shell would otherwise split or interpret.
 ### `test_all`
 
 ```kl
-pub func test_all(src_dir str) int
+pub func test_all(target str, no_jit bool = false) int
 ```
 
 Run tests for every package in a workspace or a single package.
@@ -526,6 +540,8 @@ Does not build. The output directory is prepended to `KOALA_PATH`
 for each test process, so tests can import the `.klc` artifacts
 produced by a prior `wombat build`. The parent shell's environment
 is not touched.
+
+`no_jit` runs every test process with `KOALA_JIT=0`.
 
 A package has tests when `<dir>/<pkg.test>` exists. An empty test
 directory is reported and skipped.
