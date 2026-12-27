@@ -1,0 +1,49 @@
+// RUN: koalac %s --opt --dump=ir | filecheck %s --check-prefix=OPT
+// RUN: koalac %s --ssa --dump=ssa | filecheck %s --check-prefix=SSA
+//
+// gh-166 item 5: 'o!' on an optional local whose single definition is a non-nil
+// interface value. -O1 keeps the local and the nil-check cast
+// ('cast %o Animal? to Animal'); it never forwards across the optional boundary.
+// -O2 renames the cast operand to the make_intf value (type Animal), so the cast
+// degenerates to 'cast Animal to Animal'; fold_identity_cast (ssa_copy_prop.c)
+// removes it in the de-ssa cleanup. Before the fix the identity cast reached
+// isel and tripped ASSERT(trait(src) && klass(dst)) (isel.c:1181).
+// A branch-merged optional keeps its phi local, the cast stays a nil check.
+
+trait Animal { func name() str }
+class Cat : Animal {
+    func __init__() {}
+    pub func name() str = "cat"
+}
+
+func reassign_unwrap() str {
+    var o Animal? = nil
+    o = Cat()
+    return o!.name()
+}
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter {{[0-9]+}}) [@reassign_unwrap] ---
+// OPT: %o = local test_ssa_identity_cast.Animal?
+// OPT: %2 = cast %o test_ssa_identity_cast.Animal? to test_ssa_identity_cast.Animal
+// OPT-NEXT: %3 = call @Animal:name [intf-index = 0], %2 test_ssa_identity_cast.Animal
+
+// SSA-LABEL: --- IR Dump After de-ssa [@reassign_unwrap] ---
+// SSA: %1 = make_intf %0 test_ssa_identity_cast.Cat [intf-table-index = {{[0-9]+}}] to test_ssa_identity_cast.Animal
+// SSA-NEXT: %2 = call @Animal:name [intf-index = 0], %1 test_ssa_identity_cast.Animal
+// SSA-NEXT: ret %2 str
+
+func merged_unwrap(b bool) str {
+    var o Animal? = nil
+    if b { o = Cat() }
+    return o!.name()
+}
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter {{[0-9]+}}) [@merged_unwrap] ---
+// OPT: %2 = cast %o test_ssa_identity_cast.Animal? to test_ssa_identity_cast.Animal
+// OPT-NEXT: %3 = call @Animal:name [intf-index = 0], %2 test_ssa_identity_cast.Animal
+
+// SSA-LABEL: --- IR Dump After de-ssa [@merged_unwrap] ---
+// SSA: %2 = cast %lc.o.phi.0 test_ssa_identity_cast.Animal? to test_ssa_identity_cast.Animal
+// SSA-NEXT: %3 = call @Animal:name [intf-index = 0], %2 test_ssa_identity_cast.Animal
+
+print(reassign_unwrap(), merged_unwrap(true))

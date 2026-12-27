@@ -1,0 +1,34 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ -O2 | filecheck %s
+//
+// gh-166 item 5: fold_identity_cast removes only the degenerated 'cast T to T'.
+// A branch-merged optional keeps its nil check and panics at run time when the
+// value is nil, on -O1 and on -O2 alike; the reassigned non-nil unwrap still
+// calls through the interface value.
+
+trait Animal { func name() str }
+class Cat : Animal {
+    func __init__() {}
+    pub func name() str = "cat"
+}
+
+func reassign_unwrap() str {
+    var o Animal? = nil
+    o = Cat()
+    return o!.name()
+}
+
+func merged_unwrap(b bool) str {
+    var o Animal? = nil
+    if b { o = Cat() }
+    return o!.name()
+}
+
+print(reassign_unwrap(), merged_unwrap(true))
+print(merged_unwrap(false))
+
+// CHECK: cat cat
+// CHECK: Failure in func 'merged_unwrap'
+// CHECK: test_identity_cast_nil.kl", line {{[0-9]+}}, in merged_unwrap
+// CHECK: Error: forced unwrap (`!`) of a nil value
