@@ -63,7 +63,7 @@ CI / 后台脚本（`nohup ./test-debug.sh > /tmp/xxx.log`）以退出码判定�
 <details>
 <summary>🔗 关联（与 #8 / #60 的区别）</summary>
 
-- [#8](../issue-8.md) / [#60](../issue-60.md)：**koala 运行时进程** panic 退出码为 0（`kl_run_main` 异常路径，`src/runtime/vm.c`），失败被 lit 记为 PASS——"假绿"，方向是运行时 → lit。
+- [#8](issue-8.md) / [#60](issue-60.md)：**koala 运行时进程** panic 退出码为 0（`kl_run_main` 异常路径，`src/runtime/vm.c`），失败被 lit 记为 PASS——"假绿"，方向是运行时 → lit（记录时快照，两单已于 2026-12-27 修复归档）。
 - 本单：**bash 脚本**吞掉 lit 的非 0 退出码，lit 已正确报 FAIL——"吞码"，方向是 lit → shell。
 - 两者都修好，`./test-debug.sh` 的退出码才真正可信；只修其一仍有漏洞。
 

@@ -18,6 +18,10 @@
 
 - [x] 非问题：导入 `std/ut` 后用 `ut.assert(condition)`；裸 `assert` 不是内置符号 → [详情](done/issue-2.md)
 
+## 3. `str` 没有 `find`
+
+- [x] 已修复归档（2026-12-27）：`str`/`bytes` 补 `find`/`rfind`，为 `index`/`rindex` 别名（方法表复用 `_str_index`/`_str_rindex`、`_bytes_index`/`_bytes_rindex`），返回 -1、不抛异常，不改既有 `index` 行为；新增 `test_find_rfind.kl`，三套回归 debug/release/asan lit 784 过/3 unsupported/0 失败、ctest 18/18/17 → [详情](done/issue-3.md)
+
 ## 5. `-e` 模式下模块名显示为临时文件名
 
 - [x] 确认已修（2026-12-20）：`--display-name` 机制显示 `<string>`/`<stdin>`（与 `-e` 同批引入），各显示面无临时文件名泄漏；parse_args.test Case 21/22/24 锁定 → [详情](done/issue-5.md)
@@ -252,3 +256,15 @@
 ## gh-175. test-*.sh 吞退出码：lit 有失败时脚本仍返回 0
 
 - [x] 已修复归档（2026-12-27）：三个 test-*.sh 无 set -e 且以 echo "Done." 结尾，lit/构建失败码被吞恒返回 0；修法为构建步骤 set -euo pipefail 失败即停 + lit-tests/koala-c-tests rc 聚合（lit 失败后 C 单测照跑）+ exit $rc；验证 bash -n ×3、等价桩三路径 rc=1/0/1、全量 debug 回归 781 发现/778 lit/3 unsupported/0 失败、ctest 18/18、退出码 0；与 #8/#60（运行时 panic 退出码 0）相关但不同层，后者仍开放 → [详情](done/issue-gh-175.md)
+
+## gh-177. range.index 实现与声明不符：按位置取元素而非查值位置，窗口参数被忽略
+
+- [x] 三项全完成归档（2026-12-27）：项 1 `_range_index` 重写为 O(1) 查值（方向守卫 + uint64 防溢出 + 窗口归一化，未命中 -1 不抛）；项 2 补 `count`（复用 index 判存 0/1）/`__contains__`（全窗口 index→bool）/`__getslice__`（slice_adjust/slice_count，`new_end=new_start+count*new_step` 构造子 range，正/负步长与空切片均正确，语义对齐 Python）；项 3 `test_range_2.kl` 去 `not`、CHECK 锚定真实输出并补窗口/负步长/空 range/边界用例；新增 `test_range_ops.kl`，三套回归 debug/release/asan lit 784 过/3 unsupported/0 失败、ctest 18/18/17、0 ASan 报告 → [详情](done/issue-gh-177.md)
+
+## 8. 未捕获的运行时错误退出码为 0
+
+- [x] 已修复归档（2026-12-27，同 #60 项 1）：两处吞码点 `kl_run_init`（顶层 `__init__`，原复现所在）与 `run_main`（`func main()`）；用户裁定退出码模型 init=254 / main=253 / --test 失败=252 / 编译错误=255（koalac 已 return -1 无需改），`sys.exit(code)` 透传；`--test` 失败数收敛为固定 252（消除 256 回绕）；27 个期望 panic 存量用例 RUN 加 not + 新增 test_exit_code_{init,main,test,compile}.kl；实测 11 档退出码全中（含 JIT 变体与 spawn G 边界 0）；三套全量回归 debug/release/asan lit 各 782 过/3 unsupported/0 失败、ctest 18/18/17，脚本退出码均 0；spawn G 自身错误不影响退出码、顶层 panic 后控制流维持现状为记录边界 → [详情](done/issue-8.md)
+
+## 60. 退出码模型
+
+- [x] 两项全完成归档（2026-12-27）：项 1 随 #8 落地（init=254 / main=253 / --test 失败=252 / 编译错误=255，`sys.exit(code)` 透传，三套回归全绿）；项 2 用户裁定「main 没有返回值」——不支持 `func main() int`，主动退出码只有 `sys.exit` 一条通道（规范层面裁定，编译器未强制 main 签名约束，如需编译期拒绝另行立项） → [详情](done/issue-60.md)

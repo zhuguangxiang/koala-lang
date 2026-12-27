@@ -28,7 +28,7 @@ Traceback (most recent call last):
 Error: Expected a string key in JSON object
 ```
 
-进程 exit 0（panic 退出码问题见 [#8](issue-8.md) / [#60](issue-60.md)）。错误处理设计已明确拒绝 try-catch（[#123](issue-123.md)「C 的返回值 + 极简 panic」），因此**解析不可信 JSON 会直接杀死程序**。chat /agent 协议被迫改用 fenced-code 文本协议（split/substr/strip，永不 panic）绕开 JSON。
+进程非 0 退出（原记录时 exit 0；panic 退出码已于 2026-12-27 修复，init=254 / main=253，见 [#8](done/issue-8.md) / [#60](done/issue-60.md)）。错误处理设计已明确拒绝 try-catch（[#123](issue-123.md)「C 的返回值 + 极简 panic」），因此**解析不可信 JSON 会直接杀死程序**。chat /agent 协议被迫改用 fenced-code 文本协议（split/substr/strip，永不 panic）绕开 JSON。
 
 </details>
 
@@ -70,7 +70,7 @@ Python `json` 默认 `allow_nan=True`（输出 `NaN`/`Infinity`，非标准 JSON
 <details>
 <summary><b>🔗 关联</b></summary>
 
-- [#8](issue-8.md) / [#60](issue-60.md)：panic 退出码为 0，工具链无法区分崩溃与成功。
+- [#8](done/issue-8.md) / [#60](done/issue-60.md)：panic 退出码曾为 0，已修复（2026-12-27：init=254 / main=253 / --test 失败=252 / 编译错误=255）。
 - [#122](issue-122.md)：数值构造器与 `str_to_float` 的 inf/nan 分层策略。
 - [#123](issue-123.md)：错误处理设计（拒 try-catch）。
 

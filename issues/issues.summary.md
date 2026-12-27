@@ -45,10 +45,6 @@
 
 - [ ] 未修复：语法糖 `[T]` 未实现，表达式侧 `[str]()` 能否构造待定 → [详情](issue-1.md)
 
-## 3. `str` 没有 `find`
-
-- [ ] 未修复：只有 `index`，方案待补充 → [详情](issue-3.md)
-
 ## 4. `fs.read_str` 默认 `max = 65_536`
 
 - [ ] 未修复：读大文件需显式传 `max`，截断还是报错未确认 → [详情](issue-4.md)
@@ -60,10 +56,6 @@
 ## 7. 单行块里 `let` 解析失败
 
 - [ ] 未修复：报 `unexpected end of file.`（无行号），多行块正常 → [详情](issue-7.md)
-
-## 8. 未捕获的运行时错误退出码为 0
-
-- [ ] 未修复：lit 里无法用 `not koala ...` 断言失败 → [详情](issue-8.md)
 
 ## 10. `ut.assert_eq` 传入可选类型时 koalac 断言崩溃
 
@@ -164,10 +156,6 @@
 ## 59. 运算符按操作数类型重载（`-` 同类相减）—— 编译器级，待讨论
 
 - [ ] 未实现：同名 dunder 按参数类型重载被禁，库侧降级为 `diff()` → [详情](issue-59.md)
-
-## 60. 退出码模型（待定）
-
-- [ ] 未修复：panic 后仍退出 0；`main` 返回值被丢弃 → [详情](issue-60.md)
 
 ## 61. datetime 固定偏移时区（待设计）
 
@@ -572,5 +560,4 @@
 ## gh-173. -O2 uint/int 混种窄化双常量未折叠致 isel.c:395 ASSERT(INLINED) 崩溃（原 gh-166 项 4）
 
 - [ ] 待修（2026-12-27 立项，原 gh-166 项 4 拆出独立跟踪）：-O2 编译 uint/int 混种窄化（如 `let w int64 = uint8(5); w + 1`）崩溃 isel.c:395 ASSERT(INLINED)，-O1 正常；触发是混种非位宽，var（build_ssa）/let（SCCP let 求值）双路径均丢类型边界，SCCP 拒折混种致双常量无 INLINED 到 isel；根源 irgen 隐式宽化缺 cast；修复方案待定（irgen 补 cast / 传播处转换 / 其他）；两用例置 UNSUPPORTED → [详情](issue-gh-173.md)
-
 
