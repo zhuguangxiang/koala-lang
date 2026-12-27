@@ -1,0 +1,107 @@
+// RUN: koalac %s --opt --dump=ir | filecheck %s --check-prefix=OPT
+// RUN: koalac %s --ssa --dump=ssa | filecheck %s --check-prefix=SSA
+// UNSUPPORTED: true
+// gh-166 项 4 遗留（2026-12-27 决定暂不修复）：本用例锁定的 SSA 形状
+// 'add 5 uint8, 1 int64' 是缺陷基线而非期望行为，不能算 pass。修复后删掉
+// 上面的 UNSUPPORTED 行，并把 SSA 期望更新为合法形状。
+//
+// gh-166 item 4: a number moved into a local of another number type keeps the
+// local's type, so the operations on that local are operations of the local's
+// type. -O1 never forwards across the boundary (is_number_type_change,
+// const_copy_prop.c:1232) and keeps 'add %w int64, 1 int64'.
+//
+// -O2 loses the boundary for a 'var': build_ssa promotes every local operand that
+// is not CONST-flagged (ssa.c:325-331), so the narrow constant lands directly in
+// the wide operation, 'add 5 uint8, 1 int64'. SCCP does not fold a mixed
+// CONST_UINT/CONST_INT pair (sccp_fold.c:320-324), so that double-constant insn
+// survives to isel and trips ASSERT(INLINED) (isel.c:395) as soon as --isel runs.
+// A 'let' survives build_ssa (CONST-flagged), but SCCP's let evaluation forwards
+// the narrow constant into the wide operation all the same: a uint initializer
+// crashes too (let_uint below). A same-signed let folds and hides the same
+// illegal IR.
+//
+// These RUN lines dump without --isel, so they record the shapes on both paths
+// without hitting the assert. See test-run/test_number_narrow_boundary.kl for the
+// run-time values and the crashing command.
+
+func var_uint() int64 {
+    var w int64 = uint8(5)
+    return w + 1
+}
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter {{[0-9]+}}) [@var_uint] ---
+// OPT: %w = local int64
+// OPT-NEXT: move %w int64, 5 uint8
+// OPT-NEXT: %0 = add %w int64, 1 int64
+// OPT-NEXT: ret %0 int64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@var_uint] ---
+// SSA: %0 = add 5 uint8, 1 int64
+// SSA-NEXT: ret %0 int64
+
+func var_int() int64 {
+    var v int64 = int8(-5)
+    return v + 1
+}
+
+// a signed narrow constant in a signed wide operation: SCCP folds it (both
+// operands are CONST_INT), so -O2 folds while -O1 keeps the addition. Only the
+// uint/int kind mix is refused and reaches isel.
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter {{[0-9]+}}) [@var_int] ---
+// OPT: %v = local int64
+// OPT-NEXT: move %v int64, -5 int8
+// OPT-NEXT: %0 = add %v int64, 1 int64
+// OPT-NEXT: ret %0 int64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@var_int] ---
+// SSA: ret -4 int64
+
+func let_int() int64 {
+    let v int64 = int8(-5)
+    return v + 1
+}
+
+// -O1 keeps the local and the addition; -O2 knows the let's value and folds it
+// with the operation's own type, so both give -4 at run time.
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter {{[0-9]+}}) [@let_int] ---
+// OPT: %v = local [immutable] int64
+// OPT-NEXT: move %v int64, -5 int8
+// OPT-NEXT: %0 = add %v int64, 1 int64
+// OPT-NEXT: ret %0 int64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@let_int] ---
+// SSA: ret -4 int64
+
+// a let with a uint initializer: build_ssa keeps the local, SCCP's let
+// evaluation forwards 5 uint8 into the int64 add — same defect shape as the var
+func let_uint() int64 {
+    let w int64 = uint8(5)
+    return w + 1
+}
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter {{[0-9]+}}) [@let_uint] ---
+// OPT: %w = local [immutable] int64
+// OPT-NEXT: move %w int64, 5 uint8
+// OPT-NEXT: %0 = add %w int64, 1 int64
+// OPT-NEXT: ret %0 int64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@let_uint] ---
+// SSA: %0 = add 5 uint8, 1 int64
+// SSA-NEXT: ret %0 int64
+
+func var_same() int64 {
+    var n int64 = 5
+    return n + 1
+}
+
+// no type change: both paths fold within the block
+
+// OPT-LABEL: --- IR Dump After dead-code-elimination (Iter {{[0-9]+}}) [@var_same] ---
+// OPT: ret 6 int64
+
+// SSA-LABEL: --- IR Dump After de-ssa [@var_same] ---
+// SSA: ret 6 int64
+
+print(var_uint(), var_int(), let_int(), var_same())

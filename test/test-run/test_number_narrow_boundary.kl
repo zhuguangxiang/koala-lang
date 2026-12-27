@@ -1,0 +1,88 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ --no-inline | filecheck %s
+// UNSUPPORTED: true
+// gh-166 项 4 遗留（2026-12-27 决定暂不修复）：跨数值类型 move 的 cast 语义
+// 未定，-O2 在 isel.c:395 断言崩溃。修复后删掉上面的 UNSUPPORTED 行并补
+// -O2 RUN 行即可恢复回归。
+//
+// gh-166 item 4: the number-type boundary on both paths. A narrow value stored
+// into a wider local keeps its own tag, while the operations on the local take
+// the local's type. -O1 passes every shape below.
+//
+// -O2 currently crashes on the 'var uint' and 'let uint' shapes and on the
+// inlined return:
+//   koala %s ++ -O2
+//   koalac %s --ssa --isel
+// both trip isel.c:395 ASSERT(INLINED) on 'add 5 uint8, 1 int64' / 'cmpeq 5 uint8,
+// 5 int64'. The trigger is the uint/int kind mix, not the width: a signed narrow
+// value in a signed wide var folds on both paths. The -O2 RUN lines are added
+// once item 4 is fixed; the shapes are recorded in
+// test-ir/test_ssa_number_narrow.kl.
+
+func take_int64(v int64) { print(v, typeof(v), v + 1, typeof(v + 1)) }
+func pass_int64(v int64) int64 { return v }
+
+// a let keeps its local on -O1; -O2 folds within the local's own type
+func s1_let_int() {
+    let v int64 = int8(-5)
+    print(v, typeof(v), v + 1, typeof(v + 1))
+    // CHECK: -5 <class 'int8'> -4 <class 'int64'>
+}
+
+// a var of a wider type: -O2 promotes the narrow constant into the operation
+func s2_var_uint() {
+    var w int64 = uint8(5)
+    print(w == 5, w + 1, typeof(w + 1))
+    // CHECK-NEXT: true 6 <class 'int64'>
+}
+
+// a let with a uint initializer crashes on -O2 too: SCCP's let evaluation
+// forwards the narrow constant into the wide operation
+func s8_let_uint() {
+    let w int64 = uint8(5)
+    print(w == 5, w + 1, typeof(w + 1))
+    // CHECK-NEXT: true 6 <class 'int64'>
+}
+
+// a signed narrow value in a signed wide var: SCCP folds the pair, no crash
+func s7_var_int() {
+    var v int64 = int8(-5)
+    print(v == -5, v + 1, typeof(v + 1))
+    // CHECK-NEXT: true -4 <class 'int64'>
+}
+
+// an inlined argument keeps the narrow tag
+func s3_inline_arg() {
+    take_int64(int8(-5))
+    // CHECK-NEXT: -5 <class 'int8'> -4 <class 'int64'>
+}
+
+// an inlined return value compared against a wide constant
+func s4_inline_ret() {
+    print(pass_int64(uint8(5)) == 5)
+    // CHECK-NEXT: true
+}
+
+// floats fold on both paths: SCCP accepts a mixed float pair, only the mixed
+// integer kinds are refused
+func s5_var_float() {
+    var f float64 = float32(1.5)
+    print(f + 1.0, typeof(f + 1.0))
+    // CHECK-NEXT: 2.5 <class 'float64'>
+}
+
+// no type change at all
+func s6_var_same() {
+    var n int64 = 5
+    print(n + 1, typeof(n + 1))
+    // CHECK-NEXT: 6 <class 'int64'>
+}
+
+s1_let_int()
+s2_var_uint()
+s8_let_uint()
+s7_var_int()
+s3_inline_arg()
+s4_inline_ret()
+s5_var_float()
+s6_var_same()
