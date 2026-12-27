@@ -1,0 +1,27 @@
+// RUN: not koalac %s --ssa --opt 2>&1 | filecheck %s
+// RUN: not koalac %s --opt --ssa 2>&1 | filecheck %s
+// RUN: not koalac %s --ssa -g 2>&1 | filecheck %s
+// RUN: not koalac %s -g --ssa 2>&1 | filecheck %s
+// RUN: koalac %s --ssa --cgen --dump=ssa 2>&1 | filecheck %s --check-prefix=SSA-ONLY
+// RUN: koalac %s --cgen --ssa --dump=ssa 2>&1 | filecheck %s --check-prefix=SSA-ONLY
+// RUN: koalac %s -g --cgen --dump=ir 2>&1 | filecheck %s --check-prefix=OPT-ONLY
+//
+// --opt and --ssa are exclusive in either order, and so are -g and --ssa:
+// -g always uses the traditional opt pipeline. The stage options (--cgen)
+// only imply opt, so --cgen together with --ssa still selects SSA alone.
+
+// CHECK: --ssa conflicts with --opt and -g
+// SSA-ONLY: IR Dump After ssa
+// SSA-ONLY-NOT: IR Dump After const-copy-prop
+// OPT-ONLY: IR Dump After const-copy-prop
+// OPT-ONLY-NOT: IR Dump After ssa
+
+func fib(n int) int {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+
+func main() int {
+    print(fib(5))
+    return 0
+}

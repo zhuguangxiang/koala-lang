@@ -34,7 +34,7 @@ static void usage(void)
         "  -o <file>            Place the output into <file>.\n"
         "  -g                   Generate debug information.\n"
         "  --irgen              Enable IR generation stage.\n"
-        "  --ssa                Enable SSA construction stage.\n"
+        "  --ssa                Enable SSA construction (exclusive with --opt and -g).\n"
         "  --inline             Inline small functions of the current module.\n"
         "  --domtree            Build the dominator tree.\n"
         "  --unroll             Unroll small counted loops (needs --opt and --domtree).\n"
@@ -173,6 +173,29 @@ static void save_pkg_path(CompileOptions *opt, const char *path)
     opt->pkg_path[MAX_PATH_LEN - 1] = 0;
 }
 
+/* ssa and opt: exactly one on */
+static void select_opt_pipeline(void)
+{
+    /* --ssa conflicts with --opt and with -g */
+    if (cmd_opt.enable_ssa && (cmd_opt.enable_opt || cmd_opt.enable_debug_info)) {
+        fprintf(stderr, "koalac: --ssa conflicts with --opt and -g\n");
+        exit(1);
+    }
+
+    /* -g always uses the traditional opt pipeline */
+    if (cmd_opt.enable_debug_info) {
+        ASSERT(cmd_opt.enable_ssa == 0);
+        cmd_opt.enable_opt = 1;
+        return;
+    }
+
+    if (cmd_opt.enable_ssa) {
+        cmd_opt.enable_opt = 0;
+    } else {
+        cmd_opt.enable_opt = 1;
+    }
+}
+
 static void parse_command(int argc, char *argv[])
 {
     extern char *optarg;
@@ -221,26 +244,17 @@ static void parse_command(int argc, char *argv[])
 
             case 3:
                 cmd_opt.enable_genir = 1;
-                if (cmd_opt.enable_ssa == 0) {
-                    cmd_opt.enable_opt = 1;
-                }
                 cmd_opt.enable_isel = 1;
                 break;
 
             case 4:
                 cmd_opt.enable_genir = 1;
-                if (cmd_opt.enable_ssa == 0) {
-                    cmd_opt.enable_opt = 1;
-                }
                 cmd_opt.enable_isel = 1;
                 cmd_opt.enable_lsra = 1;
                 break;
 
             case 5:
                 cmd_opt.enable_genir = 1;
-                if (cmd_opt.enable_ssa == 0) {
-                    cmd_opt.enable_opt = 1;
-                }
                 cmd_opt.enable_isel = 1;
                 cmd_opt.enable_lsra = 1;
                 cmd_opt.enable_cgen = 1;
@@ -265,9 +279,6 @@ static void parse_command(int argc, char *argv[])
              */
             case 9:
                 cmd_opt.enable_genir = 1;
-                if (cmd_opt.enable_ssa == 0) {
-                    cmd_opt.enable_opt = 1;
-                }
                 cmd_opt.enable_isel = 1;
                 cmd_opt.enable_lsra = 1;
                 cmd_opt.enable_cgen = 1;
@@ -293,7 +304,6 @@ static void parse_command(int argc, char *argv[])
             case 14:
                 cmd_opt.enable_genir = 1;
                 cmd_opt.enable_ssa = 1;
-                cmd_opt.enable_opt = 0;
                 break;
 
             case 15:
@@ -327,9 +337,6 @@ static void parse_command(int argc, char *argv[])
              */
             case 'g':
                 cmd_opt.enable_genir = 1;
-                if (cmd_opt.enable_ssa == 0) {
-                    cmd_opt.enable_opt = 1;
-                }
                 cmd_opt.enable_isel = 1;
                 cmd_opt.enable_simple_ra = 1;
                 cmd_opt.enable_debug_info = 1;
@@ -357,6 +364,9 @@ static void parse_command(int argc, char *argv[])
                 break;
         }
     }
+
+    /* all options are stable now: decide ssa vs opt once */
+    select_opt_pipeline();
 
     if (optind < argc) {
         if (!strcmp(argv[optind], "?")) {

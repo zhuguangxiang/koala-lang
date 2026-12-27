@@ -152,7 +152,7 @@ IR 层不再包含 `cgen.h`：后端私有状态由驱动（`koalac.c`）在
 | 开关 | 说明 |
 |---|---|
 | `koala -O2` | 驱动传 `--ssa` 给 `koalac`，启用 `kl_ssa_opt`；`--debug` 下退回 `-O1`（`--opt`）并输出 warning |
-| `koalac --ssa` | 编译器侧开关：启用 SSA 流水线，并关闭传统 opt |
+| `koalac --ssa` | 编译器侧开关：启用 SSA 流水线，并关闭传统 opt；与 `--opt`、`-g` 同时指定会报错退出 |
 | `--unroll` | 循环展开；`--ssa` 下走 `unroll_ssa`，否则需 `--opt --domtree` 走传统 `unroll.c` |
 | `--dump=ssa` | `DUMP_SSA_IR`：dump SSA 构建后、unroll 后、de-SSA 后的 IR |
 | `--dump=ir` | `DUMP_IR`：pass manager 各 pass 后的 IR |
