@@ -1,0 +1,15 @@
+// RUN: koalac --opt %s -o %t.opt.klc
+// RUN: koalac %s --ssa -o %t.ssa.klc
+//
+// gh-166 item 6: a loop that never runs ('range(0)') is dead, but its loop
+// variable is not a constant. The header phi folds to the entry value in the
+// reachable analysis only because the back-edge is dead; the dead-block scan
+// must not diagnose the body with that value (it would be a false division by
+// zero). Both paths compile; the failure, if any, is left to run time.
+
+func main() {
+    for i in range(0) {
+        print(1 / i)
+    }
+    print(1)
+}

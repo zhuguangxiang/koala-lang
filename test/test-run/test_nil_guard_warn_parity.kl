@@ -1,0 +1,32 @@
+// RUN: koala %s 2>&1 | filecheck %s
+// RUN: koala %s ++ -O2 2>&1 | filecheck %s
+//
+// gh-170 (with gh-166 item 6, direction A): a forced unwrap of a nil value is
+// warned on BOTH paths even when a nil guard makes the branch dead. Covers an
+// optional function, an optional str, and an 'if x == nil { return }' early exit.
+
+type IntFn = func(int) int
+
+func f_guard() {
+    let a IntFn? = nil
+    if a != nil { print(a!(6)) }
+}
+
+func s_guard() {
+    let x str? = nil
+    if x != nil { print(x!) }
+}
+
+func f_early() {
+    let a IntFn? = nil
+    if a == nil { return }
+    print(a!(7))
+}
+
+f_guard()
+s_guard()
+f_early()
+
+// CHECK: forced unwrap ('!') of a nil value
+// CHECK: forced unwrap ('!') of a nil value
+// CHECK: forced unwrap ('!') of a nil value

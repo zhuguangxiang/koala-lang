@@ -1,0 +1,26 @@
+// RUN: koalac --opt %s 2>&1 | filecheck %s
+// RUN: koalac %s --ssa 2>&1 | filecheck %s
+//
+// gh-166 item 6: constant errors in a dead block are diagnosed on both paths,
+// including a value derived through a let chain, an overflow and a bad cast.
+// -O1 may print the overflow more than once (a dedup quirk tracked separately);
+// the checks below assert presence, not the count.
+
+func main() {
+    if false {
+        let b = 2 + 3
+        let c = b - 5
+        print(1 / c)
+        let big = 9223372036854775807
+        print(big + 1)
+        print(int8(300))
+    }
+    print(1)
+}
+
+// CHECK: test_dead_branch_const_parity.kl:13:15:
+// CHECK-SAME: division by zero
+// CHECK: test_dead_branch_const_parity.kl:15:15:
+// CHECK-SAME: signed integer overflow in binary add
+// CHECK: test_dead_branch_const_parity.kl:16:15:
+// CHECK-SAME: overflow in cast

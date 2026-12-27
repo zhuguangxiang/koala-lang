@@ -1,0 +1,13 @@
+// RUN: koalac --opt %s -o %t.opt.klc
+// RUN: koalac %s --ssa -o %t.ssa.klc
+//
+// gh-166 item 6: a dead block whose divisor is NOT a constant is not a compile
+// error on either path. The failure, if any, is left to run time, and the block
+// never runs. Only a constant zero divisor is diagnosed.
+
+func main(n int) {
+    if false {
+        print(1 / n)
+    }
+    print(1)
+}

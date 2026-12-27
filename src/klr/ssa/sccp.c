@@ -652,11 +652,140 @@ static KlrConst *operand_const(SCCPContext *ctx, KlrInsn *insn, int i)
     return NULL;
 }
 
+/* lattice map equality, defined below near the pass entry */
+static int __lattice_equal__(void *a, void *b);
+
 /*
- * Report compile-time diagnostics on the final constants of reachable blocks,
- * after the analysis fixed point and before the rewrite. Only reachable blocks
- * are walked (an unreachable block is dead code, its constants never run), PHIs
- * are skipped, and inlined instructions are exempt inside klr_sccp_diagnose.
+ * A dead block: not reachable from the entry, and not one of the sentinels.
+ * The sentinels carry no real instructions and are never marked reachable.
+ */
+static int is_dead_block(SCCPContext *ctx, KlrBasicBlock *bb)
+{
+    if (bb->visited) return 0;
+    if (bb == ctx->fn->sbb || bb == ctx->fn->ebb) return 0;
+    return 1;
+}
+
+/*
+ * Diagnose the dead blocks too, to match -O1's const_copy_prop, which walks
+ * every block and reports a constant error (division by zero, overflow, a bad
+ * cast) or a nil-unwrap warning even inside an 'if false' branch. SCCP only
+ * evaluates reachable blocks, so the dead ones keep TOP lattices and would
+ * otherwise go undiagnosed.
+ *
+ * A shadow context carries a copy of the reachable fixed point and re-evaluates
+ * only the dead blocks, in layout order, to a local fixed point. It feeds the
+ * diagnostics alone: the rewrite still runs on the real context, and the dead
+ * blocks are erased there. PHIs are forced to BOTTOM (a reachable phi's constant
+ * need not hold on a dead path; -O1 has no phi and folds no loop-carried or
+ * merged value), terminators are skipped, and a global_set is not recorded: it
+ * never runs, and writing global->kval from dead code would leak a constant into
+ * other functions.
+ */
+static void sccp_diagnose_dead_blocks(SCCPContext *ctx)
+{
+    KlrFunc *fn = ctx->fn;
+
+    /* nothing to do when every block is reachable */
+    int has_dead = 0;
+    KlrBasicBlock *bb;
+    basic_block_foreach(bb, fn) {
+        if (is_dead_block(ctx, bb)) {
+            has_dead = 1;
+            break;
+        }
+    }
+    if (!has_dead) return;
+
+    SCCPContext shadow;
+    shadow.fn = fn;
+    hashmap_init(&shadow.lattice, __lattice_equal__);
+    init_queue(&shadow.cfg_wklist);
+    init_queue(&shadow.ssa_wklist);
+
+    /* seed the shadow with the reachable fixed point */
+    HashMapIter it;
+    hashmap_iter_init(&ctx->lattice, &it, 0, 1);
+    while (hashmap_iter_next(&it)) {
+        LatticeEntry *e = (LatticeEntry *)hashmap_iter_entry(&it);
+        LatticeEntry *copy = mm_alloc_obj(copy);
+        hashmap_entry_init(copy, mem_hash(&e->key, sizeof(void *)));
+        copy->key = e->key;
+        copy->lv = e->lv;
+        hashmap_put_only(&shadow.lattice, copy);
+    }
+
+    /*
+     * A phi folds to a constant in the reachable analysis only because some of
+     * its predecessors are dead; that constant need not hold on a dead path. A
+     * loop header's phi is the entry value, yet the dead body would see the
+     * back-edge value, so diagnosing the body with it is unsound. Treat every
+     * phi as overdefined here, as -O1 has no phi and does not fold a
+     * loop-carried or merged value to a constant.
+     */
+    basic_block_foreach(bb, fn) {
+        KlrInsn *insn;
+        insn_foreach(insn, bb) {
+            if (!klr_is_phi((KlrValue *)insn)) break;
+            set_lattice(&shadow, (KlrValue *)insn, lv_bottom());
+        }
+    }
+
+    /*
+     * Evaluate the dead blocks to a local fixed point. The lattice only
+     * descends (TOP -> CONST -> BOTTOM), so the loop terminates; the layout
+     * order carries a let chain forward, and a further round picks up a
+     * reference that points back to a later block.
+     */
+    int changed = 1;
+    while (changed) {
+        changed = 0;
+        basic_block_foreach(bb, fn) {
+            if (!is_dead_block(ctx, bb)) continue;
+            KlrInsn *insn;
+            insn_foreach(insn, bb) {
+                if (klr_is_phi((KlrValue *)insn)) continue;
+                if (insn_is_terminator(insn)) continue;
+
+                /* a move forwards the source lattice to the target local */
+                if (insn->code == OP_MOVE) {
+                    KlrValue *target = insn_oper_value(insn, 0);
+                    KlrValue *source = insn_oper_value(insn, 1);
+                    LatticeValue src_lv = get_lattice(&shadow, source);
+                    if (set_lattice(&shadow, target, src_lv)) changed = 1;
+                    continue;
+                }
+
+                /* a global_set never runs here: do not record its constant */
+                if (insn->code == OP_GLOBAL_SET) continue;
+
+                LatticeValue lv = eval_insn(&shadow, insn);
+                if (set_lattice(&shadow, (KlrValue *)insn, lv)) changed = 1;
+            }
+        }
+    }
+
+    /* diagnose with the shadow constants; INLINED exemption and nil dedup unchanged */
+    basic_block_foreach(bb, fn) {
+        if (!is_dead_block(ctx, bb)) continue;
+        KlrInsn *insn;
+        insn_foreach(insn, bb) {
+            if (klr_is_phi((KlrValue *)insn)) continue;
+            KlrConst *lhs = operand_const(&shadow, insn, 0);
+            KlrConst *rhs = operand_const(&shadow, insn, 1);
+            klr_sccp_diagnose(insn, lhs, rhs, fn->module);
+        }
+    }
+
+    hashmap_fini(&shadow.lattice, NULL, NULL);
+}
+
+/*
+ * Report compile-time diagnostics on the final constants, after the analysis
+ * fixed point and before the rewrite. Reachable blocks use the real lattice;
+ * dead blocks are diagnosed through a shadow re-evaluation so that -O2 reports
+ * the same constant errors and nil-unwrap warnings as -O1. PHIs are skipped,
+ * and inlined instructions are exempt inside klr_sccp_diagnose.
  */
 static void sccp_diagnose(SCCPContext *ctx)
 {
@@ -672,6 +801,8 @@ static void sccp_diagnose(SCCPContext *ctx)
             klr_sccp_diagnose(insn, lhs, rhs, fn->module);
         }
     }
+
+    sccp_diagnose_dead_blocks(ctx);
 }
 
 /* 'x!' with 'x' a nil: keep the cast so isel lowers it to nil_check (runtime panic) */

@@ -1,0 +1,15 @@
+// RUN: koalac --opt %s -o %t.opt.klc
+// RUN: koalac %s --ssa -o %t.ssa.klc
+//
+// gh-166 item 6: an inlined clone in a dead block keeps the INLINED exemption.
+// f(0) would divide by zero, but the clone is marked INLINED (the failure is
+// left to run time) and the block never runs, so neither path reports an error.
+
+func f(n int) int { return 100 / n }
+
+func main() {
+    if false {
+        print(f(0))
+    }
+    print(1)
+}

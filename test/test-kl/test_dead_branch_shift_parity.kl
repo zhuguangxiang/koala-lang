@@ -1,0 +1,16 @@
+// RUN: ! koalac --opt %s 2>&1 | filecheck %s
+// RUN: ! koalac %s --ssa 2>&1 | filecheck %s
+//
+// gh-166 item 6: an out-of-range shift count in a dead block is a compile error
+// on both paths. The front end reports it before the optimizer runs, so koalac
+// exits non-zero and the RUN lines negate the pipeline (as test_const_literal_errors).
+
+func main() {
+    if false {
+        print(1 << 64)
+    }
+    print(1)
+}
+
+// CHECK: test_dead_branch_shift_parity.kl:10:20:
+// CHECK-SAME: shift count out of range

@@ -1,0 +1,18 @@
+// RUN: koalac --opt %s 2>&1 | filecheck %s
+// RUN: koalac %s --ssa 2>&1 | filecheck %s
+//
+// gh-166 item 6: a constant error in a dead branch ('if false') is a compile
+// error on BOTH paths. const_copy_prop (-O1) walks every block; SCCP (-O2)
+// re-evaluates the dead blocks in a shadow context to diagnose them too.
+// This file formerly locked the divergence (gh-160 phase 2: -O2 compiled it).
+
+func main() {
+    if false {
+        var x = 1 / 0
+        print(x)
+    }
+    print(1)
+}
+
+// CHECK: test_dead_branch_div0_parity.kl:11:17:
+// CHECK-SAME: division by zero
