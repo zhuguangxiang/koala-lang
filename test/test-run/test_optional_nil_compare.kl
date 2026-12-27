@@ -1,6 +1,6 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ -O2 | filecheck %s
-// RUN: env KOALA_JIT=0 koala %s ++ -O2 | filecheck %s
+// RUN: koala %s ++ -O | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ -O | filecheck %s
 //
 // gh-167: comparisons with the nil literal are fully supported, in both
 // operand orders and nil-vs-nil too; they lower to the REF_*_NULL nil-check

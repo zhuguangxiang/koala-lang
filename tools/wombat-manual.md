@@ -159,7 +159,7 @@ shared whitelist.
 name = "demo"
 version = "0.1.0"
 packages = ["math", "app"]
-options = ["-O2"]
+options = ["-O"]
 ```
 
 Resolution:

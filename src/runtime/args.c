@@ -28,16 +28,15 @@ static void print_usage(const char *prog)
         "  -e <code>            Run <code> as the program\n"
         "  -c                   Compile only (supports .kl file or directory as module)\n"
         "  -o <file>            Output .klc file\n"
-        "  -O, -O1              Enable basic optimizations (default): const/copy prop,\n"
-        "                       LVN, DCE, CFG cleanup.\n"
-        "  -O2                  Enable SSA-based optimizations: SSA + SCCP,\n"
-        "                       GVN, LICM.\n"
+        "  -O                   Enable SSA-based optimizations: SSA + SCCP, GVN,\n"
+        "                       LICM (default: basic optimizations: const/copy\n"
+        "                       prop, LVN, DCE, CFG cleanup).\n"
         "  --no-inline          Do not inline functions (inlined by default; @noline\n"
         "                       keeps a single function/method as a real call).\n"
         "  --no-jit             Run in the interpreter only (JIT enabled by default).\n"
         "  --debug              Source-level debug mode: interpreter only (no JIT),\n"
-        "                       no inline/fusion/tail-call, -g line info; -O2 falls\n"
-        "                       back to -O1 with a warning.\n"
+        "                       no inline/fusion/tail-call, -g line info; -O is\n"
+        "                       ignored with a warning.\n"
         "  --test               Enable test mode.\n"
         "  --fast-exit          Skip per-object heap teardown at exit (off by default).\n"
         "  --domtree            Build the dominator tree.\n"
@@ -125,19 +124,8 @@ static int _parse_args(int argc, char *argv[], const char *optstring,
                 opt->output = optarg;
                 break;
             case 'O':
-                /*
-                 * -O / -O1: traditional optimizations; -O2: SSA optimizations.
-                 * The level is an optional attached argument (-O2), so a bare
-                 * -O has no optarg and defaults to level 1.
-                 */
-                if (!optarg || strcmp(optarg, "1") == 0) {
-                    opt->optimize = 1;
-                } else if (strcmp(optarg, "2") == 0) {
-                    opt->optimize = 2;
-                } else {
-                    fprintf(stderr, "%s: unknown optimization level '-O%s'\n", argv[0], optarg);
-                    return -1;
-                }
+                /* -O selects SSA optimizations; without it: traditional opt. */
+                opt->optimize = 1;
                 break;
             case 'h':
                 print_usage(argv[0]);
@@ -252,7 +240,7 @@ int kl_parse_args(int argc, char *argv[])
      * STAGE 1: Parse VM options before the script path.
      * The "+" prefix enforces POSIX mode, stopping right at the script path.
      */
-    int res = _parse_args(argc, argv, "+ce:o:O::hv", long_opts, opt);
+    int res = _parse_args(argc, argv, "+ce:o:Ohv", long_opts, opt);
     if (res != 0) return res;
 
     /*
@@ -314,7 +302,7 @@ int kl_parse_args(int argc, char *argv[])
      */
     if (delimiter_idx != -1) {
         optind = delimiter_idx + 1;
-        res = _parse_args(argc, argv, "co:O::hv", long_opts, opt);
+        res = _parse_args(argc, argv, "co:Ohv", long_opts, opt);
         if (res != 0) {
             free(script_argv);
             return res;

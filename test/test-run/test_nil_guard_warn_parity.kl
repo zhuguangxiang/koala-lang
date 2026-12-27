@@ -1,5 +1,5 @@
 // RUN: koala %s 2>&1 | filecheck %s
-// RUN: koala %s ++ -O2 2>&1 | filecheck %s
+// RUN: koala %s ++ -O 2>&1 | filecheck %s
 //
 // gh-170 (with gh-166 item 6, direction A): a forced unwrap of a nil value is
 // warned on BOTH paths even when a nil guard makes the branch dead. Covers an

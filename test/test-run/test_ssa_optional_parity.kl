@@ -1,7 +1,7 @@
-// RUN: koala %s ++ -O1 | filecheck %s
-// RUN: koala %s ++ -O2 | filecheck %s
-// RUN: env KOALA_JIT=0 koala %s ++ -O1 | filecheck %s
-// RUN: env KOALA_JIT=0 koala %s ++ -O2 | filecheck %s
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ -O | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ -O | filecheck %s
 
 // gh-163: de-ssa coalescing must not rename an optional use (the nil check of
 // while-let / if-let) onto the unwrapped class local, or the check never sees

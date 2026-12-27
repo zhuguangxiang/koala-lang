@@ -89,22 +89,20 @@ static int compile(const char *input, const char *display_name, const char *outp
 
     argv[n++] = "--write-klc";
 
-    if (opt->optimize == 0 || opt->optimize == 1) {
-        argv[n++] = "--opt";
-    } else if (opt->optimize == 2) {
+    if (opt->optimize) {
         if (opt->debug) {
             /*
-             * The debug profile keeps the traditional pipeline: -O2 falls back
-             * to -O1 (--opt) so SSA is not mixed with -g / simple RA / no inline.
+             * The debug profile keeps the traditional pipeline: -O is ignored
+             * (--opt) so SSA is not mixed with -g / simple RA / no inline.
              */
-            fprintf(stderr, "koala: warning: -O2 ignored in --debug mode\n");
+            fprintf(stderr, "koala: warning: -O ignored in --debug mode\n");
             argv[n++] = "--opt";
         } else {
-            // In non-debug mode, -O2 enables SSA-based optimizations
+            // In non-debug mode, -O enables SSA-based optimizations
             argv[n++] = "--ssa";
         }
     } else {
-        UNREACHABLE();
+        argv[n++] = "--opt";
     }
 
     if (opt->enable_int_trap) {

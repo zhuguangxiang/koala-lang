@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ -O2 | filecheck %s
+// RUN: koala %s ++ -O | filecheck %s
 
 // gh-167: a PHI of an optional type that is read inside a block must keep reading a
 // value of that type. Merging it into the class of a non-optional PHI renamed its nil

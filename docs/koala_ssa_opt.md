@@ -9,7 +9,7 @@
 
 ## 1. 总览
 
-SSA 管线是**可选路径**：只有加 `koalac --ssa`（驱动入口为 `koala -O2`）才启用，默认 VM 路径不经过它。
+SSA 管线是**可选路径**：只有加 `koalac --ssa`（驱动入口为 `koala -O`）才启用，默认 VM 路径不经过它。
 入口在 `src/klr/opt/opt.c` 的 `kl_ssa_opt()`，由 `src/parser/koalac.c` 在
 `ssa_enabled()` 时调用，位于 inline / 传统 unroll 之后、domtree dump / isel 之前。
 
@@ -151,7 +151,7 @@ IR 层不再包含 `cgen.h`：后端私有状态由驱动（`koalac.c`）在
 
 | 开关 | 说明 |
 |---|---|
-| `koala -O2` | 驱动传 `--ssa` 给 `koalac`，启用 `kl_ssa_opt`；`--debug` 下退回 `-O1`（`--opt`）并输出 warning |
+| `koala -O` | 驱动传 `--ssa` 给 `koalac`，启用 `kl_ssa_opt`；`--debug` 下被忽略、退回传统 opt（`--opt`）并输出 warning |
 | `koalac --ssa` | 编译器侧开关：启用 SSA 流水线，并关闭传统 opt；与 `--opt`、`-g` 同时指定会报错退出 |
 | `--unroll` | 循环展开；`--ssa` 下走 `unroll_ssa`，否则需 `--opt --domtree` 走传统 `unroll.c` |
 | `--dump=ssa` | `DUMP_SSA_IR`：dump SSA 构建后、unroll 后、de-SSA 后的 IR |
@@ -163,7 +163,7 @@ IR 层不再包含 `cgen.h`：后端私有状态由驱动（`koalac.c`）在
 - `test/test-run/`：`test_ssa_loop_if.kl`、`test_ssa_parallel_copy.kl`、
   `test_func_value_ssa_merge.kl`、`test_sccp.kl`、`test_gvn.kl`、
   `test_licm.kl`、`test_unroll.kl`、`test_unroll_partial.kl`、
-  `test_range_direct_field.kl`（gh-162：常量 range 直接字段访问，默认 / `-O2` 双 RUN）
+  `test_range_direct_field.kl`（gh-162：常量 range 直接字段访问，默认 / `-O` 双 RUN）
 - `test/test-ir/`：`test_ssa.kl`、`test_ssa_parallel_copy.kl`、
   `test_unroll_ssa.kl`、`test_sccp.kl`、`test_licm.kl`、`test_unroll.kl`、
   `test_ssa_fold_parity.kl`（gh-160：`--opt`/`--ssa` 最终 IR 折叠对照，二期由 SCCP 折叠）

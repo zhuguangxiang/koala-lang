@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ -O2 | filecheck %s
+// RUN: koala %s ++ -O | filecheck %s
 //
 // gh-161: phi coalescing judged interference with linear live intervals
 // ([def_pos, last_use_pos) numbered in block layout order), which ignore the

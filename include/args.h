@@ -14,7 +14,7 @@ extern "C" {
 
 typedef struct KoalaOptions {
     int compile_only;            // -c
-    int optimize;                // -O/-O1/-O2
+    int optimize;                // -O (SSA); 0 = traditional opt
     int enable_int_trap;         // --int-trap
     int enable_float_trap;       // --float-trap
     int test_mode;               // --test

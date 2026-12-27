@@ -104,7 +104,7 @@ func test_ws_options_reach_compiler() {
 @test
 func test_pkg_options_override_ws() {
     // A non-empty package list replaces the broken workspace list.
-    let root = _workspace("options = [\"--bogus-opt\"]\n", "options = [\"-O2\"]\n")
+    let root = _workspace("options = [\"--bogus-opt\"]\n", "options = [\"-O\"]\n")
     ut.assert_eq(wb.build_all(root, "dist"), 0)
     _remove(root)
 }
@@ -126,7 +126,7 @@ func test_pkg_options_reach_compiler() {
 
 @test
 func test_valid_ws_options_build() {
-    let root = _workspace("options = [\"-O2\"]\n", "")
+    let root = _workspace("options = [\"-O\"]\n", "")
     ut.assert_eq(wb.build_all(root, "dist"), 0)
     _remove(root)
 }
@@ -149,7 +149,7 @@ func test_empty_ws_and_pkg_options_build() {
 
 @test
 func test_multiple_options_pass_through() {
-    let root = _workspace("options = [\"-O2\", \"--no-inline\"]\n", "")
+    let root = _workspace("options = [\"-O\", \"--no-inline\"]\n", "")
     ut.assert_eq(wb.build_all(root, "dist"), 0)
     _remove(root)
 }
@@ -157,7 +157,7 @@ func test_multiple_options_pass_through() {
 @test
 func test_mixed_packages_build() {
     // `a` inherits the workspace list, `b` replaces it; both valid.
-    let root = _two_pkg_workspace("options = [\"-O2\"]\n", "",
+    let root = _two_pkg_workspace("options = [\"-O\"]\n", "",
                                   "options = [\"--no-inline\"]\n")
     ut.assert_eq(wb.build_all(root, "dist"), 0)
     _remove(root)
@@ -168,7 +168,7 @@ func test_pkg_override_does_not_leak_to_sibling() {
     // `a` replaces the broken workspace list, `b` still inherits it,
     // so the workspace build must fail.
     let root = _two_pkg_workspace("options = [\"--bogus-opt\"]\n",
-                                  "options = [\"-O2\"]\n", "")
+                                  "options = [\"-O\"]\n", "")
     ut.assert_true(wb.build_all(root, "dist") != 0)
     _remove(root)
 }
@@ -177,7 +177,7 @@ func test_pkg_override_does_not_leak_to_sibling() {
 func test_inline_package_options_override_ws() {
     // A single-file [[package]] follows the same override rule.
     let root = _inline_workspace("options = [\"--bogus-opt\"]\n",
-                                 "options = [\"-O2\"]\n")
+                                 "options = [\"-O\"]\n")
     ut.assert_eq(wb.build_all(root, "dist"), 0)
     _remove(root)
 }
@@ -214,7 +214,7 @@ func test_single_package_options_reach_compiler() {
 
 @test
 func test_single_package_valid_options_build() {
-    let root = _lone_package("options = [\"-O2\"]\n")
+    let root = _lone_package("options = [\"-O\"]\n")
     ut.assert_eq(wb.build_all(root, "dist"), 0)
     _remove(root)
 }
@@ -241,7 +241,7 @@ func test_pkg_dir_build_empty_options_inherit_ws() {
 @test
 func test_pkg_dir_build_options_override_ws() {
     // A non-empty package list replaces the broken workspace list.
-    let root = _workspace("options = [\"--bogus-opt\"]\n", "options = [\"-O2\"]\n")
+    let root = _workspace("options = [\"--bogus-opt\"]\n", "options = [\"-O\"]\n")
     let pkg_dir = fs.Path(root).cat("p").to_str()
     ut.assert_eq(wb.build_all(pkg_dir, "dist"), 0)
     _remove(root)
@@ -249,7 +249,7 @@ func test_pkg_dir_build_options_override_ws() {
 
 @test
 func test_pkg_dir_build_valid_ws_options_build() {
-    let root = _workspace("options = [\"-O2\"]\n", "")
+    let root = _workspace("options = [\"-O\"]\n", "")
     let pkg_dir = fs.Path(root).cat("p").to_str()
     ut.assert_eq(wb.build_all(pkg_dir, "dist"), 0)
     _remove(root)

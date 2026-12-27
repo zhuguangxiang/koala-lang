@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ -O2 | filecheck %s
+// RUN: koala %s ++ -O | filecheck %s
 
 // gh-162: a range built from constant bounds is a KlrConst, so reading its
 // fields directly (no binding) must fold instead of building a get_field

@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ -O2 | filecheck %s
+// RUN: koala %s ++ -O | filecheck %s
 
 // gh-167: a tuple-destructure let inside a loop, an element assigned to a
 // variable in a conditional branch that breaks: de-ssa must store the class

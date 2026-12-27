@@ -1,6 +1,6 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ -O2 | filecheck %s
-// RUN: env KOALA_JIT=0 koala %s ++ -O2 | filecheck %s
+// RUN: koala %s ++ -O | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ -O | filecheck %s
 // A class value converted to a trait without generics: locals, parameters, return values,
 // fields, globals and the other places a value goes into a slot of a trait type.
 
