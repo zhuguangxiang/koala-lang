@@ -166,37 +166,13 @@ void klr_func_build_domtree(KlrFunc *fn)
     klr_func_free_domtree(fn);
     fn->domtree = mm_alloc_obj(fn->domtree);
     klr_domtree_build(fn->domtree, fn);
-}
+    fn->domtree_times++;
 
-static void dump_func(KlrFunc *fn)
-{
-    if (!fn->domtree) return;
-    fprintf(stdout, "--- Dominator Tree ---\n");
-    klr_domtree_print(fn->domtree, stdout);
-}
-
-/* functions of the module, then methods of its classes */
-static void foreach_func(KlrModule *m, void (*cb)(KlrFunc *))
-{
-    if (!m || m->errors > 0) return;
-
-    KlrFunc *fn;
-    func_foreach(fn, m) {
-        if (fn) cb(fn);
+    /* --dump=domtree prints each tree as it is built, it never triggers a build */
+    if (dump_domtree_enabled()) {
+        fprintf(stdout, "--- Dominator Tree (Iter %d) ---\n", fn->domtree_times);
+        klr_domtree_print(fn->domtree, stdout);
     }
-
-    KlrKlass *kls;
-    vector_foreach(kls, &m->klasses) {
-        func_foreach(fn, kls) {
-            cb(fn);
-        }
-    }
-}
-
-void kl_domtree(KlrModule *m)
-{
-    foreach_func(m, klr_func_build_domtree);
-    if (dump_domtree_enabled()) foreach_func(m, dump_func);
 }
 
 #ifdef __cplusplus

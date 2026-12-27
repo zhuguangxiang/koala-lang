@@ -228,8 +228,11 @@ typedef struct _KlrFunc {
     /* link to module/klass */
     List mlink;
 
-    /* dominator tree built by the --domtree pass, NULL if not built */
+    /* dominator tree built by the domtree pass (--unroll), NULL if not built */
     struct _KlrDomTree *domtree;
+
+    /* times for domtree construction */
+    int domtree_times;
 
     /* backend-private pointer */
     void *mach;

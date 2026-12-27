@@ -1,4 +1,4 @@
-// RUN: koalac %s --opt --domtree --unroll -o %t.opt.klc
+// RUN: koalac %s --opt --unroll -o %t.opt.klc
 // RUN: koalac %s --ssa --unroll -o %t.ssa.klc
 // RUN: koalac %s --ssa --unroll --dump=ssa | filecheck %s
 //

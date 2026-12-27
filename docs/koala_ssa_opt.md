@@ -108,7 +108,8 @@ IR 层不再包含 `cgen.h`：后端私有状态由驱动（`koalac.c`）在
 - 剥离 K 份拷贝放在 H 之前，原循环保留；拷贝不给常量计数器，靠随后的
   SCCP/GVN 不动点把计数器折成常量并删掉不可达的原循环。
 - 与传统（非 SSA）`unroll.c` 互斥：`--ssa` 下展开在 `kl_ssa_pipeline` 内部进行；
-  无 `--ssa` 时 `--unroll` 需要 `--domtree`，在 `kl_opt_pipeline` 内进行（`opt.c`）。
+  无 `--ssa` 时 `--unroll` 只需 `--opt`，在 `kl_opt_pipeline` 内进行（`opt.c`），
+  支配树由 unroll 自建自销。
 
 ### 2.7 退出 SSA：phi coalescing（`src/klr/ssa/phi_coalescing.c`，约 1189 行）
 
@@ -154,7 +155,8 @@ IR 层不再包含 `cgen.h`：后端私有状态由驱动（`koalac.c`）在
 |---|---|
 | `koala -O` | 驱动传 `--ssa` 给 `koalac`，启用 `kl_ssa_pipeline`；`--debug` 下被忽略、退回传统 opt（`--opt`）并输出 warning |
 | `koalac --ssa` | 编译器侧开关：启用 SSA 流水线，并关闭传统 opt；与 `--opt`、`-g` 同时指定会报错退出 |
-| `--unroll` | 循环展开；`--ssa` 下走 `unroll_ssa`，否则需 `--opt --domtree` 走传统 `unroll.c` |
+| `--unroll` | 循环展开；`--ssa` 下走 `unroll_ssa`，否则只需 `--opt` 走传统 `unroll.c` |
+| `--dump=domtree` | 只打印支配树，不触发建树；每次 `klr_func_build_domtree` 建树（unroll / licm / unroll_ssa）时即打印，带 `(Iter N)` 迭代号（`fn->domtree_times`，末次即最终树） |
 | `--dump=ssa` | `DUMP_SSA_IR`：dump SSA 构建后、unroll 后、de-SSA 后的 IR |
 | `--dump=ir` | `DUMP_IR`：pass manager 各 pass 后的 IR |
 | `--dump=unroll-ir` | `DUMP_UNROLL_IR`：传统 unroll 的 dump |
@@ -228,4 +230,3 @@ IR 层不再包含 `cgen.h`：后端私有状态由驱动（`koalac.c`）在
 | 支配树 / 循环树 / 校验 | `src/klr/domtree.c`、`looptree.c`、`verify.c` |
 | 开关定义 | `include/parser/cmd.h`、`include/args.h` |
 | 管线调用点 | `src/parser/koalac.c` |
-

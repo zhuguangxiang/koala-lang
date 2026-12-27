@@ -3,7 +3,7 @@
 // RUN: env KOALA_JIT_THRESHOLD=1 koala %s ++ --no-inline 2>&1 | filecheck %s
 // RUN: env KOALA_JIT_THRESHOLD=1 KOALA_JIT_CHECK_CACHE=1 koala %s ++ --no-inline 2>&1 | filecheck %s
 // RUN: env KOALA_JIT_THRESHOLD=1 KOALA_JIT_WB=wt koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_JIT_THRESHOLD=1 KOALA_JIT_CHECK_CACHE=1 koala %s ++ --no-inline --domtree --unroll 2>&1 | filecheck %s
+// RUN: env KOALA_JIT_THRESHOLD=1 KOALA_JIT_CHECK_CACHE=1 koala %s ++ --no-inline --unroll 2>&1 | filecheck %s
 // RUN: env KOALA_JIT_THRESHOLD=1 KOALA_JIT_TRACE=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=JIT
 // JIT register cache (DESIGN §15): promoted VM registers keep a copy in a
 // machine register across loop back edges, and a scalar def stays dirty in

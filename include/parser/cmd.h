@@ -33,7 +33,6 @@ typedef struct _CompileOptions {
     int enable_genir;
     int enable_ssa;
     int enable_inline;
-    int enable_domtree;
     int enable_unroll;
     int enable_rsi;
     int enable_opt;
@@ -59,7 +58,6 @@ extern CompileOptions cmd_opt;
 #define ssa_enabled()        (cmd_opt.enable_ssa)
 #define inline_enabled()     (cmd_opt.enable_inline)
 #define opt_enabled()        (cmd_opt.enable_opt)
-#define domtree_enabled()    (cmd_opt.enable_domtree)
 #define unroll_enabled()     (cmd_opt.enable_unroll)
 #define rsi_enabled()        (cmd_opt.enable_rsi)
 #define isel_enabled()       (cmd_opt.enable_isel)

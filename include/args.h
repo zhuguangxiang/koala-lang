@@ -23,7 +23,6 @@ typedef struct KoalaOptions {
     int disable_jit;             // --no-jit
     int debug;                   // --debug
     int fast_exit;               // --fast-exit
-    int enable_domtree;          // --domtree
     int enable_unroll;           // --unroll
     int enable_rsi;              // --rsi
     char *dump;                  // --dump=<list>

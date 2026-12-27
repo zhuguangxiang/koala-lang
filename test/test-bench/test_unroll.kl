@@ -1,6 +1,6 @@
 // Loop unrolling: compare
 //   koala test/test-bench/test_unroll.kl ++ --test
-//   koala test/test-bench/test_unroll.kl ++ --test --domtree --unroll
+//   koala test/test-bench/test_unroll.kl ++ --test --unroll
 // The inner loops are unrolled, the outer loops (100000 trips) are not.
 
 import "std/ut"

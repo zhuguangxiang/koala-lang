@@ -1,6 +1,6 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --domtree --unroll | filecheck %s
-// RUN: env KOALA_JIT=0 koala %s ++ --domtree --unroll | filecheck %s
+// RUN: koala %s ++ --unroll | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ --unroll | filecheck %s
 
 // Partial unrolling by 4: the bound is a parameter or more than 16 trips, the unrolled loop
 // gives the same results as the loop.

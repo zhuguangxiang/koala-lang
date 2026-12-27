@@ -126,11 +126,7 @@ void kl_opt_pipeline(KlrModule *m)
     }
 
     if (unroll_enabled()) {
-        if (!domtree_enabled()) {
-            fprintf(stderr, "warning: --unroll needs --domtree, ignored\n");
-        } else {
-            for (int round = 0; round < 4 && kl_unroll(m); round++) kl_optimize(m);
-        }
+        for (int round = 0; round < 4 && kl_unroll(m); round++) kl_optimize(m);
     }
 }
 

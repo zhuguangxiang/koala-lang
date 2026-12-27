@@ -994,7 +994,7 @@ load。正确性风险只有两类：**漏作废**（副本 stale）和**漏写�
 
 ### 15.6 发射示意
 
-**loop-sum**（`test_for_range`，`--domtree --unroll`，部分展开因子 4）。分配结果为
+**loop-sum**（`test_for_range`，`--unroll`，部分展开因子 4）。分配结果为
 r2→RSI、r1→RDI、r0→R8、r3→R9，3 遍收敛。下面是 `KOALA_JIT_TRACE=1` 的实际输出（节选）：
 
 ```asm
@@ -1093,7 +1093,7 @@ JIT→JIT 直调看到的帧，都是在调用点或出口写回之后的帧。
      XMM↔GPR 类别不符时写回（`ffib`、`mix`、`mix2`）；除零错误路径上有 dirty slot（`div_late`，
      检查 `Error: division by zero`）。
    - 七个 RUN：默认 JIT、`KOALA_JIT=0`、阈值 1、阈值 1 + 自检、阈值 1 + `KOALA_JIT_WB=wt`、
-     阈值 1 + 自检 + `--domtree --unroll`、trace（检查 `isum`/`fsum`/`tail_sum` 确实被提升）。
+     阈值 1 + 自检 + `--unroll`、trace（检查 `isum`/`fsum`/`tail_sum` 确实被提升）。
 4. **变异验证**：
 
 | 变异 | 结果 |
@@ -1118,7 +1118,7 @@ JIT→JIT 直调看到的帧，都是在调用点或出口写回之后的帧。
 
 ### 15.8 收益（Core Ultra 7 155H，release）
 
-同一个 release 二进制，`++ --rsi --domtree --unroll`，hyperfine
+同一个 release 二进制，`++ --rsi --unroll`，hyperfine
 `-N -w 2 -m 8`，单位 ms（均值）。「无缓存」一列是写穿版上线时 `KOALA_JIT_REGCACHE=0` 的数据
 （当时没有展开），luajit 一列来自 `bench-table.md`。
 

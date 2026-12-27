@@ -39,8 +39,7 @@ static void print_usage(const char *prog)
         "                       ignored with a warning.\n"
         "  --test               Enable test mode.\n"
         "  --fast-exit          Skip per-object heap teardown at exit (off by default).\n"
-        "  --domtree            Build the dominator tree.\n"
-        "  --unroll             Unroll small counted loops (needs --domtree).\n"
+        "  --unroll             Unroll small counted loops.\n"
         "  --rsi                Inline direct self-recursive calls (needs opt).\n"
         "  --int-trap           Enable trap checking for integer cast.\n"
         "  --float-trap         Enable trap checking for float cast.\n"
@@ -155,9 +154,6 @@ static int _parse_args(int argc, char *argv[], const char *optstring,
             case 7:
                 opt->disable_inline = 1;
                 break;
-            case 8:
-                opt->enable_domtree = 1;
-                break;
             case 9:
                 opt->enable_unroll = 1;
                 break;
@@ -227,10 +223,10 @@ int kl_parse_args(int argc, char *argv[])
         { "float-trap", no_argument, 0, 3 }, { "help", no_argument, 0, 'h' },
         { "version", no_argument, 0, 'v' },  { "package-name", required_argument, 0, 4 },
         { "test", no_argument, 0, 5 },       { "strip-lineinfo", no_argument, 0, 6 },
-        { "no-inline", no_argument, 0, 7 },  { "domtree", no_argument, 0, 8 },
-        { "unroll", no_argument, 0, 9 },     { "rsi", no_argument, 0, 10 },
-        { "no-jit", no_argument, 0, 11 },    { "fast-exit", no_argument, 0, 12 },
-        { "debug", no_argument, 0, 13 },     { 0, 0, 0, 0 },
+        { "no-inline", no_argument, 0, 7 },  { "unroll", no_argument, 0, 9 },
+        { "rsi", no_argument, 0, 10 },       { "no-jit", no_argument, 0, 11 },
+        { "fast-exit", no_argument, 0, 12 }, { "debug", no_argument, 0, 13 },
+        { 0, 0, 0, 0 },
     };
 
     /* Reset getopt internal state */

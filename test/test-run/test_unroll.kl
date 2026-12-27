@@ -1,5 +1,5 @@
 // RUN: koala %s | filecheck %s
-// RUN: koala %s ++ --domtree --unroll | filecheck %s
+// RUN: koala %s ++ --unroll | filecheck %s
 // RUN: koala %s ++ -O --unroll | filecheck %s
 // RUN: koalac %s --cgen --ssa --unroll --write-klc -o %t.klc && koala %t.klc | filecheck %s
 

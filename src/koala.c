@@ -121,10 +121,6 @@ static int compile(const char *input, const char *display_name, const char *outp
         argv[n++] = "--inline";
     }
 
-    if (opt->enable_domtree) {
-        argv[n++] = "--domtree";
-    }
-
     if (opt->enable_unroll) {
         argv[n++] = "--unroll";
     }

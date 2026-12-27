@@ -32,7 +32,7 @@ func bench_work() {
 ```sh
 source env.sh
 koala test/test-bench/<file>.kl ++ --test                      # ++ 之后是编译选项
-koala test/test-bench/<file>.kl ++ --test --domtree --unroll  # 加编译选项做对比
+koala test/test-bench/<file>.kl ++ --test --unroll  # 加编译选项做对比
 ```
 
 `--test` 会运行文件里的全部 `@test` / `@bench` 函数，最后输出结果表：
@@ -55,7 +55,7 @@ Benchmark results:
 
 ```sh
 koala test/test-bench/test_unroll.kl ++ --test                     # 不展开
-koala test/test-bench/test_unroll.kl ++ --test --domtree --unroll  # 展开
+koala test/test-bench/test_unroll.kl ++ --test --unroll  # 展开
 ```
 
 均值（ms，Debug 构建，交替各跑 3 次）：

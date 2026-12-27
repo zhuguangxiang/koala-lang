@@ -1,7 +1,7 @@
-// RUN: koalac %s --opt --domtree --dump=domtree | filecheck %s
+// RUN: koalac %s --opt --unroll --dump=domtree | filecheck %s
 // RUN: koalac %s --opt --dump=domtree | filecheck --allow-empty --check-prefix=OFF %s
 
-// --dump=domtree prints nothing without the --domtree pass
+// --dump=domtree only prints: without --unroll no tree is built
 // OFF-NOT: Dominator Tree
 
 // loop rotated into guard + do-while: the body heads the loop

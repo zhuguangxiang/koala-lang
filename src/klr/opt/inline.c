@@ -21,7 +21,6 @@
 
 #include "atom.h"
 #include "cmd.h"
-#include "domtree.h"
 #include "inline_cost.h"
 #include "mm.h"
 #include "opt.h"
@@ -736,7 +735,10 @@ static int self_inline_func(KlrFunc *fn)
     for (int i = 0; i < prepared; i++)
         self_inline_finish(work[i].call, &work[i].copy, work[i].tail);
     if (!prepared) return 0;
-    klr_func_free_domtree(fn);
+
+    /* every pass builds and frees its own domtree, none is cached across passes */
+    ASSERT(fn->domtree == NULL);
+
     if (dump_rsi_ir_enabled()) {
         fprintf(stdout, "--- IR Dump After rsi ---\n");
         klr_print_func(fn, stdout);

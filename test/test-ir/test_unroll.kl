@@ -1,10 +1,5 @@
-// RUN: koalac %s --opt --domtree --unroll --dump=unroll-ir | filecheck %s
-// RUN: koalac %s --opt --domtree --unroll --dump=domtree | filecheck --check-prefix=DOM %s
-// RUN: koalac %s --opt --unroll --dump=unroll-ir 2>&1 | filecheck --check-prefix=OFF %s
-
-// --unroll needs the --domtree pass
-// OFF: warning: --unroll needs --domtree, ignored
-// OFF-NOT: IR Dump After unroll
+// RUN: koalac %s --opt --unroll --dump=unroll-ir | filecheck %s
+// RUN: koalac %s --opt --unroll --dump=domtree | filecheck --check-prefix=DOM %s
 
 // a rotated while loop, the exit test is after the step: 3 trips, the reads of %i in every copy
 // are its constant value, the last copy jumps to the original loop
@@ -171,7 +166,9 @@ func rotated(n int) int {
 // CHECK:      %bb9(while-end):                                ;; preds = %bb8, %bb7
 // CHECK-NEXT:   ret %s int64
 
-// the opt removes the original loops after unrolling
+// the opt removes the original loops after unrolling: check the final tree,
+// the last build of each function (Iter 3, the fixpoint round)
+// DOM-LABEL: Dominator Tree (Iter 3)
 // DOM-LABEL: func @g
 // DOM-NOT: back edges
 // DOM-LABEL: func @early_ret

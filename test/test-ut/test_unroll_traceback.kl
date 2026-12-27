@@ -1,4 +1,4 @@
-// RUN: ! koala %s ++ --test --domtree --unroll 2>&1 | filecheck %s
+// RUN: ! koala %s ++ --test --unroll 2>&1 | filecheck %s
 
 // a panic in an unrolled loop shows the line of the loop body
 
