@@ -1004,7 +1004,8 @@ func build_cmd(pkg Package, ws Workspace, output_dir str, ssa bool = false) str 
             buf.write_str(" ")
             buf.write_str(opt)
         }
-        if ssa { buf.write_str(" -O") }
+        // koalac takes --ssa directly; -O is the koala wrapper's flag.
+        if ssa { buf.write_str(" --ssa") }
         buf.write_str(" -o ")
         buf.write_str(out)
     } else {
