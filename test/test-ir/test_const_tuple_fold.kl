@@ -58,7 +58,7 @@
 // OPT-NOT: seq.get
 // OPT: ret 3 int64
 
-// ---------- SSA path: --ssa disables kl_optimize, SCCP folds the reads ----------
+// ---------- SSA path: --ssa disables kl_opt_pipeline, SCCP folds the reads ----------
 
 // SSA-LABEL: After sccp [@ct_flat]
 // SSA-NOT: seq.get

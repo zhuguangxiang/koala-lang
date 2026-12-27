@@ -57,7 +57,8 @@ static KlrPass dce_pass = {
     .run = klr_dce_pass,
 };
 
-void kl_optimize(KlrModule *m)
+/* one round of the traditional passes, re-run after rsi and each unroll */
+static void kl_optimize(KlrModule *m)
 {
     if (!m || m->errors > 0) return;
 
@@ -106,6 +107,31 @@ void kl_optimize(KlrModule *m)
 
     pm_fini(&cfg_bb_opt_pm);
     pm_fini(&pm);
+}
+
+/*
+ * The traditional (non-SSA) pipeline: one opt round, then recursive
+ * self-inlining and counted-loop unrolling, each followed by another
+ * opt round. With --ssa, kl_ssa_pipeline runs instead: rsi is ignored
+ * and the unrolling runs on the SSA IR.
+ */
+void kl_opt_pipeline(KlrModule *m)
+{
+    kl_optimize(m);
+
+    if (rsi_enabled()) {
+        if (kl_recursive_self_inline(m)) {
+            kl_optimize(m);
+        }
+    }
+
+    if (unroll_enabled()) {
+        if (!domtree_enabled()) {
+            fprintf(stderr, "warning: --unroll needs --domtree, ignored\n");
+        } else {
+            for (int round = 0; round < 4 && kl_unroll(m); round++) kl_optimize(m);
+        }
+    }
 }
 
 static void run_pipeline(KlrPassManager *pm, KlrModule *m)
@@ -165,7 +191,7 @@ static void dump_unroll_ir(KlrModule *m)
     }
 }
 
-void kl_ssa_opt(KlrModule *m)
+void kl_ssa_pipeline(KlrModule *m)
 {
     if (!m || m->errors > 0) return;
 

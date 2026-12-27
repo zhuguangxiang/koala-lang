@@ -1,6 +1,6 @@
 // RUN: koalac %s --ssa --unroll --dump=ssa | filecheck %s
 
-// SSA unroll runs inside kl_ssa_opt and needs only --ssa (--ssa turns --opt off,
+// SSA unroll runs inside kl_ssa_pipeline and needs only --ssa (--ssa turns --opt off,
 // so the two are not both on; the SSA pipeline is self-contained).
 
 // a rotated while loop, the exit test is after the step: 3 trips. Fully unrolled

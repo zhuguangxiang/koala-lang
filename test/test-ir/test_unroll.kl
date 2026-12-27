@@ -3,7 +3,7 @@
 // RUN: koalac %s --opt --unroll --dump=unroll-ir 2>&1 | filecheck --check-prefix=OFF %s
 
 // --unroll needs the --domtree pass
-// OFF: warning: --unroll needs --opt and --domtree, ignored
+// OFF: warning: --unroll needs --domtree, ignored
 // OFF-NOT: IR Dump After unroll
 
 // a rotated while loop, the exit test is after the step: 3 trips, the reads of %i in every copy

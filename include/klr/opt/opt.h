@@ -30,7 +30,8 @@ int klr_dce_pass(KlrFunc *fn, void *data);
 void kl_inline(KlrModule *m);
 int kl_recursive_self_inline(KlrModule *m);
 
-void kl_optimize(KlrModule *m);
+/* the traditional pipeline: opt rounds + rsi + traditional unroll */
+void kl_opt_pipeline(KlrModule *m);
 
 /* Unroll small counted loops, returns the number of unrolled loops. */
 int kl_unroll(KlrModule *m);
@@ -60,7 +61,8 @@ int klr_phi_coalescing_exit_ssa_pass(KlrFunc *fn);
 /* de-SSA cleanup: forward let copies, no folding; returns the number of moves forwarded */
 int klr_ssa_copy_prop_pass(KlrFunc *fn);
 
-void kl_ssa_opt(KlrModule *m);
+/* the SSA pipeline, mutually exclusive with kl_opt_pipeline */
+void kl_ssa_pipeline(KlrModule *m);
 
 #ifdef __cplusplus
 }

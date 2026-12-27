@@ -656,31 +656,11 @@ static int compile(ParserModule *pm)
     }
 
     if (opt_enabled()) {
-        kl_optimize(m);
-    }
-
-    if (rsi_enabled()) {
-        if (!opt_enabled()) {
-            fprintf(stderr, "warning: --rsi needs --opt, ignored\n");
-        } else if (kl_recursive_self_inline(m)) {
-            kl_optimize(m);
-        }
-    }
-
-    /*
-     * traditional (pre-SSA) unroll, independent of the SSA pipeline; with --ssa
-     * the unrolling runs inside kl_ssa_opt instead
-     */
-    if (unroll_enabled() && !ssa_enabled()) {
-        if (!domtree_enabled() || !opt_enabled()) {
-            fprintf(stderr, "warning: --unroll needs --opt and --domtree, ignored\n");
-        } else {
-            for (int round = 0; round < 4 && kl_unroll(m); round++) kl_optimize(m);
-        }
+        kl_opt_pipeline(m);
     }
 
     if (ssa_enabled()) {
-        kl_ssa_opt(m);
+        kl_ssa_pipeline(m);
     }
 
     if (domtree_enabled()) {

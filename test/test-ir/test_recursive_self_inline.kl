@@ -1,6 +1,6 @@
 // RUN: koalac %s --opt --rsi --dump=rsi-ir | filecheck %s
 // RUN: koalac %s --inline --opt --dump=inline-ir,rsi-ir | filecheck %s --check-prefix=OFF
-// RUN: koalac %s --ssa --rsi --dump=rsi-ir 2>&1 | filecheck %s --check-prefix=SSA
+// RUN: koalac %s --ssa --rsi --dump=rsi-ir 2>&1 | filecheck %s --check-prefix=SSA --allow-empty
 //
 // The static 50/50 branch estimate limits fib to seven levels. Mutual recursion
 // is not expanded.
@@ -38,7 +38,6 @@ func fib(n int) int {
 // OFF: call @fib
 // OFF: call @fib
 // OFF-NOT: IR Dump After rsi
-// SSA: warning: --rsi needs --opt, ignored
 // SSA-NOT: IR Dump After rsi
 
 func block_budget(n int) int {

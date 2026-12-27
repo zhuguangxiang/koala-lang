@@ -5,7 +5,7 @@
 
 /*
  * Consistency checks of the IR of a function, run between the passes of the
- * SSA line (kl_ssa_opt) in debug builds only: NDEBUG drops them, as ASSERT.
+ * SSA line (kl_ssa_pipeline) in debug builds only: NDEBUG drops them, as ASSERT.
  *
  * They catch what a pass can get wrong on the IR, the ones met so far being a
  * phi keeping a cleared operand after one of its incoming edges was dropped

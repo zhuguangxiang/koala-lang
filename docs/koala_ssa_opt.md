@@ -1,6 +1,6 @@
 # Koala SSA 优化管线：现状与规划
 
-> 本文档记录 `--ssa` 优化管线（`kl_ssa_opt`）的当前实现现状，以及后续可以支持的方向。
+> 本文档记录 `--ssa` 优化管线（`kl_ssa_pipeline`）的当前实现现状，以及后续可以支持的方向。
 > 规划部分仅为记录与讨论依据，**尚未开始实现**；具体开工时再按 `issues/` 规范建 GitHub issue 跟踪。
 >
 > 整理日期：2026-12-25
@@ -10,8 +10,9 @@
 ## 1. 总览
 
 SSA 管线是**可选路径**：只有加 `koalac --ssa`（驱动入口为 `koala -O`）才启用，默认 VM 路径不经过它。
-入口在 `src/klr/opt/opt.c` 的 `kl_ssa_opt()`，由 `src/parser/koalac.c` 在
-`ssa_enabled()` 时调用，位于 inline / 传统 unroll 之后、domtree dump / isel 之前。
+入口在 `src/klr/opt/opt.c` 的 `kl_ssa_pipeline()`，由 `src/parser/koalac.c` 在
+`ssa_enabled()` 时调用，位于 inline 之后、domtree dump / isel 之前；与传统管线
+`kl_opt_pipeline()`（opt 轮 + rsi + 传统 unroll）互斥，二者只会运行其一。
 
 ```mermaid
 flowchart LR
@@ -31,7 +32,7 @@ DCE，gh-160 二期回退一期 pre/post 拆分）。编译期诊断与常量折
 二元溢出、移位越界等）并折叠（str 比较、`range(10).end`、比较取反、不可变全局
 传播），与 `-O1` 的 `const_copy_prop` 以双 RUN 对照测试锁一致性。每轮
 `sccp_gvn_fixpoint` 之后若 `m->errors > 0` 立即短路返回（含 unroll 后的再折叠轮）。
-`const_copy_prop` 不再挂在 SSA 管线，仅服务 `-O1`（`kl_optimize`）。
+`const_copy_prop` 不再挂在 SSA 管线，仅服务传统管线（`kl_opt_pipeline`）。
 
 目录与库（2026-12-26 拆分）：KLR IR 与全部优化 pass 从 `src/parser/` 迁到
 `src/klr/`（头文件对应 `include/klr/`），编成独立的 `libklir.so`；
@@ -106,8 +107,8 @@ IR 层不再包含 `cgen.h`：后端私有状态由驱动（`koalac.c`）在
   - 循环值的外部使用必须是出口块已有 phi 的操作数，或可插入新 phi。
 - 剥离 K 份拷贝放在 H 之前，原循环保留；拷贝不给常量计数器，靠随后的
   SCCP/GVN 不动点把计数器折成常量并删掉不可达的原循环。
-- 与传统（非 SSA）`unroll.c` 互斥：`--ssa` 下展开在 `kl_ssa_opt` 内部进行；
-  无 `--ssa` 时 `--unroll` 需要 `--opt` 和 `--domtree`（`koalac.c`）。
+- 与传统（非 SSA）`unroll.c` 互斥：`--ssa` 下展开在 `kl_ssa_pipeline` 内部进行；
+  无 `--ssa` 时 `--unroll` 需要 `--domtree`，在 `kl_opt_pipeline` 内进行（`opt.c`）。
 
 ### 2.7 退出 SSA：phi coalescing（`src/klr/ssa/phi_coalescing.c`，约 1189 行）
 
@@ -128,12 +129,12 @@ IR 层不再包含 `cgen.h`：后端私有状态由驱动（`koalac.c`）在
   保证拷贝只在自己的边上执行。
 - 之后 `ssa_copy_prop` 前传 let 拷贝、DCE 连带删除 local、normalize 收尾。
 
-### 2.8 非 SSA 配套 pass（`kl_ssa_opt` 首尾复用）
+### 2.8 非 SSA 配套 pass（`kl_ssa_pipeline` 首尾复用）
 
 | pass | 文件 | 作用 |
 |---|---|---|
 | normalize | `klr/opt/normalize.c` | IR 规范化 |
-| const_copy_prop | `klr/opt/const_copy_prop.c` | 非 SSA 常量 / 拷贝传播 + 编译期诊断；仅 `-O1`（`kl_optimize`），SSA 管线不挂（gh-160 二期脱钩） |
+| const_copy_prop | `klr/opt/const_copy_prop.c` | 非 SSA 常量 / 拷贝传播 + 编译期诊断；仅传统管线（`kl_opt_pipeline`），SSA 管线不挂（gh-160 二期脱钩） |
 | lvn | `klr/opt/lvn.c` | 局部值编号 |
 | cfg_bb_opt | `klr/opt/cfg_bb_opt.c` | 删纯跳转块 / 分支折叠 / 删无用块 / 合并块 |
 | dce | `klr/opt/dce.c` | 死代码消除 |
@@ -151,7 +152,7 @@ IR 层不再包含 `cgen.h`：后端私有状态由驱动（`koalac.c`）在
 
 | 开关 | 说明 |
 |---|---|
-| `koala -O` | 驱动传 `--ssa` 给 `koalac`，启用 `kl_ssa_opt`；`--debug` 下被忽略、退回传统 opt（`--opt`）并输出 warning |
+| `koala -O` | 驱动传 `--ssa` 给 `koalac`，启用 `kl_ssa_pipeline`；`--debug` 下被忽略、退回传统 opt（`--opt`）并输出 warning |
 | `koalac --ssa` | 编译器侧开关：启用 SSA 流水线，并关闭传统 opt；与 `--opt`、`-g` 同时指定会报错退出 |
 | `--unroll` | 循环展开；`--ssa` 下走 `unroll_ssa`，否则需 `--opt --domtree` 走传统 `unroll.c` |
 | `--dump=ssa` | `DUMP_SSA_IR`：dump SSA 构建后、unroll 后、de-SSA 后的 IR |
@@ -218,7 +219,7 @@ IR 层不再包含 `cgen.h`：后端私有状态由驱动（`koalac.c`）在
 | 模块 | 路径 |
 |---|---|
 | SSA 构建 / 销毁 | `src/klr/ssa/ssa.c` |
-| 管线入口 | `src/klr/opt/opt.c`（`kl_ssa_opt` / `sccp_gvn_fixpoint`） |
+| 管线入口 | `src/klr/opt/opt.c`（`kl_opt_pipeline` / `kl_ssa_pipeline` / `sccp_gvn_fixpoint`） |
 | SCCP | `src/klr/ssa/sccp.c` |
 | GVN | `src/klr/ssa/gvn.c`（+ `src/common/gvn*`） |
 | LICM | `src/klr/ssa/licm.c` |
