@@ -1004,20 +1004,17 @@ func build_cmd(pkg Package, ws Workspace, output_dir str, ssa bool = false) str 
             buf.write_str(" ")
             buf.write_str(opt)
         }
-        if ssa {
-            buf.write_str(" -O")
-        }
+        if ssa { buf.write_str(" -O") }
         buf.write_str(" -o ")
         buf.write_str(out)
     } else {
-        buf.write_str("koala -c -o ")
+        buf.write_str("koala -c")
+        if ssa { buf.write_str(" -O") }
+        buf.write_str(" -o ")
         buf.write_str(out)
         for opt in pkg.options {
             buf.write_str(" ")
             buf.write_str(opt)
-        }
-        if ssa {
-            buf.write_str(" -O")
         }
     }
     buf.write_str(" --package-name=")
