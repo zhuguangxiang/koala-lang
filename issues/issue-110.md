@@ -2,7 +2,7 @@
 
 ← 返回 [问题列表](issues.summary.md)
 
-- [ ] 未修复 —— `x[i]` / `x[i] = v` 命中 `irgen.c:1490: Why goes here?`；已有可行方案未实施
+- [ ] 部分完成 —— 主体（`x[i]` / `x[i] = v`）已修；剩索引复合赋值 `x[i] += v`
 
 > 来源：`docs/Koala_TODO.md` §42（2026-11-01，to fix）
 
@@ -67,7 +67,16 @@ func main() {
 }
 ```
 
-更完整的回归测试（含 union key —— `__getitem__(key int | str)`，用 `is` 窄化 —— 与泛型类 `Box[T]`）保留为 `test/test-run/test_class_index.kl.disabled`；修好后重命名为 `.kl`。
+更完整的回归测试（含 union key —— `__getitem__(key int | str)`，用 `is` 窄化 —— 与泛型类 `Box[T]`）已重命名为 `test/test-run/test_class_index.kl`，读 / 写 / union / 泛型场景均通过；目前仍带 `// UNSUPPORTED: true` 标记（实际已可通过，待重新启用）。索引复合赋值 `x[i] += v` 为剩余项。
+
+</details>
+
+<details>
+<summary><b>📝 后续变更（2026-12-27）</b></summary>
+
+主体已修：用户类实例的 `x[i]` / `x[i] = v` 不再 abort（`Why goes here?` 已从源码移除）。`test/test-run/test_class_index.kl` 的读 / 写 / union key 窄化 / 泛型 `Box[T]` 场景全部通过（`0 40 0` / `410` / `1 2 -1` / `boxed`）。
+
+**剩余**：索引复合赋值 `x[i] += v` 仍报 `cannot resolve expr's type.`（list 与类实例同理）。
 
 </details>
 
