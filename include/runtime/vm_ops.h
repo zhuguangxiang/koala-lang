@@ -66,8 +66,8 @@ TARGET(OP_INT_ADD) {
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
 
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     regs[rd].ival = regs[rs].ival + regs[rt].ival;
     regs[rd].tag = TAG_INT64;
@@ -82,7 +82,7 @@ TARGET(OP_INT_ADD_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = regs[rs].ival + imm;
     regs[rd].tag = TAG_INT64;
@@ -98,8 +98,8 @@ TARGET(OP_UINT_ADD) {
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
 
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     regs[rd].ival = regs[rs].ival + regs[rt].ival;
     regs[rd].tag = TAG_UINT64;
@@ -114,7 +114,7 @@ TARGET(OP_UINT_ADD_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = (uint64_t)regs[rs].ival + (uint64_t)imm;
     regs[rd].tag = TAG_UINT64;
@@ -131,8 +131,8 @@ TARGET(OP_INT_SUB) {
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
 
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     regs[rd].ival = regs[rs].ival - regs[rt].ival;
     regs[rd].tag = TAG_INT64;
@@ -147,7 +147,7 @@ TARGET(OP_INT_SUB_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = regs[rs].ival - imm;
     regs[rd].tag = TAG_INT64;
@@ -164,8 +164,8 @@ TARGET(OP_UINT_SUB) {
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
 
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     regs[rd].ival = regs[rs].ival - regs[rt].ival;
     regs[rd].tag = TAG_UINT64;
@@ -180,7 +180,7 @@ TARGET(OP_UINT_SUB_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = (uint64_t)regs[rs].ival - (uint64_t)imm;
     regs[rd].tag = TAG_UINT64;
@@ -201,7 +201,7 @@ TARGET(OP_JMP_INT_LE_IMM) {
     off = I_SVAL(inst, 0, 8);
 
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     if (regs[rs].ival <= imm) {
         JUMP_TO(off);
@@ -215,7 +215,7 @@ TARGET(OP_JMP_INT_GT_IMM) {
     off = I_SVAL(inst, 0, 8);
 
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     if (regs[rs].ival > imm) {
         JUMP_TO(off);
@@ -229,7 +229,7 @@ TARGET(OP_JMP_INT_LT_IMM) {
     off = I_SVAL(inst, 0, 8);
 
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     if (regs[rs].ival < imm) {
         JUMP_TO(off);
@@ -243,7 +243,7 @@ TARGET(OP_JMP_INT_GE_IMM) {
     off = I_SVAL(inst, 0, 8);
 
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     if (regs[rs].ival >= imm) {
         JUMP_TO(off);
@@ -258,8 +258,8 @@ TARGET(OP_JMP_INT_LE) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     if (regs[rs].ival <= regs[rt].ival) {
         JUMP_TO(off);
@@ -274,8 +274,8 @@ TARGET(OP_JMP_INT_GT) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     if (regs[rs].ival > regs[rt].ival) {
         JUMP_TO(off);
@@ -290,8 +290,8 @@ TARGET(OP_JMP_INT_LT) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     if (regs[rs].ival < regs[rt].ival) {
         JUMP_TO(off);
@@ -306,8 +306,8 @@ TARGET(OP_JMP_INT_GE) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     if (regs[rs].ival >= regs[rt].ival) {
         JUMP_TO(off);
@@ -350,7 +350,7 @@ TARGET(OP_JMP_INT_EQ_IMM) {
     off = I_SVAL(inst, 0, 8);
 
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs) || is_bool(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     if (regs[rs].ival == imm) {
         JUMP_TO(off);
@@ -364,7 +364,7 @@ TARGET(OP_JMP_INT_NE_IMM) {
     off = I_SVAL(inst, 0, 8);
 
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs) || is_bool(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     if (regs[rs].ival != imm) {
         JUMP_TO(off);
@@ -379,8 +379,8 @@ TARGET(OP_JMP_INT_EQ) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs) || is_bool(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt) || is_bool(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     if (regs[rs].ival == regs[rt].ival) {
         JUMP_TO(off);
@@ -395,8 +395,8 @@ TARGET(OP_JMP_INT_NE) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs) || is_bool(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt) || is_bool(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     if (regs[rs].ival != regs[rt].ival) {
         JUMP_TO(off);
@@ -714,8 +714,8 @@ TARGET(OP_INT_EQ) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs) || is_bool(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt) || is_bool(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     regs[rd].ival = (regs[rs].ival == regs[rt].ival);
     regs[rd].tag = TAG_BOOL;
@@ -729,7 +729,7 @@ TARGET(OP_INT_EQ_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs) || is_bool(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = (regs[rs].ival == imm);
     regs[rd].tag = TAG_BOOL;
@@ -743,7 +743,7 @@ TARGET(OP_UINT_EQ_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = ((uint64_t)regs[rs].ival == (uint64_t)imm);
     regs[rd].tag = TAG_BOOL;
@@ -758,8 +758,8 @@ TARGET(OP_INT_NE) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs) || is_bool(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt) || is_bool(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     regs[rd].ival = (regs[rs].ival != regs[rt].ival);
     regs[rd].tag = TAG_BOOL;
@@ -773,7 +773,7 @@ TARGET(OP_INT_NE_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs) || is_bool(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = regs[rs].ival != imm;
     regs[rd].tag = TAG_BOOL;
@@ -787,7 +787,7 @@ TARGET(OP_UINT_NE_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = ((uint64_t)regs[rs].ival != (uint64_t)imm);
     regs[rd].tag = TAG_BOOL;
@@ -802,8 +802,8 @@ TARGET(OP_INT_LT) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     regs[rd].ival = regs[rs].ival < regs[rt].ival;
     regs[rd].tag = TAG_BOOL;
@@ -817,7 +817,7 @@ TARGET(OP_INT_LT_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = regs[rs].ival < imm;
     regs[rd].tag = TAG_BOOL;
@@ -832,8 +832,8 @@ TARGET(OP_INT_LE) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     regs[rd].ival = regs[rs].ival <= regs[rt].ival;
     regs[rd].tag = TAG_BOOL;
@@ -847,7 +847,7 @@ TARGET(OP_INT_LE_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = regs[rs].ival <= imm;
     regs[rd].tag = TAG_BOOL;
@@ -862,8 +862,8 @@ TARGET(OP_INT_GT) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     regs[rd].ival = regs[rs].ival > regs[rt].ival;
     regs[rd].tag = TAG_BOOL;
@@ -877,7 +877,7 @@ TARGET(OP_INT_GT_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = regs[rs].ival > imm;
     regs[rd].tag = TAG_BOOL;
@@ -892,8 +892,8 @@ TARGET(OP_INT_GE) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
-    ASSERT(is_int(regs + rt) || is_uint(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     regs[rd].ival = regs[rs].ival >= regs[rt].ival;
     regs[rd].tag = TAG_BOOL;
@@ -907,7 +907,7 @@ TARGET(OP_INT_GE_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = regs[rs].ival >= imm;
     regs[rd].tag = TAG_BOOL;
@@ -1418,7 +1418,7 @@ TARGET(OP_INT_MOD_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = regs[rs].ival % imm;
     regs[rd].tag = TAG_INT64;
@@ -1992,7 +1992,15 @@ TARGET(OP_SEQ_SET_SLICE) {
     DISPATCH();
 }
 
-/* Float Basic */
+/*
+ * Float Basic
+ *
+ * An operand can also be an intf value wrapping a float: a primitive returned by an erased
+ * generic call comes back that way (its tag slot holds the itable, the itable's 'tp' is the
+ * concrete float type), e.g. 'max(float16, float16)' has no float16 specialization. The payload
+ * of both forms sits in the same slot, so the ops read 'fval' directly and the shape of the
+ * operands is only checked by 'is_float_value' in the assertion (compiled out in release builds).
+ */
 
 TARGET(OP_FLOAT_ADD) {
     rd = I_VAL(inst, 16, 8);
@@ -2002,7 +2010,7 @@ TARGET(OP_FLOAT_ADD) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     regs[rd].fval = regs[rs].fval + regs[rt].fval;
     regs[rd].tag = TAG_FLOAT64;
@@ -2018,7 +2026,7 @@ TARGET(OP_FLOAT_SUB) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     regs[rd].fval = regs[rs].fval - regs[rt].fval;
     regs[rd].tag = TAG_FLOAT64;
@@ -2033,7 +2041,7 @@ TARGET(OP_FLOAT_MUL) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     regs[rd].fval = regs[rs].fval * regs[rt].fval;
     regs[rd].tag = TAG_FLOAT64;
@@ -2048,7 +2056,7 @@ TARGET(OP_JMP_FLOAT_EQ) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     if (regs[rs].fval == regs[rt].fval) {
         JUMP_TO(off);
@@ -2063,7 +2071,7 @@ TARGET(OP_JMP_FLOAT_NE) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     if (regs[rs].fval != regs[rt].fval) {
         JUMP_TO(off);
@@ -2078,7 +2086,7 @@ TARGET(OP_JMP_FLOAT_LT) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     if (regs[rs].fval < regs[rt].fval) {
         JUMP_TO(off);
@@ -2093,7 +2101,7 @@ TARGET(OP_JMP_FLOAT_LE) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     if (regs[rs].fval <= regs[rt].fval) {
         JUMP_TO(off);
@@ -2108,7 +2116,7 @@ TARGET(OP_JMP_FLOAT_GT) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     if (regs[rs].fval > regs[rt].fval) {
         JUMP_TO(off);
@@ -2123,7 +2131,7 @@ TARGET(OP_JMP_FLOAT_GE) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     if (regs[rs].fval >= regs[rt].fval) {
         JUMP_TO(off);
@@ -2243,8 +2251,8 @@ TARGET(OP_UINT_DIV) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
-    ASSERT(is_uint(regs + rt) || is_int(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     if (regs[rt].ival == 0) {
         SAVE_PC();
@@ -2265,7 +2273,7 @@ TARGET(OP_UINT_DIV_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = (uint64_t)regs[rs].ival / (uint64_t)imm;
     regs[rd].tag = TAG_UINT64;
@@ -2281,8 +2289,8 @@ TARGET(OP_UINT_MOD) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
-    ASSERT(is_uint(regs + rt) || is_int(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     if (regs[rt].ival == 0) {
         SAVE_PC();
@@ -2303,7 +2311,7 @@ TARGET(OP_UINT_MOD_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = (uint64_t)regs[rs].ival % (uint64_t)imm;
     regs[rd].tag = TAG_UINT64;
@@ -2319,8 +2327,8 @@ TARGET(OP_UINT_SHR) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
-    ASSERT(is_uint(regs + rt) || is_int(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     if (!kl_check_shift_count(regs + rt)) {
         SAVE_PC();
@@ -2340,7 +2348,7 @@ TARGET(OP_UINT_SHR_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = (uint64_t)regs[rs].ival >> (uint64_t)imm;
     regs[rd].tag = TAG_UINT64;
@@ -2356,8 +2364,8 @@ TARGET(OP_UINT_LT) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
-    ASSERT(is_uint(regs + rt) || is_int(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     regs[rd].ival = (uint64_t)regs[rs].ival < (uint64_t)regs[rt].ival;
     regs[rd].tag = TAG_BOOL;
@@ -2372,7 +2380,7 @@ TARGET(OP_UINT_LT_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = (uint64_t)regs[rs].ival < (uint64_t)imm;
     regs[rd].tag = TAG_BOOL;
@@ -2388,8 +2396,8 @@ TARGET(OP_UINT_LE) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
-    ASSERT(is_uint(regs + rt) || is_int(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     regs[rd].ival = (uint64_t)regs[rs].ival <= (uint64_t)regs[rt].ival;
     regs[rd].tag = TAG_BOOL;
@@ -2404,7 +2412,7 @@ TARGET(OP_UINT_LE_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = (uint64_t)regs[rs].ival <= (uint64_t)imm;
     regs[rd].tag = TAG_BOOL;
@@ -2420,8 +2428,8 @@ TARGET(OP_UINT_GT) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
-    ASSERT(is_uint(regs + rt) || is_int(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     regs[rd].ival = (uint64_t)regs[rs].ival > (uint64_t)regs[rt].ival;
     regs[rd].tag = TAG_BOOL;
@@ -2436,7 +2444,7 @@ TARGET(OP_UINT_GT_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = (uint64_t)regs[rs].ival > (uint64_t)imm;
     regs[rd].tag = TAG_BOOL;
@@ -2452,8 +2460,8 @@ TARGET(OP_UINT_GE) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
-    ASSERT(is_uint(regs + rt) || is_int(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     regs[rd].ival = (uint64_t)regs[rs].ival >= (uint64_t)regs[rt].ival;
     regs[rd].tag = TAG_BOOL;
@@ -2468,7 +2476,7 @@ TARGET(OP_UINT_GE_IMM) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = (uint64_t)regs[rs].ival >= (uint64_t)imm;
     regs[rd].tag = TAG_BOOL;
@@ -2483,8 +2491,8 @@ TARGET(OP_JMP_UINT_LT) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
-    ASSERT(is_uint(regs + rt) || is_int(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     if ((uint64_t)regs[rs].ival < (uint64_t)regs[rt].ival) {
         JUMP_TO(off);
@@ -2499,7 +2507,7 @@ TARGET(OP_JMP_UINT_LT_IMM) {
     off = I_SVAL(inst, 0, 8);
 
     CHECK_REG_ID(rs);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     if ((uint64_t)regs[rs].ival < (uint64_t)imm) {
         JUMP_TO(off);
@@ -2515,8 +2523,8 @@ TARGET(OP_JMP_UINT_LE) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
-    ASSERT(is_uint(regs + rt) || is_int(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     if ((uint64_t)regs[rs].ival <= (uint64_t)regs[rt].ival) {
         JUMP_TO(off);
@@ -2531,7 +2539,7 @@ TARGET(OP_JMP_UINT_LE_IMM) {
     off = I_SVAL(inst, 0, 8);
 
     CHECK_REG_ID(rs);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     if ((uint64_t)regs[rs].ival <= (uint64_t)imm) {
         JUMP_TO(off);
@@ -2547,8 +2555,8 @@ TARGET(OP_JMP_UINT_GT) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
-    ASSERT(is_uint(regs + rt) || is_int(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     if ((uint64_t)regs[rs].ival > (uint64_t)regs[rt].ival) {
         JUMP_TO(off);
@@ -2563,7 +2571,7 @@ TARGET(OP_JMP_UINT_GT_IMM) {
     off = I_SVAL(inst, 0, 8);
 
     CHECK_REG_ID(rs);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     if ((uint64_t)regs[rs].ival > (uint64_t)imm) {
         JUMP_TO(off);
@@ -2579,8 +2587,8 @@ TARGET(OP_JMP_UINT_GE) {
 
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
-    ASSERT(is_uint(regs + rt) || is_int(regs + rt));
+    ASSERT(is_int_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rt));
 
     if ((uint64_t)regs[rs].ival >= (uint64_t)regs[rt].ival) {
         JUMP_TO(off);
@@ -2595,7 +2603,7 @@ TARGET(OP_JMP_UINT_GE_IMM) {
     off = I_SVAL(inst, 0, 8);
 
     CHECK_REG_ID(rs);
-    ASSERT(is_uint(regs + rs) || is_int(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     if ((uint64_t)regs[rs].ival >= (uint64_t)imm) {
         JUMP_TO(off);
@@ -2700,7 +2708,7 @@ TARGET(OP_FLOAT_DIV) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     regs[rd].fval = regs[rs].fval / regs[rt].fval;
     regs[rd].tag = TAG_FLOAT64;
@@ -2716,7 +2724,7 @@ TARGET(OP_FLOAT_MOD) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     regs[rd].fval = fmod(regs[rs].fval, regs[rt].fval);
     regs[rd].tag = TAG_FLOAT64;
@@ -2732,7 +2740,7 @@ TARGET(OP_FLOAT_EQ) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     regs[rd].ival = regs[rs].fval == regs[rt].fval;
     regs[rd].tag = TAG_BOOL;
@@ -2748,7 +2756,7 @@ TARGET(OP_FLOAT_NE) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     regs[rd].ival = regs[rs].fval != regs[rt].fval;
     regs[rd].tag = TAG_BOOL;
@@ -2764,7 +2772,7 @@ TARGET(OP_FLOAT_LT) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     regs[rd].ival = regs[rs].fval < regs[rt].fval;
     regs[rd].tag = TAG_BOOL;
@@ -2780,7 +2788,7 @@ TARGET(OP_FLOAT_LE) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     regs[rd].ival = regs[rs].fval <= regs[rt].fval;
     regs[rd].tag = TAG_BOOL;
@@ -2796,7 +2804,7 @@ TARGET(OP_FLOAT_GT) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     regs[rd].ival = regs[rs].fval > regs[rt].fval;
     regs[rd].tag = TAG_BOOL;
@@ -2812,7 +2820,7 @@ TARGET(OP_FLOAT_GE) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
     CHECK_REG_ID(rt);
-    ASSERT(is_float(regs + rs) && is_float(regs + rt));
+    ASSERT(is_float_value(regs + rs) && is_float_value(regs + rt));
 
     regs[rd].ival = regs[rs].fval >= regs[rt].fval;
     regs[rd].tag = TAG_BOOL;
@@ -2829,7 +2837,7 @@ TARGET(OP_INT_NOT) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
 
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     /* a widened narrow operand keeps its own tag; '~' on it is int64 (number.kl) */
     regs[rd].ival = ~regs[rs].ival;
@@ -2844,7 +2852,7 @@ TARGET(OP_INT_NEG) {
 
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
-    ASSERT(is_int(regs + rs) || is_uint(regs + rs));
+    ASSERT(is_int_uint(regs + rs));
 
     regs[rd].ival = -regs[rs].ival;
     regs[rd].tag = TAG_INT64;
@@ -2859,7 +2867,7 @@ TARGET(OP_FLOAT_NEG) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
 
-    ASSERT(is_float(regs + rs));
+    ASSERT(is_float_value(regs + rs));
 
     regs[rd].fval = -regs[rs].fval;
     regs[rd].tag = TAG_FLOAT64;

@@ -640,6 +640,43 @@ static inline uint64_t to_raw_uint(TValue *v)
     return (uint64_t)v->ival;
 }
 
+/*
+ * An int, uint or bool value, in either form: a plain primitive, or an intf value wrapping one
+ * (a primitive returned by an erased generic call comes back that way, e.g. 'min(int8, int8)'
+ * has no int8 specialization). The payload of both forms sits in the same slot, so the VM int
+ * ops read 'ival' directly and only check the shape of the operand with this predicate.
+ */
+static inline int is_int_uint(TValue *v)
+{
+    if (is_int(v) || is_uint(v) || is_bool(v)) return 1;
+
+    if (!is_intf(v)) return 0;
+
+    IntfTable *itab = (IntfTable *)(v)->itab;
+    if (!itab) return 0;
+
+    uint16_t tag = itab->tp->tag;
+    return is_int_tag(tag) || is_uint_tag(tag) || itab->tp == &bool_type;
+}
+
+/*
+ * A float value, in either form: a plain primitive, or an intf value wrapping one (a primitive
+ * returned by an erased generic call comes back that way, e.g. 'max(float16, float16)' has no
+ * float16 specialization). The payload of both forms sits in the same slot, so the VM float ops
+ * read 'fval' directly and only check the shape of the operand with this predicate.
+ */
+static inline int is_float_value(TValue *v)
+{
+    if (is_float(v)) return 1;
+
+    if (!is_intf(v)) return 0;
+
+    IntfTable *itab = (IntfTable *)(v)->itab;
+    if (!itab) return 0;
+
+    return is_float_tag(itab->tp->tag);
+}
+
 // Interface object structure that holds a reference to the interface table and the actual object.
 typedef struct _IntfObject {
     IntfTable *itab;
