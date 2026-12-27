@@ -1,6 +1,6 @@
-// RUN: koala %s | filecheck %s
-// RUN: koala %s ++ -O | filecheck %s
-// RUN: env KOALA_JIT=0 koala %s ++ -O | filecheck %s
+// RUN: not koala %s | filecheck %s
+// RUN: not koala %s ++ -O | filecheck %s
+// RUN: not env KOALA_JIT=0 koala %s ++ -O | filecheck %s
 //
 // gh-166 item 3: the unwrap fold removes the cast of a function symbol only. A
 // nil keeps its nil_check and panics at run time, on -O1 and on -O2 alike, while

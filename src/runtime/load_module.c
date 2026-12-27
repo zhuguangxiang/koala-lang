@@ -29,6 +29,13 @@ static int _load_failed;
 
 int kl_has_load_error(void) { return _load_failed; }
 
+/* set when a module's top-level code (__init__) raises an uncaught error;
+ * the launcher turns it into exit status KL_EXIT_INIT_ERROR (issue-60).
+ */
+static int _init_failed;
+
+int kl_has_init_error(void) { return _init_failed; }
+
 static TValue *get_global_var(Object *m, char *name)
 {
     ModuleObject *mo = (ModuleObject *)m;
@@ -820,6 +827,8 @@ static void kl_run_init(Object *_m)
         Object *exc = pop_exc();
         ASSERT(exc);
         print_exc_and_free(exc);
+        /* remembered for the exit status: the launcher reports 254 */
+        _init_failed = 1;
     }
 }
 

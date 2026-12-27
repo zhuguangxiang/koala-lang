@@ -1,5 +1,5 @@
-// RUN: sh -c 'exec env KOALA_MAIN_CSTACK=64M KOALA_JIT=0 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
-// RUN: sh -c 'exec env KOALA_MAIN_CSTACK=64M KOALA_JIT_THRESHOLD=1 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
+// RUN: not sh -c 'exec env KOALA_MAIN_CSTACK=64M KOALA_JIT=0 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
+// RUN: not sh -c 'exec env KOALA_MAIN_CSTACK=64M KOALA_JIT_THRESHOLD=1 koala "$1" ++ --no-inline' _ %s 2>&1 | filecheck %s
 // RUN: koalac %s --cgen --fusion --tail-call --dump=code | filecheck %s --check-prefix=CODE
 // The depths below are page-size independent: the shared boundary page adds
 // page/4 to the VM stack (1K..16K for 4K..64K pages), so an exact one-frame

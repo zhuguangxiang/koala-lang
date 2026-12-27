@@ -1,9 +1,9 @@
-// RUN: koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_JIT=0 koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_JIT_THRESHOLD=1 koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_JIT_CODE_CHUNK=4096 KOALA_JIT_THRESHOLD=1 koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_JIT_STATS=1 KOALA_JIT_THRESHOLD=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=PACK
-// RUN: env KOALA_JIT_STATS=1 KOALA_JIT_CODE_CHUNK=4096 KOALA_JIT_THRESHOLD=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=SPLIT
+// RUN: not koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: not env KOALA_JIT=0 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: not env KOALA_JIT_THRESHOLD=1 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: not env KOALA_JIT_CODE_CHUNK=4096 KOALA_JIT_THRESHOLD=1 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: not env KOALA_JIT_STATS=1 KOALA_JIT_THRESHOLD=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=PACK
+// RUN: not env KOALA_JIT_STATS=1 KOALA_JIT_CODE_CHUNK=4096 KOALA_JIT_THRESHOLD=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=SPLIT
 // JIT code arena (DESIGN §16): compiled functions are packed into shared
 // chunks instead of one mapping each. Each function starts on its own page (PACK), and
 // with 4KB chunks (SPLIT) the code spans many chunks, `big` needs a chunk of

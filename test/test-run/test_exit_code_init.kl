@@ -1,0 +1,7 @@
+// RUN: not koala %s
+// RUN: sh -c 'koala "$1" >/dev/null 2>&1; test $? -eq 254' _ %s
+// RUN: sh -c 'env KOALA_JIT_THRESHOLD=1 koala "$1" >/dev/null 2>&1; test $? -eq 254' _ %s
+// issue-8 / issue-60: an uncaught error in top-level code (__init__) exits
+// 254 (KL_EXIT_INIT_ERROR), not 0. This is the original issue-8 repro.
+let l = [1, 2, 3]
+print(l[-4])

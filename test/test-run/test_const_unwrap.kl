@@ -1,4 +1,4 @@
-// RUN: koala %s ++ --dump=lir | filecheck %s
+// RUN: not koala %s ++ --dump=lir | filecheck %s
 
 // 'x!' with 'x' propagated to a constant: a non-nil constant folds the unwrapping
 // cast away, a nil is not propagated into it, opt warns and nil_check panics at runtime

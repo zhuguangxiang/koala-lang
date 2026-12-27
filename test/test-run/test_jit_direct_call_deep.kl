@@ -1,4 +1,4 @@
-// RUN: koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: not koala %s ++ --no-inline 2>&1 | filecheck %s
 // Deep mutual (non-self) recursion through JIT direct calls: frames come from
 // an empty ks->cf_cache (refilled out of line) and must not fall back to the
 // C-recursive helper path; unbounded depth raises "stack overflow".

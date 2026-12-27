@@ -17,6 +17,7 @@
 #include "gc.h"
 #include "gcmodule.h"
 #include "jit/jit.h"
+#include "koala.h"
 #include "log.h"
 #include "modobj.h"
 
@@ -128,28 +129,39 @@ int kl_run_first_g(char *path, char *verb, int (*body)(Object *m))
     return first.status;
 }
 
-/* main(): an uncaught exception ends this G only, printed */
+/*
+ * main(): an uncaught exception ends this G only, printed. The exit status
+ * names the failure class (issue-8 / issue-60): an uncaught error in any
+ * module's top-level code (__init__) gives KL_EXIT_INIT_ERROR, one in main()
+ * gives KL_EXIT_MAIN_ERROR; init outranks main.
+ */
 static int run_main(Object *_m)
 {
     ModuleObject *m = (ModuleObject *)_m;
-    if (!m->main) return 0;
+    int main_failed = 0;
 
-    /*
-     * kldb v2 (gh-141): load the Koala command loop before main's first
-     * instruction; its module init registers on_stop with the debugger.
-     * Missing package: warn once and keep the v1 C loop as the fallback.
-     */
-    if (kl_debug_on && !kl_load_module("koala/kldb")) {
-        fprintf(stderr, "koala: warning: koala/kldb not found, using the built-in debug loop\n");
+    if (m->main) {
+        /*
+         * kldb v2 (gh-141): load the Koala command loop before main's first
+         * instruction; its module init registers on_stop with the debugger.
+         * Missing package: warn once and keep the v1 C loop as the fallback.
+         */
+        if (kl_debug_on && !kl_load_module("koala/kldb")) {
+            fprintf(stderr, "koala: warning: koala/kldb not found, using the built-in debug loop\n");
+        }
+
+        TValue val = kl_call_code(m->main, NULL, 0);
+        if (is_error(&val)) {
+            Object *exc = pop_exc();
+            flockfile(stdout);
+            print_exc_and_free(exc);
+            funlockfile(stdout);
+            main_failed = 1;
+        }
     }
 
-    TValue val = kl_call_code(m->main, NULL, 0);
-    if (is_error(&val)) {
-        Object *exc = pop_exc();
-        flockfile(stdout);
-        print_exc_and_free(exc);
-        funlockfile(stdout);
-    }
+    if (kl_has_init_error()) return KL_EXIT_INIT_ERROR;
+    if (main_failed) return KL_EXIT_MAIN_ERROR;
     return 0;
 }
 

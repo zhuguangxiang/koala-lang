@@ -6,6 +6,7 @@
 #include <limits.h>
 #include <stdio.h>
 #include "excobj.h"
+#include "koala.h"
 #include "modobj.h"
 
 #ifdef __cplusplus
@@ -308,7 +309,15 @@ static int kl_run_tests(Object *_m)
     }
 
     fflush(stdout);
-    return failed;
+
+    /*
+     * Exit status by failure class (issue-60): an init error outranks the
+     * test results; any failed case gives KL_EXIT_TEST_FAILED, not the
+     * failure count (which would wrap to 0 at 256).
+     */
+    if (kl_has_init_error()) return KL_EXIT_INIT_ERROR;
+    if (failed > 0) return KL_EXIT_TEST_FAILED;
+    return 0;
 }
 
 int koala_test_file(char *path) { return kl_run_first_g(path, "test", kl_run_tests); }

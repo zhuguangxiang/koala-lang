@@ -162,6 +162,8 @@ void kl_foreach_module(int (*visit)(Object *, void *), void *ud);
 Object *kl_load_module(char *path);
 /* non-zero when a 'link' library failed to load: the launcher must not run the module */
 int kl_has_load_error(void);
+/* non-zero when a module's top-level code (__init__) raised an uncaught error */
+int kl_has_init_error(void);
 
 /* Spawn the first G, a G like any other: it loads std/builtin and path, then
  * runs body on the module ("run" or "test" in messages); the calling pthread

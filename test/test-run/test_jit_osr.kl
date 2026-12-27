@@ -1,14 +1,14 @@
-// RUN: koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_JIT=0 koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_JIT_THRESHOLD=100 koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_JIT_THRESHOLD=100 KOALA_JIT_CHECK_CACHE=1 koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_JIT_THRESHOLD=100 KOALA_JIT_WB=wt koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_JIT_THRESHOLD=100 KOALA_JIT_REGCACHE=0 koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_JIT_THRESHOLD=1 KOALA_JIT_CHECK_CACHE=1 koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_JIT_THRESHOLD=100 KOALA_JIT_TRACE=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=TRACE
-// RUN: env KOALA_JIT_THRESHOLD=100 KOALA_JIT_STATS=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=STATS
-// RUN: env KOALA_JIT_THRESHOLD=100 KOALA_JIT_OSR=0 koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_JIT_THRESHOLD=100 KOALA_JIT_OSR=0 KOALA_JIT_STATS=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=OSROFF
+// RUN: not koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: not env KOALA_JIT=0 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: not env KOALA_JIT_THRESHOLD=100 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: not env KOALA_JIT_THRESHOLD=100 KOALA_JIT_CHECK_CACHE=1 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: not env KOALA_JIT_THRESHOLD=100 KOALA_JIT_WB=wt koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: not env KOALA_JIT_THRESHOLD=100 KOALA_JIT_REGCACHE=0 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: not env KOALA_JIT_THRESHOLD=1 KOALA_JIT_CHECK_CACHE=1 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: not env KOALA_JIT_THRESHOLD=100 KOALA_JIT_TRACE=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=TRACE
+// RUN: not env KOALA_JIT_THRESHOLD=100 KOALA_JIT_STATS=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=STATS
+// RUN: not env KOALA_JIT_THRESHOLD=100 KOALA_JIT_OSR=0 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: not env KOALA_JIT_THRESHOLD=100 KOALA_JIT_OSR=0 KOALA_JIT_STATS=1 koala %s ++ --no-inline 2>&1 | filecheck %s --check-prefix=OSROFF
 // OSR (DESIGN §17): an interpreted frame enters compiled code at a loop back
 // edge. With KOALA_JIT_THRESHOLD=100 the function is compiled by the 100th back
 // edge and that same edge enters its OSR stub; every function below must print

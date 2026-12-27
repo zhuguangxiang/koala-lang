@@ -1,5 +1,5 @@
-// RUN: koala %s ++ 2>&1 | filecheck %s
-// RUN: koala %s ++ --no-jit 2>&1 | filecheck %s
+// RUN: not koala %s ++ 2>&1 | filecheck %s
+// RUN: not koala %s ++ --no-jit 2>&1 | filecheck %s
 // A user-defined hash() that raises must propagate out of a dict literal.
 // kl_call_hash() used to feed the error value straight into to_int64(),
 // tripping its int/uint tag assertion and aborting instead of unwinding.

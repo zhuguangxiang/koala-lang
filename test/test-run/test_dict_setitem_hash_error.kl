@@ -1,5 +1,5 @@
-// RUN: koala %s ++ 2>&1 | filecheck %s
-// RUN: koala %s ++ --no-jit 2>&1 | filecheck %s
+// RUN: not koala %s ++ 2>&1 | filecheck %s
+// RUN: not koala %s ++ --no-jit 2>&1 | filecheck %s
 // Same defect via `d[k] = v` (OP_SEQ_SET): the opcode does check is_error(),
 // but _dict_set_item() returned no_value unconditionally because _dict_insert()
 // was void and dropped the error raised by the key's hash().

@@ -1,5 +1,5 @@
-// RUN: koala %s ++ 2>&1 | filecheck %s
-// RUN: koala %s ++ --no-jit 2>&1 | filecheck %s
+// RUN: not koala %s ++ 2>&1 | filecheck %s
+// RUN: not koala %s ++ --no-jit 2>&1 | filecheck %s
 // hashset shares kl_call_hash() with dict, so a raising hash() must unwind
 // here too rather than abort on the to_int64() tag assertion.
 

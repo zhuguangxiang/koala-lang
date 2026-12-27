@@ -1,4 +1,4 @@
-// RUN: koala %s 2>&1 | filecheck %s
+// RUN: not koala %s 2>&1 | filecheck %s
 
 // The traceback of a bad shift must name the line of the shift, not an earlier line of the function:
 // the shift saves its pc, and its pc has its own line info.

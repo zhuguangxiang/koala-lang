@@ -1,0 +1,9 @@
+// RUN: not koala %s
+// RUN: sh -c 'koala "$1" >/dev/null 2>&1; test $? -eq 253' _ %s
+// RUN: sh -c 'env KOALA_JIT_THRESHOLD=1 koala "$1" >/dev/null 2>&1; test $? -eq 253' _ %s
+// issue-60: an uncaught error in main() exits 253 (KL_EXIT_MAIN_ERROR),
+// in the interpreter and in the JIT alike.
+func main() {
+    let l = [1, 2, 3]
+    print(l[-4])
+}

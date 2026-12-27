@@ -1,4 +1,4 @@
-// RUN: koala %s ++ --dump=lir | filecheck %s
+// RUN: not koala %s ++ --dump=lir | filecheck %s
 
 // 'x!' with 'var x' being nil: nil is not propagated into the unwrapping cast,
 // nil_check panics at runtime, opt warns it

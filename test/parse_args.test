@@ -128,7 +128,7 @@
 // EVALERR-SAME: expected an expr list or ')'.
 
 // Case 22: tracebacks of a program read from stdin name it "<stdin>".
-// RUN: printf 'let a = [1]\nprint(a[3])\n' | %koala - 2>&1 | filecheck %s --check-prefix=STDINERR
+// RUN: printf 'let a = [1]\nprint(a[3])\n' | not %koala - 2>&1 | filecheck %s --check-prefix=STDINERR
 // STDINERR: File "<stdin>", line 2
 // STDINERR: Error: list index out of range
 
@@ -143,7 +143,7 @@
 // NOJIT-NOT: jit stats
 
 // Case 24: tracebacks of -e code name it "<string>", not the temp file (issue-5).
-// RUN: %koala -e 'func main() { panic("boom") }' 2>&1 | filecheck %s --check-prefix=EVALTB
+// RUN: not %koala -e 'func main() { panic("boom") }' 2>&1 | filecheck %s --check-prefix=EVALTB
 // EVALTB-NOT: src-
 // EVALTB: File "<string>", line 1
 // EVALTB: Error: boom

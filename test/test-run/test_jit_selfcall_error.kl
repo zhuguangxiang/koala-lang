@@ -1,5 +1,5 @@
-// RUN: koala %s ++ --no-inline 2>&1 | filecheck %s
-// RUN: env KOALA_JIT=0 koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: not koala %s ++ --no-inline 2>&1 | filecheck %s
+// RUN: not env KOALA_JIT=0 koala %s ++ --no-inline 2>&1 | filecheck %s
 // An error raised deep in a direct self call unwinds every level, each one in
 // the traceback, instead of being used as a value.
 

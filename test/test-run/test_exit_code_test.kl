@@ -1,0 +1,10 @@
+// RUN: not koala --test %s
+// RUN: sh -c 'koala --test "$1" >/dev/null 2>&1; test $? -eq 252' _ %s
+// issue-60: failed --test cases exit 252 (KL_EXIT_TEST_FAILED), a fixed
+// code instead of the failure count (which wraps to 0 at 256).
+import "std/ut"
+
+@test
+func test_fails() {
+    ut.assert_true(false)
+}

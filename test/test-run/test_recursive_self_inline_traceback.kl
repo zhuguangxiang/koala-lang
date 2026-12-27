@@ -1,7 +1,7 @@
-// RUN: koala %s ++ --rsi 2>&1 | filecheck %s
-// RUN: env KOALA_JIT=0 koala %s ++ --rsi 2>&1 | filecheck %s
-// RUN: koala %s 2>&1 | filecheck %s
-// RUN: env KOALA_JIT=0 koala %s 2>&1 | filecheck %s
+// RUN: not koala %s ++ --rsi 2>&1 | filecheck %s
+// RUN: not env KOALA_JIT=0 koala %s ++ --rsi 2>&1 | filecheck %s
+// RUN: not koala %s 2>&1 | filecheck %s
+// RUN: not env KOALA_JIT=0 koala %s 2>&1 | filecheck %s
 
 func fail(n int) int {
     if n == 0 { return 10 / n }

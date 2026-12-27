@@ -1,0 +1,4 @@
+// RUN: not koala %s
+// RUN: sh -c 'koala "$1" >/dev/null 2>&1; test $? -eq 255' _ %s
+// issue-60: a compile error (koalac failure) propagates as 255.
+let x =
