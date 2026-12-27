@@ -1,0 +1,82 @@
+import "std/ut"
+
+// range.count / `in` / slicing / to_list. Ported from the lit regression
+// test/test-run/test_range_ops.kl into the wombat-test (@test + ut) framework.
+
+// list has no value __eq__ (identity only), so compare two int lists by
+// length then element-wise rather than ut.assert_eq on the lists themselves.
+func assert_int_list_eq(got list[int], want list[int]) {
+    ut.assert_int_eq(got.len(), want.len())
+    for i in range(want.len()) {
+        ut.assert_int_eq(got[i], want[i])
+    }
+}
+
+@test
+func test_range_count() {
+    let r = range(0, 10, 2) // [0, 2, 4, 6, 8]
+
+    // elements are unique -> 0 or 1, and the window is respected
+    ut.assert_int_eq(r.count(4), 1)
+    ut.assert_int_eq(r.count(3), 0)
+    ut.assert_int_eq(r.count(0, 1), 0)
+    ut.assert_int_eq(r.count(4, 0, 2), 0)
+    ut.assert_int_eq(r.count(4, 0, 3), 1)
+}
+
+@test
+func test_range_contains() {
+    let r = range(0, 10, 2)
+    ut.assert_true(4 in r)
+    ut.assert_false(3 in r)
+    ut.assert_false(10 in r)
+}
+
+@test
+func test_range_slice() {
+    let r = range(0, 10, 2)
+
+    // slicing yields a sub-range; materialize it to check the elements
+    assert_int_list_eq(r[1:3].to_list(), [2, 4])
+    assert_int_list_eq(r[::2].to_list(), [0, 4, 8])
+    assert_int_list_eq(r[::-1].to_list(), [8, 6, 4, 2, 0])
+    assert_int_list_eq(r[2:2].to_list(), [])
+    assert_int_list_eq(r[:].to_list(), [0, 2, 4, 6, 8])
+}
+
+@test
+func test_range_slice_reverse_iter() {
+    let r = range(0, 10, 2)
+
+    // a reversed slice iterates back over the elements
+    var got = list[int]()
+    for v in r[::-1] {
+        got.append(v)
+    }
+    assert_int_list_eq(got, [8, 6, 4, 2, 0])
+}
+
+@test
+func test_range_negative_step() {
+    let d = range(10, 0, -2) // [10, 8, 6, 4, 2]
+    assert_int_list_eq(d[1:3].to_list(), [8, 6])
+    ut.assert_true(6 in d)
+    ut.assert_int_eq(d.count(2), 1)
+}
+
+@test
+func test_range_empty() {
+    let e = range(0, 0)
+    ut.assert_false(0 in e)
+    ut.assert_int_eq(e.count(0), 0)
+    assert_int_list_eq(e[:].to_list(), [])
+}
+
+@test
+func test_range_to_list() {
+    // to_list materializes the elements into a fresh list
+    assert_int_list_eq(range(0, 10, 2).to_list(), [0, 2, 4, 6, 8])
+    assert_int_list_eq(range(10, 0, -2).to_list(), [10, 8, 6, 4, 2])
+    assert_int_list_eq(range(0, 0).to_list(), [])
+    assert_int_list_eq(range(5, 6).to_list(), [5])
+}

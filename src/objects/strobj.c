@@ -1450,6 +1450,8 @@ static MethodDef _str_methods[] = {
     { "__contains__", _str_contains },
     { "index", _str_index },
     { "rindex", _str_rindex },
+    { "find", _str_index },
+    { "rfind", _str_rindex },
     { "count", _str_count },
     { "__eq__", _str_equal },
     { "__ne__", _str_ne },

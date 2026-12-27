@@ -2,9 +2,26 @@
 
 func main() {
     let r = range(0, 10, 2)
-    print(r.index(4))  // Should print 2
-    print(r.index(5))  // Should print -1
+    print(r.index(4))  // value 4 is at position 2
+    print(r.index(5))  // value 5 is absent -> -1
+
+    // present / absent / end-exclusive / below start
+    print(r.index(0), r.index(8), r.index(10), r.index(-2))
+
+    // search window [start, end): position 2 in / out of the window
+    print(r.index(4, 0, 2), r.index(4, 2, 4), r.index(4, 3, -1))
+
+    // negative step: 10, 8, 6, 4, 2
+    let d = range(10, 0, -2)
+    print(d.index(10), d.index(4), d.index(2), d.index(0), d.index(12))
+
+    // empty range and step 1
+    print(range(0, 0, 1).index(0), range(0, 5, 1).index(3), range(0, 5, 1).index(5))
 }
 
-// CHECK: 2
-// CHECK: -1
+// CHECK: 2{{$}}
+// CHECK-NEXT: -1{{$}}
+// CHECK-NEXT: 0 4 -1 -1{{$}}
+// CHECK-NEXT: -1 2 -1{{$}}
+// CHECK-NEXT: 0 3 4 -1 -1{{$}}
+// CHECK-NEXT: -1 3 -1{{$}}

@@ -1,0 +1,31 @@
+import "std/ut"
+
+// str/bytes find/rfind. Ported from the lit regression
+// test/test-run/test_find_rfind.kl into the wombat-test (@test + ut) framework.
+//
+// find/rfind are aliases of index/rindex: they return -1 (never raise) when
+// the value is absent, on both str and bytes.
+
+@test
+func test_str_find_rfind() {
+    let s = "abcabc"
+    ut.assert_int_eq(s.find("b"), 1)
+    ut.assert_int_eq(s.rfind("b"), 4)
+    ut.assert_int_eq(s.find("z"), -1)
+    ut.assert_int_eq(s.rfind("z"), -1)
+    ut.assert_int_eq(s.find("b", 2), 4)
+    ut.assert_int_eq(s.rfind("b", 0, 3), 1)
+    ut.assert_int_eq(s.find("abc"), 0)
+    ut.assert_int_eq(s.rfind("abc"), 3)
+}
+
+@test
+func test_bytes_find_rfind() {
+    let bs = b"abcabc"
+    ut.assert_int_eq(bs.find('b'), 1)
+    ut.assert_int_eq(bs.rfind('b'), 4)
+    ut.assert_int_eq(bs.find('z'), -1)
+    ut.assert_int_eq(bs.rfind('z'), -1)
+    ut.assert_int_eq(bs.find('b', 2), 4)
+    ut.assert_int_eq(bs.rfind('b', 0, 3), 1)
+}

@@ -68,6 +68,10 @@ pub class range : Sequence[int] {
     @native
     pub func count(value int, start = 0, end = -1) int {}
 
+    /// Return a new list containing the elements of the range.
+    @native
+    pub func to_list() list[int] {}
+
     /// Format the range for display.
     pub func fmt(f Formatter) {
         f.write_fmt("range({}, {}, {})", start, end, step)

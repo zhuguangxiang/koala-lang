@@ -1111,6 +1111,8 @@ static MethodDef bytes_methods[] = {
     { "hash", _bytes_hash },
     { "index", _bytes_index },
     { "rindex", _bytes_rindex },
+    { "find", _bytes_index },
+    { "rfind", _bytes_rindex },
     { "count", _bytes_count },
     { "copy", _bytes_copy },
     { "copy_str", _bytes_copy_str },

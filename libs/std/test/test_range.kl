@@ -1,0 +1,9 @@
+
+import "std/ut"
+
+@test
+func test_range() {
+    let r = range(0, 10, 2)
+    // assert_eq!(r.to_list(), [0, 2, 4, 6, 8])
+    ut.assert_eq(r.count(4), 1)
+}
