@@ -218,3 +218,48 @@ func test_single_package_valid_options_build() {
     ut.assert_eq(wb.build_all(root, "dist"), 0)
     _remove(root)
 }
+
+// Building from the package directory of a workspace (not from the
+// workspace root) follows the same inheritance rules.
+
+@test
+func test_pkg_dir_build_absent_options_inherit_ws() {
+    let root = _workspace("options = [\"--bogus-opt\"]\n", "")
+    let pkg_dir = fs.Path(root).cat("p").to_str()
+    ut.assert_true(wb.build_all(pkg_dir, "dist") != 0)
+    _remove(root)
+}
+
+@test
+func test_pkg_dir_build_empty_options_inherit_ws() {
+    let root = _workspace("options = [\"--bogus-opt\"]\n", "options = []\n")
+    let pkg_dir = fs.Path(root).cat("p").to_str()
+    ut.assert_true(wb.build_all(pkg_dir, "dist") != 0)
+    _remove(root)
+}
+
+@test
+func test_pkg_dir_build_options_override_ws() {
+    // A non-empty package list replaces the broken workspace list.
+    let root = _workspace("options = [\"--bogus-opt\"]\n", "options = [\"-O2\"]\n")
+    let pkg_dir = fs.Path(root).cat("p").to_str()
+    ut.assert_eq(wb.build_all(pkg_dir, "dist"), 0)
+    _remove(root)
+}
+
+@test
+func test_pkg_dir_build_valid_ws_options_build() {
+    let root = _workspace("options = [\"-O2\"]\n", "")
+    let pkg_dir = fs.Path(root).cat("p").to_str()
+    ut.assert_eq(wb.build_all(pkg_dir, "dist"), 0)
+    _remove(root)
+}
+
+@test
+func test_pkg_dir_build_no_options_builds() {
+    // A workspace without options: the package builds with none.
+    let root = _workspace("", "")
+    let pkg_dir = fs.Path(root).cat("p").to_str()
+    ut.assert_eq(wb.build_all(pkg_dir, "dist"), 0)
+    _remove(root)
+}

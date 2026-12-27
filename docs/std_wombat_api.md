@@ -133,7 +133,9 @@ class Workspace {
 The workspace being built.
 
 `options` is the workspace default inherited by packages that have no
-non-empty list of their own.
+non-empty list of their own. A single-package build whose parent
+directory is a workspace reads the same defaults from its
+`__ws__.toml`.
 
 ---
 

@@ -170,6 +170,10 @@ Resolution:
   There is no merging: koala has no negation flags, so a merge could
   not undo a workspace option.
 - Single-file `[[package]]` entries in `__ws__.toml` follow the same rule.
+- Building from a package directory inside a workspace (`wombat build`
+  run in `<ws>/<pkg>`, or `wombat build <ws>/<pkg>`) follows the same
+  rule: the workspace `options` are read from the parent `__ws__.toml`.
+  A lone package outside any workspace uses only its own `options`.
 
 `options` go to the command named by `compiler` (default `koala -c`),
 before the source path.

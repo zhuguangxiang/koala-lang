@@ -137,6 +137,11 @@ func load_workspace_or_package(root str) Workspace {
 }
 
 /// Build a workspace-like structure from a single package directory.
+///
+/// When the parent directory is a workspace (it has `__ws__.toml`),
+/// the package still inherits the workspace `options` under the same
+/// rule as `load_workspace`: an absent or empty package list inherits,
+/// a non-empty one replaces it entirely.
 func load_single_package(pkg_dir str) Workspace {
     let ws = Workspace()
     ws.root = fs.Path(pkg_dir).parent().to_str()
@@ -148,6 +153,21 @@ func load_single_package(pkg_dir str) Workspace {
     }
 
     pkg.deps = list[str]()
+
+    // Building from inside the workspace must not lose its options.
+    // Only a package with no options of its own consults the workspace
+    // manifest; a non-empty list replaces it entirely.
+    if pkg.options.len() == 0 {
+        let ws_path = fs.Path(ws.root).cat("__ws__.toml").to_str()
+        if fs.exists(ws_path) {
+            let root_tbl = toml.parse_file(ws_path)
+            if "workspace" in root_tbl {
+                let sec = (root_tbl.get("workspace") as toml.Table)!
+                ws.options = toml_str_list(sec, "options")
+                pkg.options = ws.options
+            }
+        }
+    }
 
     ws.name = pkg.name
     ws.version = pkg.version
@@ -938,6 +958,11 @@ func koala_inputs(pkg Package, ws Workspace, output_dir str) list[str] {
             inputs.append(src.to_str())
         }
         inputs.append(pkg_dir.cat("__pkg__.toml").to_str())
+
+        // The workspace manifest carries the inherited options, so
+        // editing it rebuilds the package too.
+        let ws_manifest = fs.Path(ws.root).cat("__ws__.toml").to_str()
+        if fs.exists(ws_manifest) { inputs.append(ws_manifest) }
     }
 
     for dep in pkg.deps {

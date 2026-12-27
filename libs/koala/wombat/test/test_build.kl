@@ -140,6 +140,20 @@ func test_changed_manifest_rebuilds_package() {
 }
 
 @test
+func test_changed_ws_manifest_rebuilds_packages() {
+    // The workspace manifest carries the inherited options, so editing
+    // it rebuilds every directory package but not the native library
+    // (its manifest is the package one).
+    let ws = _Workspace()
+    ws.edit("__ws__.toml")
+    ut.assert_eq(ws.build(), 0)
+    ut.assert_true(ws.rebuilt("a.klc"))
+    ut.assert_true(ws.rebuilt("b.klc"))
+    ut.assert_false(ws.rebuilt("libincr_a.so"))
+    ws.remove()
+}
+
+@test
 func test_changed_native_source_rebuilds_library_only() {
     let ws = _Workspace()
     ws.edit("a/native/a.c")
