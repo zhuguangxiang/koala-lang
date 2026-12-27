@@ -1,0 +1,10 @@
+// RUN: ! koalac %s | filecheck %s
+
+// gh-148: a method call binds tighter than a unary sign, so `-1.to_str()` is
+// `-(1.to_str())` and negating a str is a type error. Write (-1).to_str().
+
+let s = -1.to_str()
+// CHECK: test_signed_literal_dot.kl:6:9:
+// CHECK-SAME: unary '-' operator requires int or float type.
+
+let ok = (-1).to_str()

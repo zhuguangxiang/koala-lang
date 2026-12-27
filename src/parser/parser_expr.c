@@ -4116,6 +4116,87 @@ static TypeSpec *number_unary_ret(ParserState *ps, UnaryExpr *unary, TypeSpec *t
     return fn->ret;
 }
 
+/*
+ * The spelling of a negated literal: '-1' from '1', and '1' from '-1' when a
+ * second negation cancels the first one.
+ */
+static char *lit_spelling_negate(char *spelling)
+{
+    if (spelling[0] == '-') return atom_str(spelling + 1);
+
+    BUF(buf);
+    buf_write_char(&buf, '-');
+    buf_write_str(&buf, spelling);
+    char *s = atom_str(BUF_STR(buf));
+    FINI_BUF(buf);
+    return s;
+}
+
+/*
+ * A sign written in front of a numeric literal folds back into the literal
+ * node, so `-1`, `-0xFF` and `+1.5` stay single literals exactly as when the
+ * lexer used to swallow the sign: literal narrowing, const folding and
+ * literal-only contexts (default values, case labels) keep working. Anything
+ * else, and `-INT64_MIN` which has no int64 result, stays a unary node.
+ */
+Expr *expr_from_signed_unary(ParserState *ps, UnOpKind op, Loc op_loc, Expr *e)
+{
+    if (!e || e->kind != EXPR_LITERAL_KIND) return expr_from_unary(op, op_loc, e);
+
+    LitExpr *lit = (LitExpr *)e;
+
+    if (lit->which == LIT_EXPR_FLT) {
+        if (op == UNARY_NEG) lit->fval = -lit->fval;
+        return e;
+    }
+
+    if (lit->which != LIT_EXPR_INT) return expr_from_unary(op, op_loc, e);
+
+    /* '+' never changes an integer literal */
+    if (op == UNARY_PLUS) return e;
+
+    __int128 val = lit->ival_128;
+
+    if (!lit->sign) {
+        /* a uint64 magnitude: only 2^63 negates into a valid int64, INT64_MIN */
+        if (val == ((__int128)1 << 63)) {
+            lit->sign = 1;
+            lit->ival_128 = -val;
+            lit->orginal = lit_spelling_negate(lit->orginal);
+            lit->ts = int64_type_spec();
+            return e;
+        }
+
+        /*
+         * no integer type holds the negated magnitude; keep the magnitude so
+         * the later narrowing reports the overflow, as the old lexer did
+         */
+        lit->orginal = lit_spelling_negate(lit->orginal);
+        kl_error(op_loc, "Number %s is out of int range", lit->orginal);
+        lit->sign = 1;
+        lit->ts = int64_type_spec();
+        return e;
+    }
+
+    if (val > (__int128)INT64_MAX) {
+        /*
+         * the lexer already reported the out-of-range number (errno), only
+         * the spelling gains the sign
+         */
+        lit->orginal = lit_spelling_negate(lit->orginal);
+        return e;
+    }
+
+    if (val == (__int128)INT64_MIN) {
+        /* -INT64_MIN has no int64 result, keep the runtime __neg__ wrap */
+        return expr_from_unary(op, op_loc, e);
+    }
+
+    lit->ival_128 = -val;
+    lit->orginal = lit_spelling_negate(lit->orginal);
+    return e;
+}
+
 static void parse_unary(ParserState *ps, Expr *exp)
 {
     UnaryExpr *unary = (UnaryExpr *)exp;

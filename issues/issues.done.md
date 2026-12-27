@@ -268,3 +268,8 @@
 ## 60. 退出码模型
 
 - [x] 两项全完成归档（2026-12-27）：项 1 随 #8 落地（init=254 / main=253 / --test 失败=252 / 编译错误=255，`sys.exit(code)` 透传，三套回归全绿）；项 2 用户裁定「main 没有返回值」——不支持 `func main() int`，主动退出码只有 `sys.exit` 一条通道（规范层面裁定，编译器未强制 main 签名约束，如需编译期拒绝另行立项） → [详情](done/issue-60.md)
+
+## gh-148. 词法器把 +/- 吞进数字字面量：无空格 1+1 解析失败
+
+- [x] 已修复归档（2026-12-27）：Java/Rust 方案——koala.l 五条数字规则删 `[+-]?`（保留指数内 `[eE][+-]?`），语法层 `expr_from_signed_unary` 把一元 +/- 折叠回字面量（2^63→INT64_MIN 特例、-INT64_MIN 与超界幅值诊断契约不变、非字面量不折叠）；新增 `signed_int_literal` 供 enum/annotation 使用，bison 零冲突；语义变化 `-1.to_str()` 现为类型错误须写 `(-1).to_str()`（全库无此写法，已入手册）；新增 test_signed_literal_ops / test_signed_literal_dot，扩展 test_int_lit 与 std test_int_literal；三套回归 debug/release/asan lit 各 727 过/3 unsupported/0 失败、ctest 18/18/17，std/koala 库与 examples 全过 → [详情](done/issue-gh-148.md)
+

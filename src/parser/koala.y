@@ -490,6 +490,7 @@ static Stmt *tuple_let_else_stmt(ParserState *ps, Vector *ids, int which, Expr *
 %type<prefix_flags> prefix
 %type<prefix_flags> access
 %type<annot_param> annot_param
+%type<ival> signed_int_literal
 %type<ival> assign_operator
 %type<kls_name> class_name
 %type<kls_name> trait_name
@@ -932,7 +933,7 @@ annot_param_list
     ;
 
 annot_param
-    : ID '=' INT_LITERAL
+    : ID '=' signed_int_literal
     {
         AnnotParam *param = mm_alloc_obj(param);
         param->key = $1;
@@ -2464,7 +2465,7 @@ enum_member
         Ident id = {$1, loc(@1)};
         $$ = enum_member_new(id, 0, 0, loc(@1));
     }
-    | ID '=' INT_LITERAL
+    | ID '=' signed_int_literal
     {
         Ident id = {$1, loc(@1)};
         __int128 v = $3;
@@ -2473,6 +2474,34 @@ enum_member
             v = 0;
         }
         $$ = enum_member_new(id, 1, (int64_t)v, loc(@3));
+    }
+    ;
+
+/*
+ * A literal-only context (enum value, annotation argument) still accepts a
+ * signed integer: the sign folds into the value here, as the lexer used to
+ * deliver it.
+ */
+signed_int_literal
+    : INT_LITERAL
+    {
+        $$ = $1;
+    }
+    | '+' INT_LITERAL
+    {
+        $$ = $2;
+    }
+    | '-' INT_LITERAL
+    {
+        /*
+         * the magnitude 2^63 negated is INT64_MIN; a larger magnitude stays
+         * out of int64 range and the caller rejects it
+         */
+        if ($2 == ((__int128)1 << 63)) {
+            $$ = (__int128)INT64_MIN;
+        } else {
+            $$ = -$2;
+        }
     }
     ;
 
@@ -3517,12 +3546,12 @@ unary_expr
     }
     | '+' unary_expr
     {
-        $$ = expr_from_unary(UNARY_PLUS, loc(@1), $2);
+        $$ = expr_from_signed_unary(ps, UNARY_PLUS, loc(@1), $2);
         expr_set_loc($$, lloc(@1, @2));
     }
     | '-' unary_expr
     {
-        $$ = expr_from_unary(UNARY_NEG, loc(@1), $2);
+        $$ = expr_from_signed_unary(ps, UNARY_NEG, loc(@1), $2);
         expr_set_loc($$, lloc(@1, @2));
     }
     | '~' unary_expr

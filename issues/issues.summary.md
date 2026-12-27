@@ -529,10 +529,6 @@
 
 - [ ] 进行中（5c/8）：调研 + C 侧 + libs/koala/kldb 包 + 交互增强（4a help/前缀/alias、4b readline 行编辑/历史/Tab 命令名补全）+ 5a 断点管理（enable/disable/ignore/tbreak/info break）+ 5c 查看增强（info locals/args/frame、l <n>/l <file>:<n>、locals() 原语，v1 后备同步）完成；5b 条件断点、5d set（gh-139）、5e 局部名补全、display、6 协程均暂缓，P2 输入加固（R2/R3）/P3 A′ 决策文档列入跟踪；下一步 7 脚本/tty；732/732 + C 16/16 → [详情](issue-gh-141.md)
 
-## gh-148. 词法器把 +/- 吞进数字字面量：无空格 1+1 解析失败
-
-- [ ] 待修复：koala.l 五条数字规则带 `[+-]?` 前缀，二元 +/- 后紧跟数字无空格时符号被吞进字面量（`print(1+1)` 解析失败、`print(1 + 1)` 正常）；语法层已有一元 +/-，方案为删词法前缀 + INT64_MIN 特例迁移，等待确认 → [详情](issue-gh-148.md)
-
 ## gh-149. 显式 gc.collect 挂起 G、不占住 M（cms M6 优化 B，已拍板暂缓）
 
 - [ ] 暂缓（2026-12-22 拍板）：可行性三前提 + 补充核实（M:P 静态 1:1 无 handoffp、工作窃取缓解占 M 影响）已留档；A 已解决主要矛盾，待「多 G 频繁 gc.collect 实际场景或 benchmark 佐证」再重启 → [详情](issue-gh-149.md)

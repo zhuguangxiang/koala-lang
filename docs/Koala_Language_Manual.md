@@ -202,6 +202,12 @@ let e = 0xFFFFFFFFFFFFFFFF  // uint64, does not fit into int64
 let f int8 = -128          // narrow literal accepted at initialization
 ```
 
+A sign is not part of the literal token: `-1` is the unary `-` operator folded back into the
+literal `1` at parse time, so it keeps the literal typing rules above. A binary `+`/`-` therefore
+needs no space before the next number (`1+1`, `s[i+1:]`). A method call binds tighter than the
+sign: write `(-1).to_str()`, because `-1.to_str()` means `-(1.to_str())` and negating a string is
+a type error.
+
 When a literal appears where a type is expected, that type wins: the value is checked against the
 target range, and a non-decimal literal is read as a bit pattern, so `0xFF` is -1 when it is
 initialized as an `int8`.

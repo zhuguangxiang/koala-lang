@@ -41,18 +41,14 @@ static int file_input(ParserState *ps, char *buf, int size, FILE *in)
     return (int)n;
 }
 
-/* Remove underscores and commas from numeric literals.
-   An optional sign is kept, the base prefix of binary and octal
-   literals is dropped here. The "0x" prefix is left in place because
-   strtoull expects it when the base is 16. */
+/*
+ * Remove underscores and commas from numeric literals. The base prefix of
+ * binary and octal literals is dropped here. The "0x" prefix is left in
+ * place because strtoull expects it when the base is 16. A sign is never
+ * part of the token: it is a unary operator folded back by the grammar.
+ */
 static void replace_comma_under(int base, char *s, int len, Buffer *buf)
 {
-    if (len > 0 && (s[0] == '-' || s[0] == '+')) {
-        buf_write_char(buf, s[0]);
-        s += 1;
-        len -= 1;
-    }
-
     if (base == 2 || base == 8) {
         s += 2;
         len -= 2;
@@ -76,37 +72,17 @@ static void parse_decimal_int_literal(ParserState *ps, YYSTYPE *yylval, char *s)
     // default is signed
     ps->sign = 1;
 
-    int negative = 0;
-
-    if (s[0] == '-') {
-        negative = 1;
-        s += 1;
-    } else if (s[0] == '+') {
-        s += 1;
-    }
-
     /* 0 ... INT64_MAX ... UINT64_MAX */
     errno = 0;
     yylval->ival = (__int128)strtoll(s, NULL, 10);
     if (errno) {
-        // [127 + 1, ...]
+        // [INT64_MAX + 1, ...]
         errno = 0;
         yylval->ival = (__int128)strtoull(s, NULL, 10);
         if (errno == 0) {
-            if (negative) {
-                if (yylval->ival == 9223372036854775808ULL) {
-                    yylval->ival = (__int128)-9223372036854775807LL - 1;
-                } else {
-                    errno = 1;
-                }
-            } else {
-                // mark it as unsigned
-                ps->sign = 0;
-            }
+            // mark it as unsigned
+            ps->sign = 0;
         }
-    } else {
-        // [0, 127]
-        if (negative) { yylval->ival = -yylval->ival; }
     }
 }
 
@@ -121,17 +97,10 @@ static void parse_int_literal(ParserState *ps, YYSTYPE *yyval, char *s, int len,
     if (base != 10) {
         errno = 0;
 
-        /* The sign of the literal text is independent from the sign of
-           its type: a literal is int64 by default and only falls back to
-           uint64 when its value does not fit into int64. */
-        int negative = 0;
-        if (_s[0] == '-') {
-            negative = 1;
-            _s += 1;
-        } else if (_s[0] == '+') {
-            _s += 1;
-        }
-
+        /*
+         * A literal is int64 by default and only falls back to uint64 when
+         * its value does not fit into int64.
+         */
         ps->sign = 1;
 
         yyval->ival = (__int128)strtoull(_s, NULL, base);
@@ -140,14 +109,6 @@ static void parse_int_literal(ParserState *ps, YYSTYPE *yyval, char *s, int len,
         if (errno) {
             /* Beyond UINT64_MAX, no integer type can hold it. */
             errno = 1;
-        } else if (negative) {
-            if (yyval->ival > (__int128)9223372036854775808ULL) {
-                errno = 1;
-            } else if (yyval->ival == (__int128)9223372036854775808ULL) {
-                yyval->ival = (__int128)-9223372036854775807LL - 1;
-            } else {
-                yyval->ival = -yyval->ival;
-            }
         } else if (yyval->ival > (__int128)9223372036854775807ULL) {
             /* Does not fit into int64, so it is a uint64 literal. */
             ps->sign = 0;
@@ -379,15 +340,15 @@ __KOALA_[A-Z_]+__ {
     YY_RETURN(CONST_PLACEHOLDER);
 }
 
-[+-]?0[bB][01]([01_]*[01])? {
+0[bB][01]([01_]*[01])? {
     YY_INT_VALUE(yytext, yyleng, 2); YY_RETURN(INT_LITERAL);
 }
 
-[+-]?0[oO][0-7]([0-7_]*[0-7])? {
+0[oO][0-7]([0-7_]*[0-7])? {
     YY_INT_VALUE(yytext, yyleng, 8); YY_RETURN(INT_LITERAL);
 }
 
-[+-]?0[xX][0-9a-fA-F]([0-9a-fA-F_]*[0-9a-fA-F])? {
+0[xX][0-9a-fA-F]([0-9a-fA-F_]*[0-9a-fA-F])? {
     YY_INT_VALUE(yytext, yyleng, 16); YY_RETURN(INT_LITERAL);
 }
 
@@ -395,11 +356,11 @@ __KOALA_[A-Z_]+__ {
     YY_IDENT_VALUE(yytext, yyleng); YY_RETURN(ID);
 }
 
-[+-]?([0-9]+\.[0-9]+([eE][+-]?[0-9]+)?|[0-9]+[eE][+-]?[0-9]+) {
+([0-9]+\.[0-9]+([eE][+-]?[0-9]+)?|[0-9]+[eE][+-]?[0-9]+) {
     YY_FLOAT_VALUE(yytext, yyleng); YY_RETURN(FLOAT_LITERAL);
 }
 
-[+-]?[0-9]([0-9_]*[0-9])? {
+[0-9]([0-9_]*[0-9])? {
     YY_INT_VALUE(yytext, yyleng, 10); YY_RETURN(INT_LITERAL);
 }
 

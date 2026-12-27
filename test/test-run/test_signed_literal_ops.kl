@@ -1,0 +1,74 @@
+// RUN: koala %s | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s | filecheck %s
+
+// gh-148: a sign is a unary operator, not part of the number token, so a binary
+// '+'/'-' followed by a digit needs no space. The sign folds back into the
+// literal, keeping INT64_MIN, narrow literals and literal-only contexts.
+
+print(1+1)
+// CHECK: 2
+print(1-1)
+// CHECK-NEXT: 0
+print(2*-1)
+// CHECK-NEXT: -2
+print(0x1+0x2)
+// CHECK-NEXT: 3
+print(0b1+0b1)
+// CHECK-NEXT: 2
+print(1.5+2.5)
+// CHECK-NEXT: 4
+print(1 -1)
+// CHECK-NEXT: 0
+
+let a = 5
+print(a-1)
+// CHECK-NEXT: 4
+
+let s = "abc"
+let i = 1
+print(s[i+1:])
+// CHECK-NEXT: c
+print(s[i-1:])
+// CHECK-NEXT: bc
+
+// Folded literals keep their value and type.
+print(-0xFF)
+// CHECK-NEXT: -255
+print(+0xFF)
+// CHECK-NEXT: 255
+print(-9223372036854775808)
+// CHECK-NEXT: -9223372036854775808
+print(-(9223372036854775808))
+// CHECK-NEXT: -9223372036854775808
+print(-(-3))
+// CHECK-NEXT: 3
+print(typeof(-9223372036854775808))
+// CHECK-NEXT: <class 'int64'>
+
+// A method call binds tighter than the sign: (-1).to_str() needs the parens.
+print((-1).to_str())
+// CHECK-NEXT: -1
+
+func defaulted(x int = -3) int { return x }
+print(defaulted())
+// CHECK-NEXT: -3
+
+func classify(x int) int {
+    switch x {
+        case -1: return 30
+        case _: return -1
+    }
+}
+print(classify(-1))
+// CHECK-NEXT: 30
+
+// Enum values still accept a sign, with or without a space.
+enum Sign { NEG = - 3, MIN = -9223372036854775808 }
+let neg int = Sign.NEG
+let min int = Sign.MIN
+print(neg, min)
+// CHECK-NEXT: -3 -9223372036854775808
+
+// Annotation arguments still accept a signed integer literal.
+@bench(warmup=-1)
+func bench_signed_warmup() {}

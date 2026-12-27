@@ -208,6 +208,8 @@ void kl_error_detail(ParserState *, Loc *);
 /* clang-format on */
 
 void parser_visit_expr(ParserState *ps, Expr *exp);
+/* fold a unary '+'/'-' on a numeric literal back into the literal node */
+Expr *expr_from_signed_unary(ParserState *ps, UnOpKind op, Loc op_loc, Expr *e);
 /* fold a `const` initializer (whitelist constant expression) to a literal */
 Literal *const_eval(ParserState *ps, Expr *exp, TypeSpec *expected);
 void parse_literal_as_expected(ParserState *ps, Expr *exp, TypeSpec *expected);

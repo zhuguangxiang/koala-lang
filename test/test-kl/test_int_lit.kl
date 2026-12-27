@@ -109,4 +109,16 @@ var lit_max = 0x7FFFFFFFFFFFFFFF
 var lit_big = 0x8000000000000000
 var lit_umax = 0xFFFFFFFFFFFFFFFF
 
+// gh-148: a sign is a unary operator folded back into the literal, so these
+// all stay valid literals, with or without a space after a binary '+'/'-'.
+let OK_MIN = -9223372036854775808
+let OK_MIN_PAREN = -(9223372036854775808)
+let OK_HEX_NEG = -0xFF
+let OK_DOUBLE_NEG = -(-3)
+let OK_SUM = 1+1
+let OK_DIFF = 1-1
+let OK_SPACE = 1 -1
+let OK_FLOAT = -1.5
+let OK_FLOAT_SUM = 1.5+2.5
+
 // CHECK-NOT: {{.}}

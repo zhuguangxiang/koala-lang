@@ -113,3 +113,18 @@ func test_ut_literal_separators() {
     ut.assert_int_eq(0o7_7, 63)
     ut.assert_int_eq(1_000_000, 1000000)
 }
+
+// gh-148: a binary '+'/'-' followed by a digit needs no space, the sign is a
+// unary operator folded back into the literal.
+
+@test
+func test_ut_gh148_no_space_ops() {
+    ut.assert_int_eq(1+1, 2)
+    ut.assert_int_eq(1-1, 0)
+    ut.assert_int_eq(2*-1, -2)
+    ut.assert_int_eq(0x1+0x2, 3)
+    ut.assert_int_eq(1 -1, 0)
+    ut.assert_int_eq(-9223372036854775808, -9223372036854775807 - 1)
+    ut.assert_int_eq(-(9223372036854775808), -9223372036854775807 - 1)
+    ut.assert_int_eq(-(-3), 3)
+}
