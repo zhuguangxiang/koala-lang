@@ -116,14 +116,11 @@ func wrap(s Shape) Shape? {
     return s
 }
 
-// NOTE: a generic *free* function with a trait bound cannot call the bound's
-// methods yet -- `try_to_build_tp_args_cast()` (src/parser/irgen.c) only runs
-// for methods of a generic class instance, so `func f[T: Shape](v T)` receives
-// a raw object while its body emits an interface call (VM abort). The same holds
-// for a generic class `__init__`: its `T` arguments are not converted either, so
-// the bounded generic below is filled through the `store()` method instead.
-// Tracked as docs/Koala_TODO.md §34; the cases that must work once it is fixed
-// are kept ready in test/test-run/test_intf_generic_bounds.kl.disabled.
+// NOTE: a generic free function / class `__init__` with a trait bound now converts
+// its `T` argument to the bound interface at the call site (`make_intf`), so the
+// bound's methods dispatch correctly (docs/Koala_TODO.md §34, fixed 2026-11-07).
+// The regression cases live in test/test-run/test_intf_generic_bounds.kl; the
+// bounded generic below is exercised through its `store()` method.
 
 // parameter type is an optional generic interface instance
 func get_or(g Getter[int]?, dflt int) int {

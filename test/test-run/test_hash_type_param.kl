@@ -4,8 +4,8 @@
 //   - the builtin hash(x) and t.hash() lower to OP_HASH, which calls the hash slot
 //     of the value's own type (also for an interface value of a bounded T);
 //   - == / != lower to a plain compare, which calls the value's own __eq__ / __ne__.
-// A free generic function with a bound still gets a bare object (docs/Koala_TODO.md
-// §34), so only hash() and == are used through T: Shape here.
+// Here hash() and == are exercised through T: Shape; a free generic function with
+// a bound converts its argument to the bound interface at the call site (§34, fixed).
 
 trait Shape {
     func area() int

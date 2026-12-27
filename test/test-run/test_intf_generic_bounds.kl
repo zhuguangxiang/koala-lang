@@ -1,0 +1,60 @@
+// RUN: koala %s ++ --dump=no-opt-ir,lir | filecheck %s
+
+// CHECK: make_intf %{{[0-9]+}} test_intf_generic_bounds.Rect [intf-table-index = {{[0-9]+}}] to wrap:T
+// CHECK: call @wrap, %{{[0-9]+}} wrap:T
+// CHECK: make_intf %{{[0-9]+}} test_intf_generic_bounds.Circle [intf-table-index = {{[0-9]+}}] to Doubler:T
+// CHECK: call @Doubler:__init__, %{{[0-9]+}} test_intf_generic_bounds.Doubler[test_intf_generic_bounds.Circle], %{{[0-9]+}} Doubler:T
+// CHECK: call @Doubler:peek
+// CHECK: make_intf %{{[0-9]+}} test_intf_generic_bounds.Circle [intf-table-index = {{[0-9]+}}] to Doubler:T
+// CHECK: call @Doubler:store, %{{[a-z0-9]+}} test_intf_generic_bounds.Doubler[test_intf_generic_bounds.Circle], %{{[0-9]+}} Doubler:T
+// CHECK-NOT: Assertion
+// CHECK: 10
+// CHECK: 20
+// CHECK: 20
+// CHECK: 20
+
+import "std/prelude"
+
+trait Shape {
+    func area() int
+}
+
+class Rect : Shape {
+    func area() int { return 10 }
+}
+
+class Circle : Shape {
+    func area() int { return 20 }
+}
+
+func wrap[T: Shape](v T) int {
+    return v.area()
+}
+
+class Doubler[T: Shape] {
+    var v T
+
+    func __init__(_v T) {
+        v = _v
+    }
+
+    func peek() int {
+        return v.area()
+    }
+
+    func store(_x T) int {
+        v = _x
+        return v.area()
+    }
+}
+
+func main() {
+    print(wrap(Rect()))
+
+    let d = Doubler[Circle](Circle())
+    print(d.peek())
+    print(d.store(Circle()))
+
+    let d2 = Doubler(Circle())
+    print(d2.peek())
+}

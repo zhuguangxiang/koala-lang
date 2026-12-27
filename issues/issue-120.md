@@ -150,7 +150,7 @@ hash(1, 2)
 
 - [#119](issue-119.md)（§32）：tuple 字面量与期望类型，第 9–11 项即本节的 tuple 侧 bug；第 4 项（泛型 tuple 不变）与 §32 第 2/3 项同源。
 - [#113](issue-113.md)（§49）：`__add__` 等运算符的副作用语义。
-- §34（泛型 bound 实参未转接口，fixed 2026-11-07）与本节第 6/7/8 项同属「trait 值未 `make_intf`」这条链路。
+- §34（泛型 bound 实参未转接口，fixed 2026-11-07）与本节第 6/7/8 项同属「trait 值未 `make_intf`」这条链路。回归测试 `test/test-run/test_intf_generic_bounds.kl` 已于 2026-12-27 启用并通过：自由函数 `wrap(Rect())`、构造 `Doubler[Circle](Circle())`、`store()` 与推断 `Doubler(Circle())` 均在调用前 `make_intf`。擦除路径 / 容器实参变体仍开（[#96](issue-96.md) 第 1 项、[#87](issue-87.md) 第 1 项）。
 
 </details>
 </details>
