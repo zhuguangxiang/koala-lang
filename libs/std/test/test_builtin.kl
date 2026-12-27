@@ -1,0 +1,212 @@
+// Unit tests for the builtin functions declared in `libs/std/builtin/__builtin__.kl`:
+//   - abs: generic shell routed to abs_int64 / abs_float64
+//   - min / max: @specialized(int, uint, float), erased generic call for other Comparable types
+//   - pow: generic shell routed to pow_int64_int64 / pow_float64_int64 / pow_float64_float64
+//   - round / floor / ceil: native float functions, return float
+//   - divmod: generic shell + int64 / float64 specializations
+
+import "std/ut"
+
+// -----------------------------------------------------------------------------
+// abs: int64 / float64 specializations
+// -----------------------------------------------------------------------------
+
+@test
+func test_abs_int() {
+    ut.assert_int_eq(abs(-5), 5)
+    ut.assert_int_eq(abs(5), 5)
+    ut.assert_int_eq(abs(0), 0)
+    ut.assert_int_eq(abs(-9223372036854775807), 9223372036854775807)
+    ut.assert(typeof(abs(-5)) == int)
+}
+
+@test
+func test_abs_float() {
+    ut.assert_float_eq(abs(-3.5), 3.5)
+    ut.assert_float_eq(abs(3.5), 3.5)
+    ut.assert_float_eq(abs(0.0), 0.0)
+    ut.assert_float_eq(abs(-0.25), 0.25)
+    ut.assert(typeof(abs(-3.5)) == float)
+}
+
+// -----------------------------------------------------------------------------
+// min / max: specialized for int / uint / float
+// -----------------------------------------------------------------------------
+
+@test
+func test_min_max_int() {
+    ut.assert_int_eq(min(3, 7), 3)
+    ut.assert_int_eq(max(3, 7), 7)
+    ut.assert_int_eq(min(-3, 7), -3)
+    ut.assert_int_eq(max(-3, 7), 7)
+    ut.assert_int_eq(min(5, 5), 5)
+    ut.assert_int_eq(max(5, 5), 5)
+    ut.assert(typeof(min(3, 7)) == int)
+    ut.assert(typeof(max(3, 7)) == int)
+}
+
+@test
+func test_min_max_uint() {
+    ut.assert_uint_eq(min(uint(3), uint(7)), uint(3))
+    ut.assert_uint_eq(max(uint(3), uint(7)), uint(7))
+    ut.assert_uint_eq(min(uint(0), uint(18446744073709551615)), uint(0))
+    ut.assert_uint_eq(max(uint(0), uint(18446744073709551615)), uint(18446744073709551615))
+    ut.assert(typeof(max(uint(3), uint(7))) == uint)
+}
+
+@test
+func test_min_max_float() {
+    ut.assert_float_eq(min(1.5, 2.5), 1.5)
+    ut.assert_float_eq(max(1.5, 2.5), 2.5)
+    ut.assert_float_eq(min(-1.5, 2.5), -1.5)
+    ut.assert_float_eq(max(-1.5, -0.5), -0.5)
+    ut.assert_float_eq(min(-2.5, -2.5), -2.5)
+    ut.assert(typeof(max(1.5, 2.5)) == float)
+}
+
+// -----------------------------------------------------------------------------
+// min / max with narrow types: no specialization, so the call is the erased
+// generic one. A variable argument is then an intf value wrapping the primitive;
+// the VM int / float ops must read its payload directly, see the 'is_int_uint' /
+// 'is_float_value' asserts in 'vm_ops.h'.
+// -----------------------------------------------------------------------------
+
+@test
+func test_min_max_narrow_int() {
+    let a int8 = 1
+    let b int8 = 2
+    ut.assert(max(a, b) == int8(2))
+    ut.assert(min(a, b) == int8(1))
+    ut.assert(typeof(max(a, b)) == int8)
+    ut.assert(typeof(min(a, b)) == int8)
+    ut.assert(max(a, b) > a)
+    ut.assert(min(a, b) < b)
+
+    let ua uint8 = uint8(200)
+    let ub uint8 = uint8(100)
+    ut.assert(max(ua, ub) == uint8(200))
+    ut.assert(min(ua, ub) == uint8(100))
+    ut.assert(typeof(max(ua, ub)) == uint8)
+
+    let ia int16 = -5
+    let ib int16 = -9
+    ut.assert(max(ia, ib) == int16(-5))
+    ut.assert(min(ia, ib) == int16(-9))
+}
+
+@test
+func test_min_max_narrow_float() {
+    let fa float16 = float16(1.5)
+    let fb float16 = float16(2.5)
+    ut.assert(max(fa, fb) == float16(2.5))
+    ut.assert(min(fa, fb) == float16(1.5))
+    ut.assert(typeof(max(fa, fb)) == float16)
+    ut.assert(typeof(min(fa, fb)) == float16)
+    ut.assert(max(fa, fb) > fa)
+    ut.assert(min(fa, fb) < fb)
+
+    let ga float32 = float32(2.5)
+    let gb float32 = float32(1.5)
+    ut.assert(max(ga, gb) == float32(2.5))
+    ut.assert(min(ga, gb) == float32(1.5))
+}
+
+// -----------------------------------------------------------------------------
+// pow: int64^int64, float64^int64, float64^float64
+// -----------------------------------------------------------------------------
+
+@test
+func test_pow_int() {
+    ut.assert_int_eq(pow(2, 10), 1024)
+    ut.assert_int_eq(pow(3, 0), 1)
+    ut.assert_int_eq(pow(1, 100), 1)
+    ut.assert_int_eq(pow(-2, 3), -8)
+    ut.assert_int_eq(pow(-2, 4), 16)
+    ut.assert_int_eq(pow(0, 5), 0)
+    ut.assert(typeof(pow(2, 10)) == int)
+}
+
+@test
+func test_pow_float() {
+    ut.assert_float_eq(pow(2.0, 10), 1024.0)
+    ut.assert_float_eq(pow(2.0, 0), 1.0)
+    ut.assert_float_eq(pow(0.5, 2), 0.25)
+    ut.assert_float_eq(pow(-2.0, 3), -8.0)
+    ut.assert_float_eq(pow(2.0, 10.0), 1024.0)
+    ut.assert_float_eq(pow(2.0, 0.0), 1.0)
+    ut.assert_float_close(pow(9.0, 0.5), 3.0, 1e-9)
+    ut.assert(typeof(pow(2.0, 10)) == float)
+}
+
+// -----------------------------------------------------------------------------
+// round / floor / ceil: native float functions
+// -----------------------------------------------------------------------------
+
+@test
+func test_round() {
+    ut.assert_float_eq(round(3.7), 4.0)
+    ut.assert_float_eq(round(3.2), 3.0)
+    ut.assert_float_eq(round(3.5), 4.0)
+    ut.assert_float_eq(round(0.5), 1.0)
+    ut.assert_float_eq(round(-3.5), -4.0)
+    ut.assert_float_eq(round(-0.4), 0.0)
+    ut.assert(typeof(round(3.7)) == float)
+}
+
+@test
+func test_floor() {
+    ut.assert_float_eq(floor(3.7), 3.0)
+    ut.assert_float_eq(floor(3.0), 3.0)
+    ut.assert_float_eq(floor(-3.2), -4.0)
+    ut.assert_float_eq(floor(-0.5), -1.0)
+    ut.assert_float_eq(floor(0.0), 0.0)
+    ut.assert(typeof(floor(3.7)) == float)
+}
+
+@test
+func test_ceil() {
+    ut.assert_float_eq(ceil(3.2), 4.0)
+    ut.assert_float_eq(ceil(3.0), 3.0)
+    ut.assert_float_eq(ceil(0.1), 1.0)
+    ut.assert_float_eq(ceil(-3.7), -3.0)
+    ut.assert_float_eq(ceil(-0.1), 0.0)
+    ut.assert(typeof(ceil(3.2)) == float)
+}
+
+// -----------------------------------------------------------------------------
+// divmod: int64 truncating division, float64 Python style floor division
+// -----------------------------------------------------------------------------
+
+@test
+func test_divmod_int() {
+    let r1 = divmod(7, 3)
+    ut.assert_int_eq(r1[0], 2)
+    ut.assert_int_eq(r1[1], 1)
+
+    let r2 = divmod(9, 3)
+    ut.assert_int_eq(r2[0], 3)
+    ut.assert_int_eq(r2[1], 0)
+
+    let r3 = divmod(-7, 3)
+    ut.assert_int_eq(r3[0], -2)
+    ut.assert_int_eq(r3[1], -1)
+
+    let r4 = divmod(0, 5)
+    ut.assert_int_eq(r4[0], 0)
+    ut.assert_int_eq(r4[1], 0)
+}
+
+@test
+func test_divmod_float() {
+    let r1 = divmod(7.5, 2.0)
+    ut.assert_float_eq(r1[0], 3.0)
+    ut.assert_float_eq(r1[1], 1.5)
+
+    let r2 = divmod(-7.5, 2.5)
+    ut.assert_float_eq(r2[0], -3.0)
+    ut.assert_float_eq(r2[1], 0.0)
+
+    let r3 = divmod(10.0, 3.0)
+    ut.assert_float_eq(r3[0], 3.0)
+    ut.assert_float_close(r3[1], 1.0, 1e-9)
+}

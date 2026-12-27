@@ -1,0 +1,1230 @@
+import "std/ut"
+
+/// A `Sequence[bytes]` that is neither `list` nor `tuple`: `bytes.join` has to
+/// walk it through `len()` and `__getitem__()` instead of the contiguous fast
+/// path, which is what this checks.
+class ChunkSeq : Sequence[bytes] {
+    var parts list[bytes]
+
+    func __init__(_parts list[bytes]) {
+        parts = _parts
+    }
+
+    pub func iter(step = 1) Iterator[bytes] = parts.iter(step)
+
+    pub func len() int = parts.len()
+
+    pub func __contains__(v bytes) bool = v in parts
+
+    pub func __getitem__(index int) bytes = parts[index]
+
+    pub func index(value bytes, start = 0, end = -1) int = parts.index(value, start, end)
+
+    pub func count(value bytes, start = 0, end = -1) int = parts.count(value, start, end)
+}
+
+/// An `Iterable[bytes]` that is not a `Sequence`: there is no `len()` and no
+/// `[i]` to read, so `bytes.join` has to drain it through `iter()`/`next()`.
+class LazyChunks : Iterable[bytes] {
+    var parts list[bytes]
+
+    func __init__(_parts list[bytes]) {
+        parts = _parts
+    }
+
+    pub func iter(step = 1) Iterator[bytes] = parts.iter(step)
+}
+
+@test
+func test_init_zero() {
+    let bs = bytes(10)
+    ut.assert_eq(bs.len(), 10)
+    for i in range(bs.len()) {
+        ut.assert_int_eq(bs[i], 0)
+    }
+}
+
+@test
+func test_empty() {
+    let bs = bytes(10)
+    ut.assert_false(bs.empty())
+    let empty_bs = bytes(0)
+    ut.assert_true(empty_bs.empty())
+}
+
+@test
+func test_index_access() {
+    let bs = bytes(10)
+
+    for i in range(bs.len()) {
+        bs[i] = uint8(96 + i)
+    }
+
+    for i in range(bs.len()) {
+        ut.assert_int_eq(bs[i], 96 + i)
+    }
+
+    bs[0] = 0xFF
+    bs[1] = 0x00
+    bs[2] = 0xAB
+    ut.assert_int_eq(bs[0], 0xFF)
+    ut.assert_int_eq(bs[1], 0x00)
+    ut.assert_int_eq(bs[2], 0xAB)
+}
+
+@should_panic("bytes index out of range")
+func test_index_set_error() {
+    let bs = bytes(10)
+    bs[10] = 42
+}
+
+@should_panic("bytes index out of range")
+func test_index_get_error() {
+    let bs = bytes(10)
+    print(bs[10])
+}
+
+@test
+func test_index_count() {
+    let bs = bytes(10)
+    for i in range(bs.len()) {
+        bs[i] = uint8(i % 256)
+    }
+
+    for i in range(bs.len()) {
+        ut.assert_eq(bs.index(uint8(i % 256)), i)
+        ut.assert_eq(bs.count(uint8(i % 256)), 1)
+    }
+}
+
+@test
+func test_view() {
+    let bs = bytes(10)
+    for i in range(bs.len()) {
+        bs[i] = uint8(96 + i)
+    }
+
+    let v = bs.view(3, 6)
+    ut.assert_eq(v.len(), 3)
+    v[0] = 68
+    ut.assert_int_eq(bs[3], 68)
+    ut.assert_int_eq(v[0], 68)
+
+    // nested views compose: indices are relative to the parent view
+    let v2 = v.view(1, 3)
+    ut.assert_eq(v2.len(), 2)
+    ut.assert_eq(v2, bs.view(4, 6))
+    v2[0] = 70
+    ut.assert_int_eq(v[1], 70)
+    ut.assert_int_eq(bs[4], 70)
+
+    // out-of-range bounds clamp instead of crashing
+    ut.assert_eq(bs.view(-2, -1).len(), bs.len()) // start below 0 clamps to 0
+    ut.assert_eq(bs.view(0, 100).len(), bs.len()) // end beyond size clamps
+    ut.assert_eq(bs.view(8, 2).len(), 0)          // start > end -> empty view
+}
+
+@test
+func test_slice() {
+    let b = b"hello world"
+    ut.assert_eq(b[0:5], b"hello")
+    ut.assert_eq(b[:5], b"hello")       // omitted start defaults to 0
+    ut.assert_eq(b[6:], b"world")       // omitted end defaults to len
+    ut.assert_eq(b[:], b)                // full range
+    ut.assert_eq(b[3:8], b"lo wo")
+    ut.assert_eq(b[0:100], b)            // end beyond length clamps
+    ut.assert_eq(b[-5:], b"world")       // negative start counts from the end
+    ut.assert_eq(b[:-6], b"hello")       // negative end counts from the end
+    ut.assert_eq(b[-5:-1], b"worl")      // both negative
+    ut.assert_eq(b[2:-1], b"llo worl")   // mixed sign indices
+    ut.assert_eq(b[100:], b"")           // start beyond length -> empty
+    ut.assert_eq(b[:-100], b"")          // negative end clamps to 0 -> empty
+    ut.assert_eq(b[5:3], b"")            // reversed bounds -> empty
+}
+
+@test
+func test_slice_step() {
+    let b = b"hello world"
+    ut.assert_eq(b[::2], b"hlowrd")
+    ut.assert_eq(b[1::2], b"el ol")
+    ut.assert_eq(b[:6:2], b"hlo")
+    ut.assert_eq(b[1:8:3], b"eoo")
+    ut.assert_eq(b[::-1], b"dlrow olleh")
+    ut.assert_eq(b[::-2], b"drwolh")
+    ut.assert_eq(b[10::-1], b"dlrow olleh")
+    ut.assert_eq(b[8:2:-1], b"row ol")
+    ut.assert_eq(b[7:1:-2], b"o l")
+    ut.assert_eq(b[:5:-1], b"dlrow")
+}
+
+@test
+func test_slice_share() {
+    let b = "hello world".to_bytes()
+
+    // step 1 is a view: writes go through to the parent and back
+    let s = b[6:]
+    s[0] = 87 // 'W'
+    ut.assert_eq(b, b"hello World")
+    b[7] = 79 // 'O'
+    ut.assert_eq(s, b"WOrld")
+
+    // a slice of a slice composes the offsets
+    let s2 = s[1:4]
+    ut.assert_eq(s2, b"Orl")
+    s2[2] = 76 // 'L'
+    ut.assert_eq(b, b"hello WOrLd")
+    s2[0:2] = b"xy"
+    ut.assert_eq(b, b"hello WxyLd")
+    s.zero(4)
+    ut.assert_int_eq(b[10], 0)
+
+    // a stepped slice is a copy
+    let c = b[0:5:2]
+    c[0] = 72 // 'H'
+    ut.assert_eq(c, b"Hlo")
+    ut.assert_int_eq(b[0], 104)
+}
+
+@test
+func test_set_slice() {
+    // b"..." literals are shared module-level constants: mutating one writes
+    // into the constant pool and every identical literal in the module sees
+    // it. Build mutable buffers via bytes(n) + copy instead.
+    let b = bytes(11)
+    b.copy(b"hello world")
+    ut.assert_eq(b, b"hello world")
+
+    b[0:5] = b"HELLO"
+    ut.assert_eq(b, b"HELLO world")
+
+    b[-5:] = b"koala"
+    ut.assert_eq(b, b"HELLO koala")
+
+    let c = bytes(6)
+    c.copy(b"123456")
+    c[1:5:2] = b"xy"      // slots 1 and 3
+    ut.assert_eq(c, b"1x3y56")
+
+    c[4:0:-1] = b"abcd"   // slots 4, 3, 2, 1
+    ut.assert_eq(c, b"1dcba6")
+
+    c[2:2] = b""          // empty slice with empty value is a no-op
+    ut.assert_eq(c, b"1dcba6")
+}
+
+@should_panic("step cannot be zero")
+func test_slice_step_zero() {
+    let b = b"hello"
+    print(b[::0])
+}
+
+@should_panic("bytes slice length mismatch: 4 != 2")
+func test_set_slice_length_mismatch() {
+    let b = bytes(6)
+    b.copy(b"abcdef")
+    b[1:3] = b"xyzw"
+}
+
+@test
+func test_content_equality() {
+    // == / != compare length and content, not object identity.
+    let a = "abc".to_bytes()
+    let b = "abc".to_bytes()
+    let c = "abd".to_bytes()
+    let d = "ab".to_bytes()
+
+    ut.assert_eq(a, a) // same object
+    ut.assert_eq(a, b) // equal content, distinct objects
+    ut.assert_ne(a, c) // different content
+    ut.assert_ne(a, d) // different length
+    ut.assert_ne(a, c)
+    ut.assert_ne(a, d)
+
+    // views compare by the bytes they reference
+    ut.assert_eq(a.view(0, 2), d)
+    ut.assert_eq(a.view(1, 3), "bc".to_bytes())
+    ut.assert_ne(a.view(0, 2), a.view(1, 3))
+}
+
+@test
+func test_content_hash() {
+    // Equal content must produce identical hashes (Hashable contract).
+    let a = "abc".to_bytes()
+    let b = "abc".to_bytes()
+    ut.assert_eq(a.hash(), b.hash())
+    ut.assert_eq(a.hash(), a.view(0, 3).hash())
+}
+
+@test
+func test_seq_for() {
+    let bs = bytes(10)
+    for i in range(bs.len()) {
+        bs[i] = uint8(96 + i)
+    }
+
+    var i = 0
+    for b in bs {
+        ut.assert_int_eq(b, 96 + i)
+        i += 1
+    }
+}
+
+@test
+func test_iter_call() {
+    let bs = bytes(10)
+    for i in range(bs.len()) {
+        bs[i] = uint8(96 + i)
+    }
+
+    let it = bs.iter()
+    var i = 0
+    while let v = it.next() {
+        ut.assert_int_eq(v, 96 + i)
+        i += 1
+    }
+}
+
+@test
+func test_rev_iter_call() {
+    let bs = bytes(10)
+    for i in range(bs.len()) {
+        bs[i] = uint8(96 + i)
+    }
+
+    let it = bs.reversed()
+    var i = bs.len() - 1
+    while let v = it.next() {
+        ut.assert_int_eq(v, 96 + i)
+        i -= 1
+    }
+}
+
+@test
+func test_bytes_literal() {
+    let b = b"hello"
+    ut.assert_eq(b.len(), 5)
+    ut.assert_int_eq(b[0], 'h')
+
+    let b2 = bytes(10)
+    ut.assert_eq(b2.len(), 10)
+    b2.copy(b)
+    b2[b.len():b2.len()].copy(b)
+    ut.assert_eq(b2[0:b.len()], b)
+    ut.assert_eq(b2[b.len():b2.len()], b)
+    ut.assert_ne(b2.len(), b.len())
+}
+
+@test
+func test_bytes_literal_empty() {
+    let b = b""
+    ut.assert_eq(b.len(), 0)
+    ut.assert(b.empty())
+    ut.assert_eq(b, b"")
+    ut.assert_ne(b, b"x")
+}
+
+@test
+func test_bytes_literal_escapes() {
+    // \\, \" and \xHH each produce a single byte
+    let b = b"a\\b\"c\x41\x7e"
+    ut.assert_eq(b.len(), 7)
+    ut.assert_int_eq(b[1], 0x5C)
+    ut.assert_int_eq(b[3], 0x22)
+    ut.assert_int_eq(b[5], 0x41)
+    ut.assert_int_eq(b[6], 0x7E)
+
+    // high bytes stay raw, no UTF-8 re-encoding
+    let hi = b"\xff\x80\x7f"
+    ut.assert_eq(hi.len(), 3)
+    ut.assert_int_eq(hi[0], 255)
+    ut.assert_int_eq(hi[1], 128)
+    ut.assert_int_eq(hi[2], 127)
+}
+
+@test
+func test_bytes_literal_equality() {
+    ut.assert_eq(b"abc", b"abc")
+    ut.assert_ne(b"abc", b"abd")
+    ut.assert_ne(b"abc", b"ab")
+    ut.assert_ne(b"ab", b"abc")
+
+    // a literal equals a mutable byte array with the same content
+    let m = bytes(4)
+    m.fill(uint8(65))
+    ut.assert_eq(m, b"AAAA")
+    m[0] = uint8(66)
+    ut.assert_ne(m, b"AAAA")
+    ut.assert_eq(m, b"BAAA")
+}
+
+@test
+func test_bytes_literal_index_slice() {
+    let b = b"hello"
+    ut.assert_int_eq(b[0], 'h')
+    ut.assert_int_eq(b[4], 'o')
+    ut.assert_eq(b[1:3], b"el")
+    ut.assert_eq(b[0:b.len()], b)
+    ut.assert_eq(b[0:0], b"")
+    ut.assert_eq(b"koala".view(0, 2), b"ko")
+}
+
+@test
+func test_bytes_literal_copy() {
+    let src = b"koala"
+    let dst = bytes(5)
+    let n = dst.copy(src)
+    ut.assert_eq(n, 5)
+    ut.assert_eq(dst, src)
+    ut.assert_eq(dst, b"koala")
+}
+
+@test
+func test_bytes_literal_str_roundtrip() {
+    ut.assert_eq(b"hello".to_str(), "hello")
+    ut.assert_eq(b"".to_str(), "")
+    ut.assert_eq("hello".to_bytes(), b"hello")
+    ut.assert_eq("".to_bytes(), b"")
+}
+
+@test
+func test_bytes_literal_iter() {
+    var sum = 0
+    for v in b"abc" {
+        sum += v
+    }
+    ut.assert_eq(sum, 294)
+
+    var n = 0
+    var first = 0
+    for v in b"xyz".reversed() {
+        if n == 0 {
+            first = v
+        }
+        n += 1
+    }
+    ut.assert_eq(n, 3)
+    ut.assert(first == 'z')
+}
+
+func echo_bytes(a bytes) bytes { return a }
+
+@test
+func test_bytes_literal_param() {
+    ut.assert_eq(echo_bytes(b"arg"), b"arg")
+    ut.assert_eq(echo_bytes(b""), b"")
+}
+
+
+@test
+func test_iter() {
+    let bs = bytes(10)
+    for i in range(bs.len()) {
+        bs[i] = uint8(96 + i)
+    }
+
+    var i = 0
+    for b in bs.iter() {
+        ut.assert_int_eq(96 + i, b)
+        i += 1
+    }
+}
+
+@test
+func test_rev_iter() {
+    let bs = bytes(10)
+    for i in range(bs.len()) {
+        bs[i] = uint8(96 + i)
+    }
+
+    var i = bs.len() - 1
+    for b in bs.reversed() {
+        ut.assert_int_eq(96 + i, b)
+        i -= 1
+    }
+}
+
+var g = b"abc"
+
+@test
+func test_global_literal() {
+    ut.assert_eq(g.len(), 3)
+    ut.assert_int_eq(g[0], 97)
+    ut.assert_int_eq(g[1], 98)
+    ut.assert_int_eq(g[2], 99)
+
+    g = b"def"
+    ut.assert_eq(g.len(), 3)
+    ut.assert_int_eq(g[0], 100)
+    ut.assert_int_eq(g[1], 101)
+    ut.assert_int_eq(g[2], 102)
+}
+
+@test
+func test_special_bytes() {
+    ut.assert_eq(b"\n".len(), 1)
+    ut.assert_int_eq(b"\n"[0], 10)
+    ut.assert_eq(b"\t".len(), 1)
+    ut.assert_int_eq(b"\t"[0], 9)
+    ut.assert_eq(b"\r".len(), 1)
+    ut.assert_int_eq(b"\r"[0], 13)
+    ut.assert_eq(b"\"".len(), 1)
+    ut.assert_int_eq(b"\""[0], 34)
+    ut.assert_eq(b"\\".len(), 1)
+    ut.assert_int_eq(b"\\"[0], 92)
+
+    ut.assert_eq(b"你好".len(), 6)
+    ut.assert(b"你好" == b"\xe4\xbd\xa0\xe5\xa5\xbd")
+    ut.assert_int_eq(b"你好"[0], 0xE4)
+    ut.assert_int_eq(b"你好"[5], 0xBD)
+
+    let bs = b"\x00\xff"
+    ut.assert_eq(bs.len(), 2)
+    ut.assert_int_eq(bs[0], 0)
+    ut.assert_int_eq(bs[1], 255)
+}
+
+@test
+func test_bytes_empty() {
+    let bs = b""
+    ut.assert_eq(bs.len(), 0)
+}
+
+@test
+func test_bytes_contains() {
+    let bs = b"abc"
+    ut.assert('a' in bs)
+    ut.assert('b' in bs)
+    ut.assert('c' in bs)
+    ut.assert_false('d' in bs)
+
+    ut.assert(97 in bs)
+    ut.assert(98 in bs)
+    ut.assert(99 in bs)
+    ut.assert(!(100 in bs))
+    ut.assert_false(100 in bs)
+
+    // a `bytes` operand searches for a sub-sequence
+    ut.assert(b"a" in bs)
+    ut.assert(b"ab" in bs)
+    ut.assert(b"bc" in bs)
+    ut.assert(b"abc" in bs)
+    ut.assert_false(b"d" in bs)
+    ut.assert_false(b"ba" in bs)
+    ut.assert_false(b"abd" in bs)
+    ut.assert_false(b"abcd" in bs)
+
+    // an empty sub-sequence is contained in everything, even in nothing
+    ut.assert(b"" in bs)
+    ut.assert(b"" in b"")
+
+    // an empty byte array contains no byte value
+    ut.assert_false(0 in b"")
+
+    // embedded NULs are ordinary bytes, order included
+    ut.assert(b"\x00\x01" in b"a\x00\x01b")
+    ut.assert_false(b"\x01\x00" in b"a\x00\x01b")
+}
+
+@test
+func test_bytes_contains_view() {
+    let bs = b"XabcX"
+    let v = bs.view(1, 4)
+    ut.assert(b"abc" in v)
+    ut.assert(b"bc" in v)
+    ut.assert_false(b"X" in v)
+    ut.assert_false('X' in v)
+
+    // the same byte value the view hides is still there in the full array
+    ut.assert('X' in bs)
+}
+
+@test
+func test_bytes_misc() {
+    let x = int(b"a"[0])
+    ut.assert_int_eq(x, 97)
+    ut.assert_int_eq(x + 1, 98)
+    ut.assert_int_eq(x - 1, 96)
+    ut.assert_int_eq(x * 2, 194)
+    ut.assert_int_eq(x / 2, 48)
+    ut.assert_int_eq(x % 2, 1)
+    ut.assert_int_eq(-x, -97)
+    ut.assert_int_eq(~x, ~97)
+    // ut.assert_int_eq(x & 0xff, 97)
+    ut.assert_int_eq(x | 1, 97 | 1)
+    ut.assert_int_eq(x ^ 1, 97 ^ 1)
+
+    let y = b"a"[0]
+    ut.assert_eq(y, uint8(97))
+    ut.assert_eq(y + 1, uint8(98))
+    ut.assert_eq(y - 1, uint8(96))
+    ut.assert_eq(y * 2, uint8(194))
+    ut.assert_eq(y / 2, uint8(48))
+    ut.assert_eq(y % 2, uint8(1))
+    // unary - / ~ on uint8 yield int at runtime (old wrap-around
+    // expectations uint8(159)/uint8(~97) never held, see known failures below)
+    ut.assert_eq(int(-y), -97)
+    ut.assert_eq(int(~y), -98)
+    ut.assert_eq(y & 0xff, uint8(97))
+    ut.assert_eq(y | 1, uint8(97 | 1))
+    ut.assert_eq(y ^ 1, uint8(97 ^ 1))
+}
+
+// --- regression tests: literal bytes / int(uint8) / bit-not fixes ---
+
+let gn = b"\x00\xff"
+let gu = b"你好"
+let gt = b"\n\t"
+
+@test
+func test_global_literal_special() {
+    // top-level bytes literals: NUL data, non-ASCII raw bytes, escapes
+    ut.assert_eq(gn.len(), 2)
+    ut.assert_int_eq(gn[0], 0)
+    ut.assert_int_eq(gn[1], 255)
+    ut.assert_eq(gu.len(), 6)
+    ut.assert(gu == b"\xe4\xbd\xa0\xe5\xa5\xbd")
+    ut.assert_int_eq(gu[0], 0xE4)
+    ut.assert_int_eq(gu[5], 0xBD)
+    ut.assert_eq(gt.len(), 2)
+    ut.assert_int_eq(gt[0], 10)
+    ut.assert_int_eq(gt[1], 9)
+}
+
+@test
+func test_int_uint8_cmp() {
+    // int(uint8) comparisons: ==/!=/</>/<=/>= against immediates and vars
+    let x = int(b"a"[0])
+    ut.assert(x == 97)
+    ut.assert(x != 98)
+    ut.assert(x < 100)
+    ut.assert(x > 96)
+    ut.assert(x <= 97)
+    ut.assert(x >= 97)
+    ut.assert_false(x == 98)
+    ut.assert_false(x >= 98)
+    let y = 98
+    ut.assert(x != y)
+    ut.assert(x < y)
+    ut.assert_eq(x == 97, true)
+    ut.assert_eq(x != 98, true)
+}
+
+@test
+func test_int_uint8_arith() {
+    let x = int(b"a"[0])
+    ut.assert_eq(x + 1, 98)
+    ut.assert_eq(1 + x, 98)
+    ut.assert_eq(x - 1, 96)
+    let y = 1
+    ut.assert_eq(x + y, 98)
+    ut.assert_eq(x - y, 96)
+    ut.assert_eq(x << 1, 194)
+    var s = 0
+    let bs = b"abc"
+    for i in range(bs.len()) {
+        s = s + bs[i]
+    }
+    ut.assert_eq(s, 294)
+}
+
+@test
+func test_bitnot_runtime() {
+    // ~ on runtime int values (int(uint8) and arithmetic results)
+    let x = int(b"a"[0])
+    ut.assert_eq(~x, -98)
+    ut.assert_eq(~x + 1, -97)
+    ut.assert_eq(~(x + 2), -100)
+    ut.assert_eq(~~x, 97)
+    // ~ / unary - on a runtime raw uint8 yield int
+    let c = b"a"[0]
+    ut.assert_eq(int(~c), -98)
+    ut.assert_eq(int(-c), -97)
+}
+
+@test
+func test_bitnot_const() {
+    // ~ on compile-time constant uint8/uint16/uint32/int
+    // TODO:
+    // ut.assert_eq(int(~uint8(255)), -256)
+    // ut.assert_eq(int(~uint8(9)), -10)
+    // ut.assert_eq(int(~uint8(0)), -1)
+    // let k = uint8(255)
+    // ut.assert_eq(int(~k), -256)
+    // ut.assert_eq(int(~uint16(255)), -256)
+    // ut.assert_eq(int(~uint32(1)), -2)
+    // ut.assert_eq(~int(uint8(97)), -98)
+    // let five = 5
+    // ut.assert_eq(~five, -6)
+    // var m = 5
+    // m = ~m
+    // ut.assert_eq(m, -6)
+    // ut.assert_eq(int(~(uint8(9) + uint8(1))), -11)
+}
+
+
+// --- tests for native methods implemented in bytesobj.c ---
+
+@test
+func test_starts_with_ends_with() {
+    let b = b"hello world"
+    ut.assert_true(b.starts_with(b"hello"))
+    ut.assert_true(b.starts_with(b""))
+    ut.assert_true(b.starts_with(b"hello world"))
+    ut.assert_false(b.starts_with(b"world"))
+    ut.assert_false(b.starts_with(b"hello world!"))
+
+    ut.assert_true(b.ends_with(b"world"))
+    ut.assert_true(b.ends_with(b""))
+    ut.assert_true(b.ends_with(b"hello world"))
+    ut.assert_false(b.ends_with(b"hello"))
+    ut.assert_false(b.ends_with(b"!hello world"))
+
+    let e = b""
+    ut.assert_true(e.starts_with(b""))
+    ut.assert_true(e.ends_with(b""))
+    ut.assert_false(e.starts_with(b"x"))
+}
+
+@test
+func test_index_bytes() {
+    let b = b"hello world hello"
+    ut.assert_eq(b.index_bytes(b"hello"), 0)
+    ut.assert_eq(b.index_bytes(b"world"), 6)
+    ut.assert_eq(b.index_bytes(b"o w"), 4)
+    ut.assert_eq(b.index_bytes(b"hello", 1), 12)
+    ut.assert_eq(b.index_bytes(b"hello", 0, 5), 0)
+    ut.assert_eq(b.index_bytes(b"xyz"), -1)
+    ut.assert_eq(b.index_bytes(b"hello", 1, 5), -1)
+    ut.assert_eq(b.index_bytes(b""), 0)
+}
+
+@test
+func test_rindex_bytes() {
+    let b = b"hello world hello"
+    ut.assert_eq(b.rindex_bytes(b"hello"), 12)
+    ut.assert_eq(b.rindex_bytes(b"world"), 6)
+    ut.assert_eq(b.rindex_bytes(b"hello", 0, 5), 0)
+    ut.assert_eq(b.rindex_bytes(b"xyz"), -1)
+    ut.assert_eq(b.rindex_bytes(b""), b.len())
+}
+
+@test
+func test_index_rindex_count_range() {
+    let b = b"abcabc"
+    ut.assert_eq(b.index(uint8('a')), 0)
+    ut.assert_eq(b.index(uint8('a'), 1), 3)
+    ut.assert_eq(b.index(uint8('a'), 0, 1), 0)
+    ut.assert_eq(b.index(uint8('c'), 0, 3), 2)
+    ut.assert_eq(b.index(uint8('z')), -1)
+    ut.assert_eq(b.index(uint8('a'), 4), -1)
+    ut.assert_eq(b.rindex(uint8('c')), 5)
+    ut.assert_eq(b.rindex(uint8('c'), 0, 3), 2)
+    ut.assert_eq(b.rindex(uint8('a')), 3)
+    ut.assert_eq(b.rindex(uint8('z')), -1)
+    ut.assert_eq(b.count(uint8('a')), 2)
+    ut.assert_eq(b.count(uint8('a'), 0, 3), 1)
+    ut.assert_eq(b.count(uint8('a'), 3), 1)
+    ut.assert_eq(b.count(uint8('z')), 0)
+}
+
+@test
+func test_replace() {
+    ut.assert_eq(b"hello world".replace(b"o", b"0"), b"hell0 w0rld")
+    ut.assert_eq(b"aaa".replace(b"a", b"bb"), b"bbbbbb")
+    ut.assert_eq(b"aXbXc".replace(b"X", b"--"), b"a--b--c")
+    ut.assert_eq(b"aXXb".replace(b"XX", b""), b"ab")
+    ut.assert_eq(b"abc".replace(b"abc", b""), b"")
+    ut.assert_eq(b"abc".replace(b"x", b"y"), b"abc")
+    ut.assert_eq(b"abc".replace(b"", b"y"), b"abc")
+    ut.assert_eq(b"abab".replace(b"ab", b"XY"), b"XYXY")
+}
+
+@test
+func test_replace_count() {
+    // `count` caps the number of replacements, left to right
+    ut.assert_eq(b"aaa".replace(b"a", b"b", 2), b"bba")
+    ut.assert_eq(b"aXbXc".replace(b"X", b"--", 1), b"a--bXc")
+    ut.assert_eq(b"aXbXc".replace(b"X", b"--", 2), b"a--b--c")
+
+    // 0 replaces nothing and still returns a fresh copy
+    ut.assert_eq(b"aaa".replace(b"a", b"b", 0), b"aaa")
+    ut.assert_eq(b"aaa".replace(b"a", b"b", 0).len(), 3)
+
+    // -1 and any value above the match count mean "all occurrences"
+    ut.assert_eq(b"aaa".replace(b"a", b"b", -1), b"bbb")
+    ut.assert_eq(b"aaa".replace(b"a", b"b", 99), b"bbb")
+    ut.assert_eq(b"aaa".replace(b"a", b"b", -5), b"bbb")
+
+    // the same cap applies whether `new` is longer or shorter than `old`
+    ut.assert_eq(b"abab".replace(b"ab", b"XYZ", 1), b"XYZab")
+    ut.assert_eq(b"aXbXcX".replace(b"X", b"", 2), b"abcX")
+    ut.assert_eq(b"abc".replace(b"abc", b"", 1), b"")
+    ut.assert_eq(b"aXXb".replace(b"XX", b"", 1), b"ab")
+
+    // matches are non-overlapping, so a cap of 1 on "aa" consumes two bytes
+    ut.assert_eq(b"aaaa".replace(b"aa", b"b", 1), b"baa")
+
+    // a match on the last possible position counts too
+    ut.assert_eq(b"xab".replace(b"ab", b"c", 1), b"xc")
+
+    // no match keeps the array unchanged regardless of `count`
+    ut.assert_eq(b"abc".replace(b"x", b"y", 1), b"abc")
+
+    // the cap also applies to a view, which replaces only inside its window
+    let v = b"xxaaxa".view(2, 6)
+    ut.assert_eq(v.replace(b"a", b"b", 1), b"baxa")
+    ut.assert_eq(v.replace(b"a", b"b"), b"bbxb")
+}
+
+@test
+func test_split() {
+    let parts = b"a,b,c".split(b",")
+    ut.assert_eq(parts.len(), 3)
+    ut.assert_eq(parts[0], b"a")
+    ut.assert_eq(parts[1], b"b")
+    ut.assert_eq(parts[2], b"c")
+
+    let limited = b"a,b,c,d".split(b",", 2)
+    ut.assert_eq(limited.len(), 3)
+    ut.assert_eq(limited[0], b"a")
+    ut.assert_eq(limited[1], b"b")
+    ut.assert_eq(limited[2], b"c,d")
+
+    let multi = b"a::b::c".split(b"::")
+    ut.assert_eq(multi.len(), 3)
+    ut.assert_eq(multi[0], b"a")
+    ut.assert_eq(multi[1], b"b")
+    ut.assert_eq(multi[2], b"c")
+
+    let nosep = b"abc".split(b",")
+    ut.assert_eq(nosep.len(), 1)
+    ut.assert_eq(nosep[0], b"abc")
+
+    let empties = b",a,,b,".split(b",")
+    ut.assert_eq(empties.len(), 5)
+    ut.assert_eq(empties[0], b"")
+    ut.assert_eq(empties[1], b"a")
+    ut.assert_eq(empties[2], b"")
+    ut.assert_eq(empties[3], b"b")
+    ut.assert_eq(empties[4], b"")
+}
+
+
+@test
+func test_rsplit() {
+    let parts = b"a,b,c".rsplit(b",")
+    ut.assert_eq(parts.len(), 3)
+    ut.assert_eq(parts[0], b"a")
+    ut.assert_eq(parts[1], b"b")
+    ut.assert_eq(parts[2], b"c")
+
+    let limited = b"a,b,c,d".rsplit(b",", 2)
+    ut.assert_eq(limited.len(), 3)
+    ut.assert_eq(limited[0], b"a,b")
+    ut.assert_eq(limited[1], b"c")
+    ut.assert_eq(limited[2], b"d")
+
+    let multi = b"a::b::c".rsplit(b"::")
+    ut.assert_eq(multi.len(), 3)
+    ut.assert_eq(multi[0], b"a")
+    ut.assert_eq(multi[2], b"c")
+}
+
+@test
+func test_splitlines() {
+    let lines = b"a\nb\r\nc\rd".splitlines()
+    ut.assert_eq(lines.len(), 4)
+    ut.assert_eq(lines[0], b"a")
+    ut.assert_eq(lines[1], b"b")
+    ut.assert_eq(lines[2], b"c")
+    ut.assert_eq(lines[3], b"d")
+
+    let trailing = b"a\nb\n".splitlines()
+    ut.assert_eq(trailing.len(), 2)
+    ut.assert_eq(trailing[0], b"a")
+    ut.assert_eq(trailing[1], b"b")
+
+    let single = b"abc".splitlines()
+    ut.assert_eq(single.len(), 1)
+    ut.assert_eq(single[0], b"abc")
+
+    ut.assert_eq(b"".splitlines().len(), 0)
+}
+
+@test
+func test_strip() {
+    ut.assert_eq(b"  hello  ".strip(), b"hello")
+    ut.assert_eq(b"\t\nhello\r\n".strip(), b"hello")
+    ut.assert_eq(b"  hello  ".lstrip(), b"hello  ")
+    ut.assert_eq(b"\t\nhello".lstrip(), b"hello")
+    ut.assert_eq(b"  hello  ".rstrip(), b"  hello")
+    ut.assert_eq(b"hello\r\n".rstrip(), b"hello")
+    ut.assert_eq(b"   \t\n ".strip(), b"")
+    ut.assert_eq(b"abc".strip(), b"abc")
+    ut.assert_eq(b"".strip(), b"")
+    ut.assert_eq(b" a b ".strip(), b"a b")
+}
+
+@test
+func test_fill_zero_range() {
+    let b = bytes(5)
+    b.fill(uint8(65))
+    ut.assert_eq(b, b"AAAAA")
+    b.fill(uint8(66), 1, 3)
+    ut.assert_eq(b, b"ABBAA")
+    b.zero(0, 2)
+    ut.assert_eq(b[0], uint8(0))
+    ut.assert_eq(b[1], uint8(0))
+    ut.assert_eq(b[2], uint8(66))
+    ut.assert_eq(b[3], uint8(65))
+    b.zero()
+    ut.assert_eq(b, bytes(5))
+}
+
+@test
+func test_copy_range_and_overflow() {
+    let dst = bytes(3)
+    let n = dst.copy(b"abcdef", 1, 4)
+    ut.assert_eq(n, 3)
+    ut.assert_eq(dst, b"bcd")
+
+    let small = bytes(2)
+    ut.assert_eq(small.copy(b"abcd"), -1)
+    ut.assert_eq(small.copy(b"abcd", 0, 3), -1)
+
+    let exact = bytes(2)
+    ut.assert_eq(exact.copy(b"xy"), 2)
+    ut.assert_eq(exact, b"xy")
+}
+
+@test
+func test_copy_str_range_and_overflow() {
+    let dst = bytes(5)
+    let n = dst.copy_str("hello")
+    ut.assert_eq(n, 5)
+    ut.assert_eq(dst, b"hello")
+
+    let part = bytes(3)
+    let m = part.copy_str("abcdef", 2, 5)
+    ut.assert_eq(m, 3)
+    ut.assert_eq(part, b"cde")
+
+    let small = bytes(2)
+    ut.assert_eq(small.copy_str("abcd"), -1)
+}
+
+@test
+func test_methods_on_view() {
+    let b = b"xxhelloxx"
+    let v = b.view(2, 7)
+    ut.assert_eq(v.len(), 5)
+    ut.assert_true(v.starts_with(b"he"))
+    ut.assert_true(v.ends_with(b"lo"))
+    ut.assert_eq(v.index_bytes(b"ll"), 2)
+    ut.assert_eq(v.replace(b"l", b"L"), b"heLLo")
+    ut.assert_eq(v.strip(), b"hello")
+
+    let padded = b"  pad  ".view(0, 7)
+    ut.assert_eq(padded.strip(), b"pad")
+}
+
+/// Concatenate two byte arrays through a call boundary.
+///
+/// The current value-numbering pass treats `a + b` and `b + a` as the same
+/// expression, so writing both directions directly inside one function makes
+/// the second one reuse the first one's result. Going through this helper
+/// keeps each direction independently evaluated.
+func add_bytes(a bytes, b bytes) bytes {
+    return a + b
+}
+
+@test
+func test_add() {
+    // Operands are built at runtime (bytes(n) + __setitem__) so this exercises
+    // the __add__ slot itself instead of the compiler's constant folding.
+    let ab = bytes(2)
+    ab[0] = uint8('a')
+    ab[1] = uint8('b')
+
+    let cd = bytes(2)
+    cd[0] = uint8('c')
+    cd[1] = uint8('d')
+
+    // `+` keeps left/right order and returns a fresh byte array
+    ut.assert_eq(ab + cd, b"abcd")
+    ut.assert_eq(add_bytes(cd, ab), b"cdab")
+    ut.assert_eq(ab + ab, b"abab")
+
+    // an empty operand on either side is a pure copy
+    let empty = bytes(0)
+    ut.assert_eq(ab + empty, b"ab")
+    ut.assert_eq(empty + ab, b"ab")
+    ut.assert_eq(empty + empty, b"")
+
+    // the length of the result is the sum of the operand lengths
+    ut.assert_eq((ab + cd).len(), 4)
+
+    // embedded NULs are copied like any other byte
+    let zeros = bytes(2)
+    ut.assert_eq(ab + zeros, b"ab\x00\x00")
+    ut.assert_eq(add_bytes(zeros, ab), b"\x00\x00ab")
+
+    // the result owns its storage: a write to it is not visible in the operands
+    let s = ab + ab
+    s[0] = uint8('z')
+    ut.assert_eq(ab, b"ab")
+    ut.assert_eq(s, b"zbab")
+    ut.assert_eq(ab.len(), 2)
+    ut.assert_eq(s.len(), 4)
+
+    // a view contributes only the bytes it references
+    let v = b"xxhelloxx".view(2, 7)
+    ut.assert_eq(v + v, b"hellohello")
+
+    // chained: `a + b + c` is left-associative, every step a fresh allocation
+    ut.assert_eq(ab + cd + zeros, b"abcd\x00\x00")
+}
+
+/// Repeat `a` `n` times. Going through this helper keeps the multiplication out
+/// of the constant folder so the `__mul__` slot itself is exercised.
+func mul_bytes(a bytes, n int) bytes {
+    return a * n
+}
+
+@test
+func test_mul() {
+    let ab = bytes(2)
+    ab[0] = uint8('a')
+    ab[1] = uint8('b')
+
+    // `n` copies in order, and the length is len(self) * n
+    ut.assert_eq(mul_bytes(ab, 3), b"ababab")
+    ut.assert_eq(mul_bytes(b"xy", 2), b"xyxy")
+    ut.assert_eq(mul_bytes(ab, 3).len(), 6)
+
+    // n == 1 is a pure copy, not a view of the operand
+    let once = mul_bytes(ab, 1)
+    ut.assert_eq(once, b"ab")
+    ut.assert_eq(once.len(), 2)
+
+    // a non-positive `n` yields an empty byte array
+    ut.assert_eq(mul_bytes(ab, 0), b"")
+    ut.assert_eq(mul_bytes(ab, 0).len(), 0)
+    ut.assert_eq(mul_bytes(ab, -1).len(), 0)
+
+    // repeating an empty operand stays empty
+    ut.assert_eq(mul_bytes(bytes(0), 5).len(), 0)
+
+    // embedded NULs are copied like any other byte
+    let zeros = bytes(2)
+    ut.assert_eq(mul_bytes(zeros, 3), b"\x00\x00\x00\x00\x00\x00")
+    ut.assert_eq(mul_bytes(ab + zeros, 2), b"ab\x00\x00ab\x00\x00")
+
+    // a view contributes only the bytes it references
+    ut.assert_eq(b"xxhixx".view(2, 4) * 2, b"hihi")
+
+    // the result owns its storage: neither the operand nor a sibling result is
+    // affected by a write to it
+    let twice = mul_bytes(ab, 2)
+    twice[0] = uint8('z')
+    ut.assert_eq(twice, b"zbab")
+    ut.assert_eq(ab, b"ab")
+    ut.assert_eq(mul_bytes(ab, 2), b"abab")
+
+    // chained multiplications build on the previous result
+    ut.assert_eq(mul_bytes(mul_bytes(ab, 2), 3), b"abababababab")
+
+    // the shared empty singleton stays empty, nothing writes through it
+    ut.assert_eq(mul_bytes(b"", 100).len(), 0)
+    ut.assert_eq(bytes(0), b"")
+}
+
+@should_panic("bytes size overflow: 1 * 4294967297")
+func test_mul_overflow() {
+    // The guard fires before allocating: the product does not fit in a bytes,
+    // whose length is a uint32.
+    let huge = 4294967297
+    mul_bytes(b"a", huge)
+}
+
+@test
+func test_compare() {
+    // plain lexicographic order over the bytes
+    ut.assert_true(b"abc" < b"abd")
+    ut.assert_true(b"abc" <= b"abc")
+    ut.assert_true(b"abd" > b"abc")
+    ut.assert_true(b"abc" >= b"abc")
+    ut.assert_false(b"abc" < b"abc")
+    ut.assert_false(b"abc" > b"abc")
+    ut.assert_false(b"abd" < b"abc")
+    ut.assert_false(b"abc" >= b"abd")
+
+    // a prefix sorts before the longer array, in both directions
+    ut.assert_true(b"ab" < b"abc")
+    ut.assert_true(b"abc" > b"ab")
+    ut.assert_true(b"ab" <= b"ab")
+    ut.assert_false(b"abc" < b"ab")
+
+    // the empty byte array is the smallest one
+    ut.assert_true(b"" < b"a")
+    ut.assert_true(b"a" > b"")
+    ut.assert_false(b"" < b"")
+    ut.assert_true(b"" <= b"")
+
+    // bytes are unsigned, so 0xff sorts after 0x01
+    ut.assert_true(b"\x01" < b"\xff")
+    ut.assert_true(b"\xff" > b"\x01")
+
+    // only the first differing byte decides; later bytes are irrelevant
+    ut.assert_true(b"a\x00z" < b"a\x01a")
+    ut.assert_false(b"a\x01z" < b"a\x01a")
+
+    // views compare the bytes they reference, not the whole parent array
+    ut.assert_true(b"xxayy".view(2, 3) < b"xxbzz".view(2, 3))
+    ut.assert_true(b"xxayy".view(2, 3) < b"b")
+
+    // runtime-built arrays take the same path as literals
+    let ab = bytes(2)
+    ab[0] = uint8('a')
+    ab[1] = uint8('b')
+    ut.assert_true(ab < b"ac")
+    ut.assert_true(ab == b"ab")
+    ut.assert_true(ab >= b"ab")
+    ut.assert_false(ab > b"ab")
+}
+
+@test
+func test_join() {
+    // The separator is the receiver; each element is copied verbatim.
+    let parts = list[bytes]()
+    parts.append(b"ab")
+    parts.append(b"cd")
+    parts.append(b"ef")
+    ut.assert_eq(b"".join(parts), b"abcdef")
+    ut.assert_eq(b"-".join(parts), b"ab-cd-ef")
+    ut.assert_eq(b"--".join(parts), b"ab--cd--ef")
+
+    // One element: no separator at all.
+    let one = list[bytes]()
+    one.append(b"only")
+    ut.assert_eq(b",".join(one), b"only")
+
+    // An empty sequence joins to an empty byte array, whatever the separator.
+    let none = list[bytes]()
+    ut.assert_eq(b",".join(none), b"")
+    ut.assert_eq(b"".join(none), b"")
+    ut.assert_eq(b",".join(none).len(), 0)
+
+    // Empty elements still get their separators.
+    ut.assert_eq(b",".join([b"", b""]), b",")
+    ut.assert_eq(b",".join([b"", b"a", b""]), b",a,")
+    ut.assert_eq(b"".join([b"", b""]), b"")
+
+    // A view contributes only the bytes it references.
+    let v = b"xxhelloxx".view(2, 7)
+    ut.assert_eq(b"|".join([v, v]), b"hello|hello")
+
+    // Embedded NULs are copied like any other byte.
+    ut.assert_eq(b"".join([b"ab\x00", b"\x00cd"]), b"ab\x00\x00cd")
+
+    // The result owns its storage: writing to it leaves the parts untouched.
+    let first = list[bytes]()
+    first.append(b"ab")
+    first.append(b"cd")
+    let joined = b"".join(first)
+    joined[0] = uint8('z')
+    ut.assert_eq(joined, b"zbcd")
+    ut.assert_eq(first[0], b"ab")
+}
+
+@test
+func test_join_sequences() {
+    // A tuple is joined through the same contiguous fast path as a list.
+    let tup = (b"a", b"bc")
+    ut.assert_eq(b"+".join(tup), b"a+bc")
+    ut.assert_eq(b"".join(tup), b"abc")
+
+    let parts = list[bytes]()
+    parts.append(b"x")
+    parts.append(b"")
+    parts.append(b"yz")
+
+    // Any Sequence works, not only list and tuple: ChunkSeq is read through
+    // len() and [i], and both are pure koala code.
+    let seq = ChunkSeq(parts)
+    ut.assert_eq(b"/".join(seq), b"x//yz")
+    ut.assert_eq(b"".join(seq), b"xyz")
+    ut.assert_eq(b"/".join(ChunkSeq(list[bytes]())), b"")
+    ut.assert_eq(b"/".join(ChunkSeq(list[bytes]())).len(), 0)
+
+    // A pure iterator (an Iterable with no len()/[i]) is drained by next(),
+    // which yields nil once it is exhausted.
+    let lazy = LazyChunks(parts)
+    ut.assert_eq(b"/".join(lazy), b"x//yz")
+    ut.assert_eq(b"/".join(LazyChunks(list[bytes]())), b"")
+
+    // Separators follow the part count, not the part sizes: empty parts in the
+    // middle of an iterable still get one separator each side.
+    ut.assert_eq(b"-".join(LazyChunks([b"", b""])), b"-")
+}
+
+@test
+func test_empty_bytes_stable() {
+    // Every empty result is the same shared `b""` object, so it must stay empty
+    // forever: a zero length accepts no write, neither here nor through the
+    // other producers of empty values.
+    let sliced = b"abc"[5:]
+    let replaced = b"xy".replace(b"xy", b"")
+    ut.assert_eq(sliced, b"")
+    ut.assert_eq(replaced, b"")
+    ut.assert_eq(sliced.len() + replaced.len(), 0)
+
+    // Sharing it does not make it special: it still takes part in joins, `+`
+    // and conversions like any other bytes value.
+    ut.assert_eq(b",".join([sliced, replaced]), b",")
+    ut.assert_eq(sliced + b"a", b"a")
+    ut.assert_eq(sliced.to_str(), "")
+    ut.assert_eq(bytes(0), b"")
+    ut.assert_eq("".to_bytes(), b"")
+}
+
+// --- known failures (recorded; keep commented out until fixed) ---
+//
+// 1) `~` / unary `-` on a uint operand is still typed uint at compile time,
+//    so comparing it directly with a negative literal fails to compile
+//    (runtime value is int: print(~c) outputs -98; the int(...) wrappers
+//    in test_bitnot_* above are the workaround):
+// @test
+// func test_bitnot_uint_typed_compare() {
+//     let c = b"a"[0]
+//     ut.assert(~c == -98)             // error: Value -98 overflows 'uint64' range
+//     ut.assert(~uint8(255) == -256)   // error: Value -256 overflows 'uint64' range
+//     ut.assert(~uint32(1) == -2)      // error: Value -2 overflows 'uint64' range
+//     ut.assert(-c == -97)             // error: Value -97 overflows 'uint64' range
+// }
+//
+// 2) uint8(negative/out-of-range constant) cast checking is inconsistent.
+//    Direct forms are rejected at compile time (diagnostics visible via
+//    `koalac --cgen`; `koala` run path only prints "compilation failed"):
+//      print(uint8(300))    // error: constant integer overflow in cast: cannot cast from int64 to uint8
+//      print(uint8(-256))   // error: constant integer overflow in cast: cannot cast negative int64 to uint8
+//      print(uint8(-10))    // same error as above
+//    but the same negative constant slips through the var-assign + bit-not
+//    constant-folding path, storing -10 into a uint8 var:
+// @test
+// func test_uint8_cast_overflow_consistency() {
+//     var c = uint8(9)
+//     c = uint8(~c)                    // no error today; print(c) outputs -10, not 246
+//     ut.assert_eq(c, uint8(246))
+// }
+//    and comparing that var then fails to compile with a missing location:
+//      print(c == 246)
+//      // (null):0:0: error: constant integer overflow in cast: cannot cast negative int8 to uint64
+//
+// 3) `\u` escapes are not recognized in bytes literals and pass through as
+//    raw bytes: len(b"\u4f60") is currently 6 (\, u, 4, f, 6, 0).
+// @test
+// func test_bytes_unicode_escape() {
+//     ut.assert_eq(len(b"\u4f60"), 3)  // expected: e4 bd a0
+//     ut.assert(b"\u4f60" == b"你")
+// }

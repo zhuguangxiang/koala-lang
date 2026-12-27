@@ -1,0 +1,256 @@
+import "std/fs"
+import "std/os"
+import "std/ut"
+
+/// Best-effort cleanup so every run starts from a known state.
+func cleanup_fs_meta() {
+    fs.remove("/tmp/kl_fs_meta_probe.txt")
+    fs.rmdir("/tmp/kl_fs_meta_probe_dir")
+    fs.rmdir("/tmp/kl_fs_meta_dir/a/b/c")
+    fs.rmdir("/tmp/kl_fs_meta_dir/a/b")
+    fs.rmdir("/tmp/kl_fs_meta_dir/a")
+    fs.rmdir("/tmp/kl_fs_meta_dir")
+    fs.remove("/tmp/kl_fs_meta_list/a.txt")
+    fs.remove("/tmp/kl_fs_meta_list/b.txt")
+    fs.rmdir("/tmp/kl_fs_meta_list/sub")
+    fs.rmdir("/tmp/kl_fs_meta_list")
+    fs.remove("/tmp/kl_fs_meta_old.txt")
+    fs.remove("/tmp/kl_fs_meta_new.txt")
+    fs.remove("/tmp/kl_fs_meta_renamed.txt")
+    fs.remove("/tmp/kl_fs_meta_x.txt")
+    fs.rmdir("/tmp/kl_fs_meta_rdir")
+    fs.rmdir("/tmp/kl_fs_meta_rdir2")
+}
+
+@test
+func test_fs_exists_is_file_is_dir() {
+    cleanup_fs_meta()
+
+    // Missing paths report false for all three queries.
+    ut.assert_false(fs.exists("/tmp/kl_fs_meta_missing"))
+    ut.assert_false(fs.is_file("/tmp/kl_fs_meta_missing"))
+    ut.assert_false(fs.is_dir("/tmp/kl_fs_meta_missing"))
+
+    ut.assert(fs.write_str("/tmp/kl_fs_meta_probe.txt", "probe"))
+    ut.assert(fs.exists("/tmp/kl_fs_meta_probe.txt"))
+    ut.assert(fs.is_file("/tmp/kl_fs_meta_probe.txt"))
+    ut.assert_false(fs.is_dir("/tmp/kl_fs_meta_probe.txt"))
+
+    ut.assert(fs.mkdir("/tmp/kl_fs_meta_probe_dir"))
+    ut.assert(fs.exists("/tmp/kl_fs_meta_probe_dir"))
+    ut.assert(fs.is_dir("/tmp/kl_fs_meta_probe_dir"))
+    ut.assert_false(fs.is_file("/tmp/kl_fs_meta_probe_dir"))
+
+    ut.assert(fs.remove("/tmp/kl_fs_meta_probe.txt"))
+    ut.assert(fs.rmdir("/tmp/kl_fs_meta_probe_dir"))
+}
+
+@test
+func test_fs_size() {
+    ut.assert(fs.write_str("/tmp/kl_fs_meta_size.txt", "hello"))
+    ut.assert_eq(fs.size("/tmp/kl_fs_meta_size.txt"), 5)
+
+    // Multi-byte content counts the encoded bytes.
+    ut.assert(fs.write_str("/tmp/kl_fs_meta_size.txt", "你好"))
+    ut.assert_eq(fs.size("/tmp/kl_fs_meta_size.txt"), 6)
+
+    // Rewriting truncates, shrinking the size.
+    ut.assert(fs.write_str("/tmp/kl_fs_meta_size.txt", "abcdefgh"))
+    ut.assert_eq(fs.size("/tmp/kl_fs_meta_size.txt"), 8)
+    ut.assert(fs.write_str("/tmp/kl_fs_meta_size.txt", "ab"))
+    ut.assert_eq(fs.size("/tmp/kl_fs_meta_size.txt"), 2)
+
+    ut.assert(fs.remove("/tmp/kl_fs_meta_size.txt"))
+}
+
+// @should_panic
+// func test_fs_size_missing_panics() {
+//     fs.size("/tmp/kl_fs_meta_missing_size.txt")
+// }
+
+@test
+func test_fs_mkdir() {
+    cleanup_fs_meta()
+
+    let deep = "/tmp/kl_fs_meta_dir/a/b/c"
+
+    // mkdir creates the whole chain (mkdir -p semantics).
+    ut.assert(fs.mkdir(deep))
+    ut.assert(fs.is_dir("/tmp/kl_fs_meta_dir"))
+    ut.assert(fs.is_dir(deep))
+
+    // An existing directory is success.
+    ut.assert(fs.mkdir(deep))
+
+    // A Path argument is accepted.
+    ut.assert(fs.mkdir(fs.Path(deep)))
+
+    // rmdir removes only empty directories, bottom-up.
+    ut.assert_false(fs.rmdir("/tmp/kl_fs_meta_dir"))
+    ut.assert(fs.rmdir(deep))
+    ut.assert(fs.rmdir("/tmp/kl_fs_meta_dir/a/b"))
+    ut.assert(fs.rmdir("/tmp/kl_fs_meta_dir/a"))
+    ut.assert(fs.rmdir("/tmp/kl_fs_meta_dir"))
+    ut.assert_false(fs.exists("/tmp/kl_fs_meta_dir"))
+
+    ut.assert_false(fs.rmdir("/tmp/kl_fs_meta_missing_dir"))
+}
+
+@test
+func test_fs_rename() {
+    cleanup_fs_meta()
+
+    // Rename a file: the old path is gone, the new path carries the content.
+    ut.assert(fs.write_str("/tmp/kl_fs_meta_old.txt", "data"))
+    ut.assert(fs.rename("/tmp/kl_fs_meta_old.txt", "/tmp/kl_fs_meta_new.txt"))
+    ut.assert_false(fs.exists("/tmp/kl_fs_meta_old.txt"))
+    ut.assert(fs.is_file("/tmp/kl_fs_meta_new.txt"))
+
+    let buf = bytes(16)
+    ut.assert_eq(fs.read_bytes("/tmp/kl_fs_meta_new.txt", buf), 4)
+    ut.assert_eq(buf.view(0, 4).to_str(), "data")
+
+    // Renaming a missing source fails.
+    ut.assert_false(fs.rename("/tmp/kl_fs_meta_missing.txt", "/tmp/kl_fs_meta_x.txt"))
+
+    // A Path argument is accepted on both ends.
+    ut.assert(fs.rename(fs.Path("/tmp/kl_fs_meta_new.txt"), fs.Path("/tmp/kl_fs_meta_renamed.txt")))
+    ut.assert(fs.is_file("/tmp/kl_fs_meta_renamed.txt"))
+
+    // A directory can be renamed as well.
+    ut.assert(fs.mkdir("/tmp/kl_fs_meta_rdir"))
+    ut.assert(fs.rename("/tmp/kl_fs_meta_rdir", "/tmp/kl_fs_meta_rdir2"))
+    ut.assert_false(fs.exists("/tmp/kl_fs_meta_rdir"))
+    ut.assert(fs.is_dir("/tmp/kl_fs_meta_rdir2"))
+
+    ut.assert(fs.remove("/tmp/kl_fs_meta_renamed.txt"))
+    ut.assert(fs.rmdir("/tmp/kl_fs_meta_rdir2"))
+}
+
+@test
+func test_fs_list_dir() {
+    cleanup_fs_meta()
+
+    ut.assert(fs.mkdir("/tmp/kl_fs_meta_list/sub"))
+    ut.assert(fs.write_str("/tmp/kl_fs_meta_list/b.txt", "b"))
+    ut.assert(fs.write_str("/tmp/kl_fs_meta_list/a.txt", "a"))
+
+    let items = fs.list_dir("/tmp/kl_fs_meta_list")
+
+    // Entries are joined with the directory and sorted ascending;
+    // `.` and `..` are skipped.
+    ut.assert_eq(items.len(), 3)
+    ut.assert_eq(items[0].to_str(), "/tmp/kl_fs_meta_list/a.txt")
+    ut.assert_eq(items[1].to_str(), "/tmp/kl_fs_meta_list/b.txt")
+    ut.assert_eq(items[2].to_str(), "/tmp/kl_fs_meta_list/sub")
+
+    // The entries are strongly-typed `Path` objects, directly usable
+    // with the fs functions; the base name stays accessible.
+    ut.assert_eq(items[0].name(), "a.txt")
+    ut.assert_eq(items[0].ext(), "txt")
+    ut.assert(fs.is_file(items[0]))
+    ut.assert(fs.is_dir(items[2]))
+
+    // A `Path` argument is accepted as well.
+    let items2 = fs.list_dir(fs.Path("/tmp/kl_fs_meta_list"))
+    ut.assert_eq(items2.len(), 3)
+
+    // Cleanup.
+    ut.assert(fs.remove(items[0]))
+    ut.assert(fs.remove(items[1]))
+    ut.assert(fs.rmdir(items[2]))
+    ut.assert(fs.rmdir(fs.Path("/tmp/kl_fs_meta_list")))
+}
+
+// @should_panic
+// func test_fs_list_dir_missing_panics() {
+//     fs.list_dir("/tmp/kl_fs_meta_missing_dir")
+// }
+
+@test
+func test_fs_stat() {
+    let f = "/tmp/kl_fs_meta_stat.txt"
+    let d = "/tmp/kl_fs_meta_stat_dir"
+    fs.remove(f)
+    fs.rmdir(d)
+
+    // A missing path gives nil.
+    ut.assert(fs.stat("/tmp/kl_fs_meta_missing") == nil)
+
+    ut.assert(fs.write_str(f, "hello"))
+    let st = fs.stat(f)!
+    ut.assert_eq(st.size, 5)
+    ut.assert(st.is_file())
+    ut.assert_false(st.is_dir())
+    ut.assert_false(st.is_symlink())
+    ut.assert(st.mtime_ns > 0)
+    ut.assert(st.mtime > 0.0)
+    ut.assert_eq(st.mode & 0o600, 0o600) // owner read/write (0644 minus the umask)
+
+    // A `Path` argument is accepted as well.
+    ut.assert_eq(fs.stat(fs.Path(f))!.size, 5)
+
+    ut.assert(fs.mkdir(d))
+    let ds = fs.stat(d)!
+    ut.assert(ds.is_dir())
+    ut.assert_false(ds.is_file())
+
+    ut.assert(fs.remove(f))
+    ut.assert(fs.rmdir(d))
+}
+
+@test
+func test_fs_symlink() {
+    let target = "/tmp/kl_fs_meta_link_target.txt"
+    let lnk = "/tmp/kl_fs_meta_link"
+    fs.remove(lnk)
+    fs.remove(target)
+
+    ut.assert(fs.write_str(target, "hello"))
+    ut.assert(fs.symlink(target, lnk))
+
+    ut.assert(fs.is_symlink(lnk))
+    ut.assert_false(fs.is_symlink(target))
+    ut.assert(fs.is_file(lnk)) // is_file follows the link
+
+    // stat follows the link by default; follow_links = false describes the link.
+    let st = fs.stat(lnk)!
+    ut.assert(st.is_file())
+    ut.assert_false(st.is_symlink())
+    ut.assert_eq(st.size, 5)
+    let ls = fs.stat(lnk, false)!
+    ut.assert(ls.is_symlink())
+    ut.assert_false(ls.is_file())
+    ut.assert_eq(ls.size, target.len()) // a link's size is its target path length
+
+    // A dangling link: the target is gone, the link itself is still there.
+    ut.assert(fs.remove(target))
+    ut.assert(fs.is_symlink(lnk))
+    ut.assert_false(fs.exists(lnk))
+    ut.assert(fs.stat(lnk) == nil)
+    ut.assert(fs.stat(lnk, false)!.is_symlink())
+
+    ut.assert(fs.remove(lnk))
+    ut.assert_false(fs.is_symlink("/tmp/kl_fs_meta_missing"))
+}
+
+@test
+func test_fs_real_path() {
+    let dir = "/tmp/kl_fs_meta_real"
+    fs.remove_all(dir)
+    ut.assert(fs.mkdir(dir + "/sub"))
+    ut.assert(fs.write_str(dir + "/sub/f.txt", "x"))
+    ut.assert(fs.symlink(dir + "/sub", dir + "/lnk"))
+
+    // the link is resolved, "." and ".." folded
+    let real_dir = fs.real_path(dir)!.to_str() // /tmp may itself be a link
+    ut.assert_eq(fs.real_path(dir + "/lnk/f.txt")!.to_str(), real_dir + "/sub/f.txt")
+    ut.assert_eq(fs.real_path(fs.Path(dir + "/sub/./../sub"))!.to_str(), real_dir + "/sub")
+    ut.assert(fs.real_path(dir + "/missing") == nil)
+
+    // a relative path is resolved against the working directory
+    ut.assert_eq(fs.real_path(".")!.to_str(), fs.real_path(os.getcwd())!.to_str())
+
+    ut.assert(fs.remove_all(dir))
+}
+

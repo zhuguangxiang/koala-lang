@@ -1,0 +1,73 @@
+import "std/ut"
+
+@test
+func test_buffer_init() {
+    let buffer = Buffer()
+    ut.assert_eq(buffer.len(), 0)
+    ut.assert(buffer.empty())
+}
+
+@test
+func test_buffer_write_byte() {
+    let buffer = Buffer()
+    buffer.write_byte(65)
+    ut.assert_eq(buffer.len(), 1)
+    buffer.clear()
+    ut.assert_eq(buffer.len(), 0)
+    ut.assert(buffer.empty())
+
+    buffer.write_str("B")
+    ut.assert_eq(buffer.len(), 1)
+}
+
+@test
+func test_buffer_write_str() {
+    let buffer = Buffer()
+    buffer.write_str("Hello, ")
+    buffer.write_str("Koala!")
+    ut.assert_eq(buffer.len(), 13)
+    buffer.clear()
+    ut.assert_eq(buffer.len(), 0)
+    ut.assert(buffer.empty())
+
+    buffer.write_str("Another string")
+    ut.assert_eq(buffer.len(), 14)
+    ut.assert_eq(buffer.to_str(), "Another string")
+}
+
+@test
+func test_buffer_to_bytes() {
+    let buffer = Buffer()
+    buffer.write_str("Hello, Koala!")
+    let bytes_view = buffer.to_bytes()
+    ut.assert_eq(bytes_view.len(), 13)
+    buffer.clear()
+    ut.assert_eq(buffer.len(), 0)
+    ut.assert(buffer.empty())
+}
+
+@test
+func test_buffer_to_str() {
+    let buffer = Buffer()
+    buffer.write_str("Hello, Koala!")
+    let str_view = buffer.to_str()
+    ut.assert_eq(str_view, "Hello, Koala!")
+    ut.assert_eq(str_view.len(), 13)
+    buffer.clear()
+    ut.assert_eq(buffer.len(), 0)
+    ut.assert(buffer.empty())
+}
+
+@test
+func test_buffer_write_and_read() {
+    let buffer = Buffer()
+    buffer.write_str("Hello, Koala!")
+    let str_view = buffer.to_str()
+    ut.assert_eq(str_view.len(), 13)
+    ut.assert_eq(str_view, "Hello, Koala!")
+    let bytes_view = buffer.to_bytes()
+    ut.assert_eq(bytes_view.len(), 13)
+    buffer.clear()
+    ut.assert_eq(buffer.len(), 0)
+    ut.assert(buffer.empty())
+}
