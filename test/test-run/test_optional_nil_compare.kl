@@ -1,0 +1,44 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ -O2 | filecheck %s
+//
+// gh-167: comparisons with the nil literal are fully supported, in both
+// operand orders and nil-vs-nil too; they lower to the REF_*_NULL nil-check
+// path. Only comparing two optional VARIABLES is rejected (see
+// test-kl/test_optional_ne.kl). Results must agree on -O1, -O2 and no-JIT.
+
+func main() {
+    var x int? = 3
+    var y int? = nil
+
+    print(x == nil)
+    print(x != nil)
+    print(y == nil)
+    print(y != nil)
+    print(nil == x)
+    print(nil != x)
+    print(nil == y)
+    print(nil != y)
+    print(nil == nil)
+    print(nil != nil)
+
+    if y == nil { print("y-is-nil") }
+    if x != nil { print("x-not-nil") }
+    if nil == y { print("nil-eq-y") }
+    if nil != x { print("nil-ne-x") }
+}
+
+// CHECK: false
+// CHECK-NEXT: true
+// CHECK-NEXT: true
+// CHECK-NEXT: false
+// CHECK-NEXT: false
+// CHECK-NEXT: true
+// CHECK-NEXT: true
+// CHECK-NEXT: false
+// CHECK-NEXT: true
+// CHECK-NEXT: false
+// CHECK-NEXT: y-is-nil
+// CHECK-NEXT: x-not-nil
+// CHECK-NEXT: nil-eq-y
+// CHECK-NEXT: nil-ne-x

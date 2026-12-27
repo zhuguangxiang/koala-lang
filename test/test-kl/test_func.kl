@@ -70,7 +70,9 @@ var val11 bool = 100 != opt
 // CHECK-NEXT: cannot compare non-optional type with optional type for '!=' operator.
 
 var val12 bool = opt == opt
+// CHECK-NEXT: cannot compare two optional variables with '==' operator
 var val13 bool = opt != opt
+// CHECK-NEXT: cannot compare two optional variables with '!=' operator
 
 class Foo {
     func __init__() {}

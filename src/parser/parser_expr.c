@@ -4744,18 +4744,15 @@ static void parse_binary(ParserState *ps, Expr *exp)
                 return;
             }
 
-            if (!type_spec_compatible(lhs_op_ts, rhs_op_ts)) {
-                kl_error(lhs->loc, "two optional types are not compatible for '%s' operator.",
-                         get_binary_op_str(op));
-                log_info("lhs type:");
-                log_type_spec(lhs_op_ts);
-                log_info("rhs type:");
-                log_type_spec(rhs_op_ts);
-            } else {
-                exp->ts = bool_type_spec();
-                log_info("binary operator '%s' resolved.", get_binary_op_str(op));
-                log_type_spec(exp->ts);
-            }
+            /*
+             * optional variables may only be unwrapped (`if let` / `!`) or
+             * compared with the nil literal (handled above); comparing two
+             * optional variables directly is rejected here.
+             */
+            kl_error(bin->op_loc,
+                     "cannot compare two optional variables with '%s' operator; only "
+                     "comparison with 'nil' is allowed, unwrap them first.",
+                     get_binary_op_str(op));
             return;
         }
 

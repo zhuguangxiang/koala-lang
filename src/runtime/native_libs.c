@@ -134,12 +134,23 @@ static int _same_object(TValue *a, TValue *b)
 static TValue _default___eq__(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 1);
+
+    /*
+     * two nils are equal; _same_object only compares heap objects, and nil
+     * is not an object, so it must be handled before falling through
+     */
+    if (is_nil(self) && is_nil(args)) return bool_value(1);
+
     return bool_value(_same_object(self, args));
 }
 
 static TValue _default___ne__(TValue *self, TValue *args, int nargs)
 {
     ASSERT(nargs == 1);
+
+    /* two nils are equal, hence not unequal; see _default___eq__ */
+    if (is_nil(self) && is_nil(args)) return bool_value(0);
+
     return bool_value(!_same_object(self, args));
 }
 

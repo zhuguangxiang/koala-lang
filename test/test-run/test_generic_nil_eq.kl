@@ -1,0 +1,42 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ -O2 | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ -O2 | filecheck %s
+//
+// gh-167: a generic T == T instantiated with an optional bypasses the
+// front-end rejection of comparing two optional variables and lowers to the
+// slot fallback (_default___eq__ / _default___ne__). Two nils must compare
+// equal there; nil vs non-nil stays unequal; non-nil values compare by value.
+
+func eq[T](a T, b T) bool { return a == b }
+func ne[T](a T, b T) bool { return a != b }
+
+func main() {
+    var x int? = nil
+    var y int? = nil
+    var z int? = 3
+    var w int? = 3
+
+    print(eq(x, y))
+    print(ne(x, y))
+    print(eq[int?](nil, nil))
+    print(ne[int?](nil, nil))
+
+    print(eq(x, z))
+    print(ne(x, z))
+    print(eq(z, x))
+    print(ne(z, x))
+
+    print(eq(z, w))
+    print(ne(z, w))
+}
+
+// CHECK: true
+// CHECK-NEXT: false
+// CHECK-NEXT: true
+// CHECK-NEXT: false
+// CHECK-NEXT: false
+// CHECK-NEXT: true
+// CHECK-NEXT: false
+// CHECK-NEXT: true
+// CHECK-NEXT: true
+// CHECK-NEXT: false

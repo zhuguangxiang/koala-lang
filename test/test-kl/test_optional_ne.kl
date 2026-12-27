@@ -1,0 +1,10 @@
+// RUN: ! koalac %s | filecheck %s
+
+func ne(a int?, b int?) bool { return a != b }
+// CHECK: cannot compare two optional variables with '!=' operator
+
+func eq(a int?, b int?) bool { return a == b }
+// CHECK: cannot compare two optional variables with '==' operator
+
+func self_ne(a int?) bool { return a != a }
+// CHECK: cannot compare two optional variables with '!=' operator
