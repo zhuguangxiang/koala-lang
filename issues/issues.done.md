@@ -55,6 +55,10 @@
 
 - [x] 已修复并验证（2026-12-26）：常量按 phi copy 落点计算真实区间 `[min-1, max)`（`_const_interval()`），共享常量不再错误桥接活跃范围交错的两个 phi，同时保留 `swap` 类合法桥接合并；新增 `test_phi_const_coalesce.kl` 6 场景双 RUN，`test_ssa_parallel_copy.kl` 原样通过，debug/asan 全量回归双绿（lit 752/1/0，C 18/18·17/17） → [详情](done/issue-94.md)
 
+## 101. 数值类型字符串解析 API（from_str 家族）
+
+- [x] 已完成（2026-12-27）：以 str 实例方法落地——`to_int`/`to_int_or` 加 `base`（2–36，非法 base panic），新增 `try_to_int(base) int?`/`try_to_float() float64?`；`intobj.c` 死代码已删，from_str 静态家族被取代；新增 test_str_to_int_base(_panic).kl，全量回归绿 → [详情](done/issue-101.md)
+
 ## 125. `let-else` 与 `panic()` 作终结语句：遗留项（已结案）
 
 - [x] 已结案：`let-else` 已实现；panic 落空边决定不做、`unreachable()` 已纳入终结判定 → [详情](done/issue-125.md)

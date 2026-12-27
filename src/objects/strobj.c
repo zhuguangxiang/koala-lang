@@ -669,17 +669,30 @@ static TValue _str_substr(TValue *self, TValue *args, int nargs)
     return val;
 }
 
-// pub func to_int() int {}
+/* Check base in [2, 36]: out of range is a caller bug, not a parse failure. */
+static int _check_base(int64_t base)
+{
+    if (base < 2 || base > 36) {
+        raise_exc_str("base must be in [2, 36]");
+        return -1;
+    }
+    return 0;
+}
+
+// pub func to_int(base int = 10) int {}
 static TValue _str_to_int(TValue *self, TValue *args, int nargs)
 {
-    ASSERT(nargs == 0);
+    ASSERT(nargs == 1);
+
+    int64_t base = kl_arg_int64(0);
+    if (_check_base(base) < 0) return error_value;
 
     StringObject *s = SELF_AS(str_type);
     const char *buf = STR_BUF(s);
     size_t len = STR_LEN(s);
 
     int ok = 0;
-    int64_t val = str_to_int(buf, len, &ok);
+    int64_t val = str_to_int(buf, len, (int)base, &ok);
 
     if (!ok) {
         raise_exc_str("invalid integer literal");
@@ -689,21 +702,44 @@ static TValue _str_to_int(TValue *self, TValue *args, int nargs)
     return int64_value(val);
 }
 
-// pub func to_int_or(default int) int {}
+// pub func to_int_or(default int, base int = 10) int {}
 static TValue _str_to_int_or(TValue *self, TValue *args, int nargs)
 {
-    ASSERT(nargs == 1);
+    ASSERT(nargs == 2);
 
     int64_t def = kl_arg_int64(0);
+    int64_t base = kl_arg_int64(1);
+    if (_check_base(base) < 0) return error_value;
 
     StringObject *s = SELF_AS(str_type);
     const char *buf = STR_BUF(s);
     size_t len = STR_LEN(s);
 
     int ok = 0;
-    int64_t val = str_to_int(buf, len, &ok);
+    int64_t val = str_to_int(buf, len, (int)base, &ok);
 
     if (!ok) return int64_value(def);
+
+    return int64_value(val);
+}
+
+// pub func try_to_int(base int = 10) int? {}
+static TValue _str_try_to_int(TValue *self, TValue *args, int nargs)
+{
+    ASSERT(nargs == 1);
+
+    int64_t base = kl_arg_int64(0);
+    if (_check_base(base) < 0) return error_value;
+
+    StringObject *s = SELF_AS(str_type);
+    const char *buf = STR_BUF(s);
+    size_t len = STR_LEN(s);
+
+    int ok = 0;
+    int64_t val = str_to_int(buf, len, (int)base, &ok);
+
+    /* Failure yields nil so callers can unwrap with `if let`. */
+    if (!ok) return nil_value;
 
     return int64_value(val);
 }
@@ -743,6 +779,24 @@ static TValue _str_to_float_or(TValue *self, TValue *args, int nargs)
     double val = str_to_float(buf, len, &ok);
 
     if (!ok) return float64_value(def);
+
+    return float64_value(val);
+}
+
+// pub func try_to_float() float64? {}
+static TValue _str_try_to_float(TValue *self, TValue *args, int nargs)
+{
+    ASSERT(nargs == 0);
+
+    StringObject *s = SELF_AS(str_type);
+    const char *buf = STR_BUF(s);
+    size_t len = STR_LEN(s);
+
+    int ok = 0;
+    double val = str_to_float(buf, len, &ok);
+
+    /* Failure yields nil so callers can unwrap with `if let`. */
+    if (!ok) return nil_value;
 
     return float64_value(val);
 }
@@ -1464,8 +1518,10 @@ static MethodDef _str_methods[] = {
     { "substr", _str_substr },
     { "to_int", _str_to_int },
     { "to_int_or", _str_to_int_or },
+    { "try_to_int", _str_try_to_int },
     { "to_float", _str_to_float },
     { "to_float_or", _str_to_float_or },
+    { "try_to_float", _str_try_to_float },
     { "__add__", _str_add },
     { "__mul__", _str_mul },
     { "join", _str_join },
@@ -1720,8 +1776,8 @@ char *kl_str_cstr_slow(Object *o)
     copy[len] = '\0';
 
     char *expected = NULL;
-    if (!__atomic_compare_exchange_n(&s->cstr, &expected, copy, 0,
-                                     __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
+    if (!__atomic_compare_exchange_n(&s->cstr, &expected, copy, 0, __ATOMIC_RELEASE,
+                                     __ATOMIC_ACQUIRE)) {
         free(copy);
         return expected;
     }

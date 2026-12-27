@@ -34,7 +34,7 @@ int str_sep(char **str, char ch, char **out)
     return count;
 }
 
-int64_t str_to_int(const char *buf, size_t len, int *ok)
+int64_t str_to_int(const char *buf, size_t len, int base, int *ok)
 {
     *ok = 0;
     if (len == 0) return 0;
@@ -48,7 +48,8 @@ int64_t str_to_int(const char *buf, size_t len, int *ok)
     char *endptr = NULL;
     errno = 0;
 
-    int64_t val = strtoll(tmp, &endptr, 10);
+    /* strtoll accepts an optional 0x/0X prefix when base is 16 */
+    int64_t val = strtoll(tmp, &endptr, base);
 
     // strict mode: must consume all characters
     if (endptr != tmp + len) return 0;

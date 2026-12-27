@@ -143,14 +143,21 @@ pub class str : Sequence & Comparable & ToString {
     /// generic code bounded by `ToString` uniform when `T` is instantiated with `str`.
     pub func to_str() str { return self }
 
-    /// Parse the string as a decimal integer. Panic if the string is not a valid integer.
+    /// Parse the string as an integer in `base` (2-36, default 10).
+    /// With `base = 16` an optional `0x` prefix is accepted.
+    /// Panic if the string is not a valid integer or `base` is out of range.
     @native
-    pub func to_int() int {}
+    pub func to_int(base = 10) int {}
 
-    /// Parse the string as a decimal integer.
+    /// Parse the string as an integer in `base` (2-36, default 10).
     /// Return `default` if the string is not a valid integer.
     @native
-    pub func to_int_or(default int) int {}
+    pub func to_int_or(default int, base = 10) int {}
+
+    /// Parse the string as an integer in `base` (2-36, default 10).
+    /// Return nil if the string is not a valid integer; unwrap with `if let`.
+    @native
+    pub func try_to_int(base = 10) int? {}
 
     /// Parse the string as a floating-point number. Panic if the string is not a valid number.
     @native
@@ -160,6 +167,11 @@ pub class str : Sequence & Comparable & ToString {
     /// Return `default` if the string is not a valid number.
     @native
     pub func to_float_or(default float64) float64 {}
+
+    /// Parse the string as a floating-point number.
+    /// Return nil if the string is not a valid number; unwrap with `if let`.
+    @native
+    pub func try_to_float() float64? {}
 
     /// Return a new string with `self` followed by `rhs` (`self + rhs`).
     @native

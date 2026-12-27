@@ -1,0 +1,10 @@
+// RUN: ! koala %s 2>&1 | grep -vE 'WARNING: ASan|False positive error reports|sanitizers/issues/189' | filecheck %s
+// (the grep filters ASan's fiber-stack noise, see test_inline_const_cast_trap.kl)
+
+// `base` outside [2, 36] is a caller bug: panic even when a fallback exists.
+
+func main() {
+    print("ff".to_int_or(0, 37))
+}
+
+// CHECK: Error: base must be in [2, 36]

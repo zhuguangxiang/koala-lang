@@ -1,0 +1,29 @@
+// RUN: koala %s | filecheck %s
+// `base` parameter on to_int / to_int_or (default 10 keeps old calls working)
+// and the try_ detection forms returning nil on parse failure.
+
+func main() {
+    print("12".to_int(), "12".to_int_or(0))
+    // CHECK: 12 12
+
+    print("ff".to_int(16), "ff".to_int_or(0, 16), "0xff".to_int(16))
+    // CHECK: 255 255 255
+
+    print("101".to_int(2), "z".to_int(36), "777".to_int(8))
+    // CHECK: 5 35 511
+
+    print("xyz".to_int_or(7, 16), "-10".to_int(2))
+    // CHECK: 7 -2
+
+    if let v = "ff".try_to_int(16) { print(v) }
+    // CHECK: 255
+
+    print("abc".try_to_int() == nil, "12".try_to_int() == nil)
+    // CHECK: true false
+
+    if let f = "3.14".try_to_float() { print(f) }
+    // CHECK: 3.14
+
+    print("abc".try_to_float() == nil, "2.5".try_to_float() == nil)
+    // CHECK: true false
+}

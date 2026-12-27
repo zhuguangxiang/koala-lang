@@ -16,8 +16,8 @@ extern "C" {
 /* string split */
 int str_sep(char **str, char ch, char **out);
 
-/* string to int64 */
-int64_t str_to_int(const char *buf, size_t len, int *ok);
+/* string to int64, parsed in `base` (2-36); 0x prefix accepted for base 16 */
+int64_t str_to_int(const char *buf, size_t len, int base, int *ok);
 
 /* string to float64 */
 double str_to_float(const char *buf, size_t len, int *ok);
