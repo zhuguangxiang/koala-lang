@@ -82,7 +82,11 @@ class NativeSpec {
 ///
 /// As make does, an artifact is rebuilt only when it is missing or one
 /// of its inputs is newer than it; `force` rebuilds every artifact.
-pub func build_all(src_dir str, output_dir str, force = false) int {
+///
+/// `ssa` appends `-O` to the koala command, so rebuilt artifacts are
+/// compiled with SSA optimizations. Up-to-date artifacts are still
+/// skipped; combine with `force` to rebuild them.
+pub func build_all(src_dir str, output_dir str, force = false, ssa = false) int {
     let src_abs = fs.Path(src_dir).absolute().to_str()
 
     print("🚀 Wombat Build Started...")
@@ -101,7 +105,7 @@ pub func build_all(src_dir str, output_dir str, force = false) int {
         printf("🏗  Building Package: {} (v{})\n", ws.name, ws.version)
     }
 
-    return build_workspace(ws, out_abs, force)
+    return build_workspace(ws, out_abs, force, ssa)
 }
 
 /// The absolute output directory of `ws`: `output_dir` itself when
@@ -988,7 +992,9 @@ func src_rel(ws Workspace, pkg Package) str {
     return ws_name + "/" + pkg.dir_name
 }
 
-func build_cmd(pkg Package, ws Workspace, output_dir str) str {
+/// The compile command of one package. `ssa` appends `-O` after the
+/// manifest options, so the command line wins over the manifest.
+func build_cmd(pkg Package, ws Workspace, output_dir str, ssa bool = false) str {
     let out = fs.Path(output_dir).cat(artifact_rel(ws, pkg)).to_str()
 
     let buf = Buffer()
@@ -998,6 +1004,9 @@ func build_cmd(pkg Package, ws Workspace, output_dir str) str {
             buf.write_str(" ")
             buf.write_str(opt)
         }
+        if ssa {
+            buf.write_str(" -O")
+        }
         buf.write_str(" -o ")
         buf.write_str(out)
     } else {
@@ -1006,6 +1015,9 @@ func build_cmd(pkg Package, ws Workspace, output_dir str) str {
         for opt in pkg.options {
             buf.write_str(" ")
             buf.write_str(opt)
+        }
+        if ssa {
+            buf.write_str(" -O")
         }
     }
     buf.write_str(" --package-name=")
@@ -1030,7 +1042,7 @@ func build_cmd(pkg Package, ws Workspace, output_dir str) str {
 /// A failure in one stage is recorded but does not skip the other
 /// stages or later packages. Every failure is printed at the end; the
 /// function returns 1 if anything failed.
-func build_workspace(ws Workspace, output_dir str, force bool) int {
+func build_workspace(ws Workspace, output_dir str, force bool, ssa bool = false) int {
     if !check_local_deps(ws) {
         return 1
     }
@@ -1078,7 +1090,7 @@ func build_workspace(ws Workspace, output_dir str, force bool) int {
             printf("⏭  Up to date: {}\n\n", out)
         } else {
             pkg_built = true
-            let sub = build_cmd(pkg, ws, output_dir)
+            let sub = build_cmd(pkg, ws, output_dir, ssa)
             let parent = fs.Path(out).parent().to_str()
 
             let full = "cd " + ws_parent +

@@ -24,9 +24,9 @@ _wombat() {
     local cmd="${COMP_WORDS[1]}"
     case "$cmd" in
         build)
-            # `wombat build [dir] [-o DIR] [--force]`
+            # `wombat build [dir] [-o DIR] [--force] [-O]`
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=( $(compgen -W "-o --output --force" -- "$cur") )
+                COMPREPLY=( $(compgen -W "-o --output --force -O" -- "$cur") )
             else
                 # Only directories that look like a workspace or package.
                 COMPREPLY=( $(compgen -W "$(_wombat_ws_dirs)" -- "$cur") )
@@ -41,7 +41,7 @@ _wombat() {
             fi
             ;;
         run)
-            # `wombat run [--no-jit] <target> [args...]`
+            # `wombat run [--no-jit] [-O] <target> [args...]`
             #
             # <target> may be a package name, a .kl source file, or a
             # .klc artifact. Arguments after <target> belong to the
@@ -62,7 +62,7 @@ _wombat() {
                 COMPREPLY=()
                 compopt +o default
             elif [[ "$cur" == -* ]]; then
-                COMPREPLY=( $(compgen -W "--no-jit" -- "$cur") )
+                COMPREPLY=( $(compgen -W "--no-jit -O" -- "$cur") )
             else
                 local dirs="$( _wombat_ws_dirs )"
                 local files="$( compgen -f -X '!*.@(kl|klc)' -- "$cur" 2>/dev/null )"
@@ -70,9 +70,9 @@ _wombat() {
             fi
             ;;
         test)
-            # `wombat test [--no-jit] [target]`; `@` means only ws/test/.
+            # `wombat test [--no-jit] [-O] [target]`; `@` means only ws/test/.
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=( $(compgen -W "--no-jit" -- "$cur") )
+                COMPREPLY=( $(compgen -W "--no-jit -O" -- "$cur") )
             else
                 COMPREPLY=( $(compgen -W "@ $(_wombat_ws_dirs)" -- "$cur") )
             fi

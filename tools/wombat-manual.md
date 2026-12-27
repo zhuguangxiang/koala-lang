@@ -213,7 +213,7 @@ print("hello world")
 
 `wombat new` does not create a `test/` directory. Add one when tests are needed.
 
-### 4.2 wombat build [dir] [-o|--output \<dir\>] [--force]
+### 4.2 wombat build [dir] [-o|--output \<dir\>] [--force] [-O]
 
 Builds a workspace or a single package.
 
@@ -224,6 +224,8 @@ Builds a workspace or a single package.
 | neither | — | Prints an error and exits non-zero. |
 
 `dir` defaults to `.`. `-o` / `--output` defaults to `./dist`. A relative output directory is resolved against the workspace root.
+
+`-O` compiles with SSA optimizations (passes `-O` to koala, after the manifest `options`). It only affects artifacts that are actually rebuilt; combine with `--force` to rebuild up-to-date artifacts with SSA.
 
 Examples:
 
@@ -265,9 +267,11 @@ wombat install koala
 wombat install koala/wombat --prefix /opt/koala-0.545
 ```
 
-### 4.4 wombat test [target]
+### 4.4 wombat test [target] [-O]
 
 Runs tests. Does not build; run `wombat build` first.
+
+`-O` compiles every test with SSA optimizations (`koala --test -O`).
 
 | target | Behavior |
 |--------|----------|
@@ -289,9 +293,11 @@ wombat test app/test/test_app.kl
 
 `wombat test` injects `<workspace-root>/dist/` into `KOALA_PATH` for each test process, so tests can import packages built by `wombat build`.
 
-### 4.5 wombat run \<target\> [args...]
+### 4.5 wombat run [-O] \<target\> [args...]
 
 Runs a `.kl` source file, a `.klc` artifact, or a package.
+
+`-O` compiles a `.kl` source with SSA optimizations; it must come before `<target>`. A `.klc` artifact is already compiled and unaffected.
 
 `<target>` is resolved in this order:
 
