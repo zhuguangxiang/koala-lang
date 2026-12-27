@@ -1,13 +1,13 @@
 # gh-167. de-ssa phi coalescing 在 local 声明处插入 class store 致 use-before-def（readline -O2 崩溃）
 
-← 返回 [问题列表](issues.summary.md)
+← 返回 [问题列表](../issues.summary.md)
 
 - [x] 修复①（2026-12-27）：`_store_local_class` 遍历 local 的 `def_list`，在每个定义指令后补 `move lc, src`；verify abort 消除
 - [x] 修复②（2026-12-27）：`_phi_optional_clash` 守卫拒绝「PHI 归并会让块内读点丢掉 optional」的合并（gh-163 的 `_optional_mismatch` 只覆盖非 PHI 成员，PHI 成员走 `replace_all_uses_with` 直接换掉读点）
 - [x] 遗留（已定位并修复）：readline 包 `-O2` 误编译根因即修复②；`-O2` 重建 readline 后 `rl_mem.kl` no-jit 30/30、JIT 30/30 通过（`R=ab`）
 - [x] 回归：新增 `test/test-run/test_phi_coalesce_optional_phi.kl`（默认 / `-O2` 双 RUN）+ `test_phi_coalesce_local.kl` + `test_ssa_optional_coalesce.kl`；`./test-debug.sh` 全量 lit 763/764（1 unsupported）+ ctest 18/18 绿
-- [ ] 遗留（新发现，未修，需讨论）：`int? != int?` 两个 optional 比较在 cgen 断言 `cgen.c:951: Why goes here?`（默认选项即复现，与本单无关）
-- [x] 规则（2026-12-27）：本单收口期间新发现的问题一律追加到本页「遗留」块，不单独新建 issue（[gh-168](issue-gh-168.md) float `%` 分裂是先行单独登记项）
+- [x] 遗留（已修，2026-12-27）：`int? != int?` cgen.c:951 崩溃——前端对 optional 变量互比干净报错（nil 字面量比较全部支持）+ slot 兜底 `_default___eq__/__ne__` 双 nil 判相等（泛型路径）；用例 `test_optional_ne.kl` / `test_optional_nil_compare.kl` / `test_generic_nil_eq.kl`，全量 lit 777/780（3 unsupported，0 失败）
+- [x] 规则（2026-12-27）：本单收口期间新发现的问题一律追加到本页「遗留」块，不单独新建 issue（[gh-168](../issue-gh-168.md) float `%` 分裂是先行单独登记项）
 
 ### 详细描述
 
@@ -256,9 +256,9 @@ readline 的循环头被多个 `continue` 回边直接跳入，header PHI 带 `%
 ---
 
 <details>
-<summary>🔧 遗留（新发现未修）：`T? != T?` 在 cgen 断言 / 兜底 `__ne__` 的 nil 语义</summary>
+<summary>🔧 已修（前端 + slot 兜底）：optional 变量互比报错 / nil 常量比较支持 / 泛型 nil-nil 相等</summary>
 
-**现象**：两个 optional 直接比较时 `koalac` 在 cgen 断言退出（默认选项即复现，与本单修复无关）：
+**现象（修复前）**：两个 optional 直接比较时 `koalac` 在 cgen 断言退出（默认选项即复现，与本单修复无关）：
 
 ```
 cgen.c:951: Why goes here?
@@ -281,18 +281,61 @@ func main() {
 
 对照：`var x int? = 3; print(x != nil)` 正常输出 `true`（有 nil 字面量可走判 nil 规则）。
 
-**初步分析**：`T? != T?` 不是判 nil，需要自己的规则或退回 slot 调用；`cgen.c:951` 在取 raw 操作数
-的 `switch (op->kind)` 的 `default: UNREACHABLE()`，说明选出的指令带了该处没覆盖的 raw 操作数
-kind（尚未缩小到具体指令）。
+**崩溃根因链（已查清）**：
 
-**顺带记录（运行时语义，独立问题）**：`kl_call_ne(nil, nil)` 经 `kl_call_slot(SLOT_NE)` 落到
-`kl_get_native` 兜底的 `_default___ne__`（`!_same_object`，只比对象指针），nil 不是对象 → 返回
-**true**，即 `nil != nil` 为真；非对象的值类型之间同理。这也是本单根因链第 5 步误判的最后一环。
+1. parser `parse_binary`（parser_expr.c:4738）双 optional 分支「兼容即放行」，只置 bool、不做 nil 分解；
+2. irgen `emit_ir_binary` 原样发 `cmpne %a int64?, %b int64?`（操作数仍是 optional）；
+3. isel `optional_rules` 对 reg-reg 选 `OP_REF_NE` / `OP_REF_EQ`；
+4. `lower_operands` 的 `is_binary` 不覆盖 `OP_REF_NE`，落 `default: break`，参数操作数未展平；
+5. cgen `get_mach_oper` 取到 `RAW_OPER_NONE` → `default: UNREACHABLE()`（cgen.c:951）abort。
 
-**建议用例**：`test/test-run/test_optional_ne.kl`：`T? != T?` 覆盖 nil/non-nil 四种组合，默认 / `-O2` 双 RUN。
+触发形状是「参数」：`func f(a int?, b int?)` 的 `a != b`（自比 `a != a`、`==` 同样崩）；main 里
+常量/nil 初始化的 local 会被 const-copy-prop 转发成常量比较（`cmpne 1,2` / `cmpne nil,nil`）而幸免。
 
-**建议修复**：isel/cgen 补 `T? != T?` 规则（或 irgen 拆成 nil 判断 + 解包后比较）；兜底 `__ne__`
-先处理 nil/值类型再退化到对象指针比较。两项都需先讨论，本单未改。
+**决定（2026-12-27，二次修订）**：按「**变量还是 nil 常量**」区分——
+一侧是 **nil 字面量**（`x == nil` / `nil != x` / `nil == nil` / `nil != nil`）**全部支持**；
+两个 **optional 变量**互比（`a == b`，含自比 `a != a`）在 parser 干净报错。
+这是**前端 bug**（放行后后端崩溃），不在后端/运行时补规则。
+第一版文案 `cannot compare two optional types ...` 被指出范围表述过宽（并非 optional 不能比较），
+已改为：`cannot compare two optional variables with '%s' operator; only comparison with 'nil'
+is allowed, unwrap them first.`
+
+**修复（已落地，仅 parser）**：`src/parser/parser_expr.c` `parse_binary` 双 optional 分支，
+放过「与 nil 字面量比」后其余一律 `kl_error`（上述新文案）。用例：`test/test-kl/test_optional_ne.kl`
+（报错对照，含自比）；`test/test-kl/test_func.kl` 的 `opt == opt` / `opt != opt` CHECK-NEXT 同步新文案。
+
+**两条路径的区分**：源码层 nil 字面量比较走 isel 的 `OP_REF_EQ_NULL` / `OP_REF_NE_NULL`
+（判 nil 快路径），一直正确（`nil != nil` → false）。运行用例：
+`test/test-run/test_optional_nil_compare.kl`（10 种字面量形状 + 4 个 if 条件，-O1 / -O2 / no-JIT 三 RUN）。
+
+**泛型 slot 兜底 nil-nil（新发现，已修，方向 A 用户授权）**：
+此前「正常源码到不了 slot 兜底的 nil-nil 形状」的论断**有误**：泛型内 `T == T` 在实例化前
+不是 optional，前端双 optional 拦截不生效，实例化为 `int?` 后走 slot 兜底
+`_default___eq__` / `_default___ne__`（`_same_object` 只比对象指针，nil 不是对象）。最小复现（修复前输出）：
+
+```koala
+func eq[T](a T, b T) bool { return a == b }
+func ne[T](a T, b T) bool { return a != b }
+
+func main() {
+    var x int? = nil
+    var y int? = nil
+    print(eq(x, y))   // false，应为 true
+    print(ne(x, y))   // true，应为 false
+    print(eq[int?](nil, nil))   // false，应为 true
+    print(ne[int?](nil, nil))   // true，应为 false
+}
+```
+
+修复前 JIT / no-JIT 一致错；非 nil 值比较（`eq(z,w)`，z=w=3）本来就按值走，正确。
+
+**修复（方向 A，2026-12-27）**：`src/runtime/native_libs.c` 的 `_default___eq__` / `_default___ne__`
+在 return 前加 `is_nil(self) && is_nil(args)` 判断：双 nil → eq true / ne false；
+单侧 nil 仍由 `_same_object` 判不等（nil 非对象），行为不变。用例：
+`test/test-run/test_generic_nil_eq.kl`（nil-nil / nil-值 / 值-值 × eq/ne，三 RUN），修复后全对。
+
+**验证插曲**：改完重建后首跑仍旧错——`LD_LIBRARY_PATH` 把 `~/.local/lib`（已安装旧库）排在
+二进制 RUNPATH 之前，`install-debug.sh` 后即正确（gh-165 同类陈旧产物问题，非代码路径问题）。
 
 </details>
 
@@ -305,6 +348,6 @@ kind（尚未缩小到具体指令）。
 - [gh-161](issue-gh-161.md) / [gh-163](issue-gh-163.md)：同文件既有修复（CFG 干涉 / optional mismatch）；
   gh-163 的 `_optional_mismatch` 只覆盖非 PHI 成员，PHI 成员（`replace_all_uses_with`）由本单
   `_phi_optional_clash` 在合并阶段拦住。
-- [gh-165](../done/issue-gh-165.md)：陈旧 dist 机制（wombat 不随编译器变化重建，需 `wombat build --force`）。
+- [gh-165](issue-gh-165.md)：陈旧 dist 机制（wombat 不随编译器变化重建，需 `wombat build --force`）。
 
 </details>

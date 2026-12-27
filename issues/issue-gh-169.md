@@ -115,7 +115,7 @@ func main() {
 <details>
 <summary>🔗 关联</summary>
 
-- [gh-166](issue-gh-166.md) 项 3（函数 unwrap cast 折叠）补用例时发现：原打算用
+- [gh-166](done/issue-gh-166.md) 项 3（函数 unwrap cast 折叠）补用例时发现：原打算用
   `let f LenFn? = len; f!("abcd")` 做 extfunc unwrap 的运行用例，撞到本问题，遂改用 koala 函数，
   extfunc 形状只在 IR 层对拍（`test/test-ir/test_ssa_func_unwrap.kl`）。
 - 既有缺陷，非 gh-166 引入（无 unwrap、`--no-inline` 同样复现）。

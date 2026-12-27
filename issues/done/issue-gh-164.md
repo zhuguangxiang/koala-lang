@@ -2,7 +2,7 @@
 
 ← 返回 [问题列表](../issues.summary.md)
 
-> **本单已并入 [gh-166](../issue-gh-166.md)**（严格对齐 const_copy_prop 超集伞形单，2026-12-26）：
+> **本单已并入 [gh-166](issue-gh-166.md)**（严格对齐 const_copy_prop 超集伞形单，2026-12-26）：
 > 两项（内联后窄化双常量 isel.c:395、恒等 cast isel.c:1181）在 gh-166 项 4/5 逐项跟踪实现；
 > math 触发源属 float 折叠缺口（gh-166 项 1）。本单关闭（superseded，非修复完成），本页保留历史记录。
 

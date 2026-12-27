@@ -212,7 +212,7 @@
 
 ## gh-160. SCCP 常量折叠/传播语义对齐 const_copy_prop（-O1/-O2 语义分裂）
 
-- [x] 一二期完成（2026-12-26 验收）；三期剩余项并入 [gh-166](issue-gh-166.md) 超集伞形单逐项跟踪（项 1/2），本单关闭（superseded，非修复完成，历史保留） → [详情](done/issue-gh-160.md)
+- [x] 一二期完成（2026-12-26 验收）；三期剩余项并入 [gh-166](done/issue-gh-166.md) 超集伞形单逐项跟踪（项 1/2），本单关闭（superseded，非修复完成，历史保留） → [详情](done/issue-gh-160.md)
 
 ## gh-161. phi coalescing 线性区间不感知 CFG：跨回边活跃值漏判干涉，--ssa 结果错误
 
@@ -226,8 +226,25 @@
 - [x] 已修复并验证（2026-12-26）：`phi_coalescing.c` PHASE B 新增 `_optional_mismatch` 守卫，`T?`/`T` 不匹配的使用点保留读原 SSA 值（合并/干涉/A1A2 move 均不动，move 数 4→4 不增）；新增 `test_ssa_optional_parity.kl`（-O1/-O2 × JIT/无 JIT 四 RUN）+ `test_ssa_optional_coalesce.kl`（de-ssa 后 cmpne 保持 `T?`）；4 复现 -O1/-O2 一致；-O1 默认全量 lit debug/asan 756 过/1 败（存量 readline dist）/1 不支持；-O2 库级 111/118（JIT≡无 JIT，修复前 72/118），五类 optional 现象全消除；余 7 败为存量无关问题（readline 6 段错误 -O1 同样、shlex test_lexer 1 -O1/-O2 同样）；3 个 -O2 isel 断言经守卫开关对照证明为存量缺口另立 gh-164；更正 UNWRAPPED 非死标记（insn_oper_ts 读取） → [详情](done/issue-gh-163.md)
 ## gh-164. -O2 下 isel 断言：双常量二元未折叠 / trait 恒等 cast 未消除
 
-- [x] 两项并入 [gh-166](issue-gh-166.md) 超集伞形单逐项跟踪（项 4/5；math 触发源属项 1 float 折叠缺口），本单关闭（superseded，非修复完成，历史保留） → [详情](done/issue-gh-164.md)
+- [x] 两项并入 [gh-166](done/issue-gh-166.md) 超集伞形单逐项跟踪（项 4/5；math 触发源属项 1 float 折叠缺口），本单关闭（superseded，非修复完成，历史保留） → [详情](done/issue-gh-164.md)
 
 ## gh-165. readline.input 交互 PTY 下崩溃：JIT 段错误 / 解释器 to_obj 断言（tag>65）
 
 - [x] 已定位并关闭（2026-12-26）：gdb 现场确认旧 `readline.klc` 的 `Editor$_edit` `OP_GET_FIELD` 读未初始化寄存器（regs[2] tag=0），非 PTY 亦稳定复现；干净重建工具链重新生成 dist 后源码零改动全绿（readline 229 测试 × 2 轮、三配置 lit PTY、用户独立全量）——根因为重构期间中间态增量编译的陈旧 dist 字节码，非源码缺陷，无需代码修复；wombat `same_toolchain` 仅比版本号是坏 klc 留存的机制（同类现象可 `wombat build --force`） → [详情](done/issue-gh-165.md)
+
+## gh-170. nil 守卫内的 x! 告警口径不一致：-O1 报 forced unwrap of a nil value，-O2 不报
+
+- [x] 已修复并归档（2026-12-27，方向 A，随 [gh-166](done/issue-gh-166.md) 项 6 一并落地）：取对齐 -O1（死块也报），`sccp.c` 的 `sccp_diagnose_dead_blocks` 影子上下文死块诊断使 -O2 也报死块 nil unwrap 告警，与 -O1 一致；`test/test-run/test_nil_guard_warn_parity.kl` 默认/-O2 双 RUN 断言 3 条 forced-unwrap 告警一致（`str?`/可选函数/`if x==nil{return}` 早退）；test-debug 777 发现/774 lit/3 unsupported/18 ctest 全绿 → [详情](done/issue-gh-170.md)
+## gh-171. 单赋值 var 的函数值：-O2 去虚化并折 unwrap，-O1 保留间接调用（immutable 门槛）
+
+- [x] 定方向 A 并归档（2026-12-27 用户裁定「不修，说明清楚即可」）：本质是 SSA 比传统 opt 强、非正确性问题——单赋值 var 读点在 SSA 唯一到达该 store，去虚化按定义正确；O1 immutable 门槛是非 SSA 管线的保守限制。「单定义」判据在 koala 可靠：闭包不捕获 local（`test_lambda_error.kl` 编译期拒绝）、无取地址/按引用，local var 无法经别名改写；多赋值按到达定义解析（p9 `g=twice;g=thrice;g(3)` 两侧均 9，O2 直调 @thrice）。O1/O2 代码均不改，`test_ssa_func_unwrap.kl` var_unwrap CHECK 继续锁定分歧（同 gh-168），不新增测试 → [详情](done/issue-gh-171.md)
+
+
+## gh-166. 严格对齐 const_copy_prop，所有功能都对齐（含 gh-160/gh-164）
+
+- [x] 已收尾归档（2026-12-27）：10 项全勾。项 1 float div0/mod0 IEEE 折叠、项 2 float % 负数对齐 O1、项 3 函数 unwrap cast 折叠、项 5 恒等 cast 消除（isel.c:1181）、项 6 死分支诊断口径对齐（方向 A，随 gh-170 落地）、项 7 -g 只给 O1（用户定案不补 SSA 守卫）、项 8 机制抽查 9 探针语义全等价（无代码改动）均完成；项 4 uint/int 混种窄化 isel.c:395 崩溃机制查清后**拆出至 [gh-173](issue-gh-173.md) 独立跟踪**（缺陷未修，两用例 UNSUPPORTED）；⑨三套全量回归各 777 发现/774 lit/3 unsupported/0 失败、ctest 18/18/17、ASan 0 报告、koala ws -O2 force 30/30；⑩ws/dist 刷回 -O 并重装（std/koala 工作区 force 重建全 -O，源码 dist 与已安装 md5 一致）；gh-167 readline 崩溃已修（遗留 `T? != T?` 亦已修，见 gh-167），gh-168/gh-169/gh-172 仍开放 → [详情](done/issue-gh-166.md)
+
+
+## gh-167. de-ssa phi coalescing 在 local 声明处插入 class store 致 use-before-def（readline -O2 崩溃）
+
+- [x] 全部完成（2026-12-27）：① `_store_local_class` 遍历 `def_list` 补 move（消除 verify abort）；② `_phi_optional_clash` 合并守卫（readline -O2 崩溃根因），readline -O2 force 重建后 no-jit/JIT 各 30/30；遗留 `T? != T?` cgen.c:951 崩溃亦已修：前端对 optional 变量互比干净报错（nil 字面量比较全部支持）+ slot 兜底 `_default___eq__/__ne__` 双 nil 判相等（泛型路径）；新增 test_phi_coalesce_* / test_optional_ne / test_optional_nil_compare / test_generic_nil_eq，全量 lit 777/780（3 unsupported，0 失败） → [详情](done/issue-gh-167.md)

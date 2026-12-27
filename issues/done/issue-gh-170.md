@@ -1,10 +1,10 @@
 # gh-170. nil 守卫内的 x! 告警口径不一致：-O1 报 forced unwrap of a nil value，-O2 不报
 
-← 返回 [问题列表](issues.summary.md)
+← 返回 [问题列表](../issues.summary.md)
 
-- [ ] 待议：方向 A（对齐 -O1，死块也报）/ B（对齐 -O2，按可达性抑制 -O1 告警），须与 gh-166 项 6 一并拍板
-- [ ] 实现：按定案方向统一两条路径的 nil unwrap 告警口径
-- [ ] 回归：双 RUN（默认 / `-O2`）断言告警一致，覆盖 `str?` 与可选函数、以及 `if x == nil { return }` 早退形状
+- [x] 定案：**方向 A**（对齐 -O1，死块也报），与 gh-166 项 6 一并拍板（2026-12-27）；默认构建是 -O1，告警口径不应随优化强度变化，只动 SCCP 侧
+- [x] 实现：随 gh-166 项 6 的 `sccp_diagnose_dead_blocks`（影子上下文死块诊断）一并落地，死块 nil unwrap 告警在 -O2 也报，与 -O1 一致
+- [x] 回归：`test/test-run/test_nil_guard_warn_parity.kl` 默认 / `-O2` 双 RUN 断言 3 条 forced-unwrap 告警一致，覆盖 `str?`、可选函数、`if x == nil { return }` 早退（✅ 2026-12-27，test-debug 777/774/3 unsupported/18 ctest 全绿）
 
 ### 详细描述
 
@@ -74,14 +74,18 @@ s_guard()
 ---
 
 <details>
-<summary>🔧 待议</summary>
+<summary>✅ 定案（方向 A，2026-12-27）</summary>
 
-- 方案 A（对齐 -O1，严格口径）：SCCP 侧补一遍全块告警扫描，死块也报 —— 与 gh-166 项 6
-  「严格对齐 const_copy_prop」方向一致，但会把噪声一并搬到 -O2。
-- 方案 B（对齐 -O2，按可达性）：`-O1` 的 nil unwrap 告警加可达性/守卫判断，只在可能执行的路径上报
-  —— 体验更好，但要动 -O1 基准。
+取**方向 A**（对齐 -O1，死块也报），与 gh-166 项 6 一并拍板：
 
-需与 gh-166 项 6 一起定方向，避免错误与告警两侧口径再次分裂。
+- 默认构建是 -O1，告警口径不应随优化强度变化；只动 SCCP 侧，不必给 -O1 基准加可达性分析。
+- 实现复用 gh-166 项 6 的 `sccp_diagnose_dead_blocks`（`src/klr/ssa/sccp.c`）：分析后用影子
+  SCCPContext 拷贝可达格子、phi 置 BOTTOM、仅对死块求值到局部不动点再诊断，死块 nil unwrap
+  告警随之在 -O2 也报。真实 ctx/rewrite 不动。
+- 代价：守卫噪声告警（`if x != nil` 守住的死分支仍报 forced unwrap）一并搬到 -O2，仅告警不阻断，
+  与 -O1 完全一致。方向 B（按可达性抑制）体验更好但要动 -O1 基准，未取。
+
+回归见 `test/test-run/test_nil_guard_warn_parity.kl`（默认/-O2 双 RUN，3 条告警一致）。
 
 </details>
 
@@ -100,7 +104,7 @@ s_guard()
 <details>
 <summary>🔗 关联</summary>
 
-- [gh-166](issue-gh-166.md) 项 6（死分支诊断口径对齐）：错误侧同源差异，方向须一并拍板。
+- [gh-166](issue-gh-166.md) 项 6（死分支诊断口径对齐）：错误侧同源差异，已一并定方向 A 并实现。
 - 发现于 gh-166 项 3 补用例时（`let a IntFn? = nil; if a != nil { a!(6) }` 在 -O1 多报一条告警）。
 
 </details>

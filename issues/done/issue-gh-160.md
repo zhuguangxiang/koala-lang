@@ -2,7 +2,7 @@
 
 ← 返回 [问题列表](../issues.summary.md)
 
-> **本单已并入 [gh-166](../issue-gh-166.md)**（严格对齐 const_copy_prop 超集伞形单，2026-12-26）：
+> **本单已并入 [gh-166](issue-gh-166.md)**（严格对齐 const_copy_prop 超集伞形单，2026-12-26）：
 > 一二期成果保留如下，三期剩余项（float div0/mod0、float % 负数语义、对拍用例）在 gh-166 项 1/2 逐项跟踪实现。
 > 本单关闭（superseded，非修复完成），本页保留历史记录。
 

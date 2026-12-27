@@ -84,6 +84,6 @@ func main() {
 <details>
 <summary>🔗 关联</summary>
 
-- [gh-166](issue-gh-166.md)：项 2 对齐 `const_copy_prop` 时发现本分裂。
+- [gh-166](done/issue-gh-166.md)：项 2 对齐 `const_copy_prop` 时发现本分裂。
 
 </details>

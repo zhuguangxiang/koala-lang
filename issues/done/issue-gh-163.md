@@ -135,7 +135,7 @@ move %lc.proto.phi.0 int64, %2 int64?      ; 解包 move（等价 -O1 的绑定 
 
 不采用的替代：合并判定加类型守卫（会多出 move）；phi ts 取 `T?`（下游需补 cast，改动面大）；SSA 构建保留解包 move（影响 UNWRAPPED/传播形态，风险大）。
 
-> 2026-12-27 补记（[gh-167](../issue-gh-167.md)）：本守卫只覆盖**非 PHI 成员**的使用点；PHI 成员在
+> 2026-12-27 补记（[gh-167](issue-gh-167.md)）：本守卫只覆盖**非 PHI 成员**的使用点；PHI 成员在
 > PHASE B 走 `replace_all_uses_with(lc, val)`，判 nil 的读点被整体改名、optional 丢掉 → isel 落到
 > `OP_NUM_NE`、兜底 `__ne__` 把 `nil != nil` 判为真（readline `-O2` 崩溃根因）。PHI 没有自己的定义，
 > 不能像非 PHI 那样只跳过单个使用点（跳过后那个使用点无值可读），所以那个 shape 只能在**合并阶段**
