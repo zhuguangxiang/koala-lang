@@ -573,3 +573,4 @@
 
 - [ ] 待修（2026-12-27 立项，原 gh-166 项 4 拆出独立跟踪）：-O2 编译 uint/int 混种窄化（如 `let w int64 = uint8(5); w + 1`）崩溃 isel.c:395 ASSERT(INLINED)，-O1 正常；触发是混种非位宽，var（build_ssa）/let（SCCP let 求值）双路径均丢类型边界，SCCP 拒折混种致双常量无 INLINED 到 isel；根源 irgen 隐式宽化缺 cast；修复方案待定（irgen 补 cast / 传播处转换 / 其他）；两用例置 UNSUPPORTED → [详情](issue-gh-173.md)
 
+

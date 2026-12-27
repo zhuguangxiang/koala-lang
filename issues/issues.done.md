@@ -248,3 +248,7 @@
 ## gh-167. de-ssa phi coalescing 在 local 声明处插入 class store 致 use-before-def（readline -O2 崩溃）
 
 - [x] 全部完成（2026-12-27）：① `_store_local_class` 遍历 `def_list` 补 move（消除 verify abort）；② `_phi_optional_clash` 合并守卫（readline -O2 崩溃根因），readline -O2 force 重建后 no-jit/JIT 各 30/30；遗留 `T? != T?` cgen.c:951 崩溃亦已修：前端对 optional 变量互比干净报错（nil 字面量比较全部支持）+ slot 兜底 `_default___eq__/__ne__` 双 nil 判相等（泛型路径）；新增 test_phi_coalesce_* / test_optional_ne / test_optional_nil_compare / test_generic_nil_eq，全量 lit 777/780（3 unsupported，0 失败） → [详情](done/issue-gh-167.md)
+
+## gh-175. test-*.sh 吞退出码：lit 有失败时脚本仍返回 0
+
+- [x] 已修复归档（2026-12-27）：三个 test-*.sh 无 set -e 且以 echo "Done." 结尾，lit/构建失败码被吞恒返回 0；修法为构建步骤 set -euo pipefail 失败即停 + lit-tests/koala-c-tests rc 聚合（lit 失败后 C 单测照跑）+ exit $rc；验证 bash -n ×3、等价桩三路径 rc=1/0/1、全量 debug 回归 781 发现/778 lit/3 unsupported/0 失败、ctest 18/18、退出码 0；与 #8/#60（运行时 panic 退出码 0）相关但不同层，后者仍开放 → [详情](done/issue-gh-175.md)
