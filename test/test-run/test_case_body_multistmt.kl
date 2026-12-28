@@ -1,0 +1,61 @@
+// RUN: koala %s | filecheck %s
+
+// A multi-statement case body must be wrapped in braces; this holds for generic,
+// plain-class and value arms alike. Inside a braced `case is T` body the subject
+// stays narrowed to T across statements.
+
+class Box {
+    var v int
+    func __init__(v int) { self.v = v }
+}
+
+func multi(v any) int {
+    switch v {
+        case is list[int]: {
+            var n = len(v)
+            print("list", n)
+        }
+        case is Box: {
+            print("box", v.v)
+            print("again")
+        }
+        case _: print("other")
+    }
+    return 0
+}
+
+func value_multi(v int) int {
+    switch v {
+        case 1: {
+            print("one")
+            print("two")
+        }
+        case _: print("other-int")
+    }
+    return 0
+}
+
+// A single-statement case body needs no braces; a terminal case body still makes
+// an exhaustive switch terminal.
+func single(v int) int {
+    switch v {
+        case 1: return 10
+        case _: return -1
+    }
+}
+
+func main() {
+    multi([1, 2, 3])
+    multi(Box(7))
+    multi("x")
+    value_multi(1)
+    print(single(1))
+}
+
+// CHECK: list 3
+// CHECK: box 7
+// CHECK: again
+// CHECK: other
+// CHECK: one
+// CHECK: two
+// CHECK: 10

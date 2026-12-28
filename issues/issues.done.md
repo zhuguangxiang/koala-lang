@@ -50,6 +50,10 @@
 
 - [x] 已修复归档（2026-11-22，commit `44b1c754`）：与 #23 合并修复，同一处 shadow LOAD 守卫；trait `is` 收窄形态并入 `test_narrow_global.kl` 覆盖（全局/字段/局部与参数对照/否定 `is` 的 else 分支）；2026-12-28 复核最小复现在 koala 与 koala -O 均输出 `a`，原「放局部或字段」绕法不再必要 → [详情](done/issue-25.md)
 
+## 27. 参数/实参列表右括号前换行会被 ASI 插入分号而报错
+
+- [x] 全部结案归档（2026-12-28）：ASI 尾随 `;` 容忍已修（param_list/call_expr/index_expr/tuple_expr 6 条产生式，零冲突，test_delim_newline_semi + test_grouped_paren_newline 钉住）；剩余项**尾逗号经用户裁定为设计不允许**——调用实参/形参/下标表保持拒绝 `f(1,)`/`func f(a int,)`/`a[0,]`（方案 A 曾实现 7 条产生式后整体回滚，koala.y 与 HEAD 零差异），list/map 字面量与单元素元组的既有逗号行为不变；设计说明已入手册 Functions 节；openai_demo.kl 应去尾逗号改写（koala/openai 模块缺失为独立问题）；NULL 崩溃守卫见 [gh-178](done/issue-gh-178.md) → [详情](done/issue-27.md)
+
 ## 28. enum 未实现 Equatable/Hashable/Printable，泛型约束检查失败
 
 - [x] 已修复：enum 自动实现 `Printable`/`Hashable`/`Equatable[E]`（无 `Comparable`），泛型约束、trait 变量、`hash()`/`fmt()`、跨包全部通过；顺带去掉 class 手写这两个 trait 的重复追加 → [详情](done/issue-28.md)
@@ -81,6 +85,10 @@
 ## 125. `let-else` 与 `panic()` 作终结语句：遗留项（已结案）
 
 - [x] 已结案：`let-else` 已实现；panic 落空边决定不做、`unreachable()` 已纳入终结判定 → [详情](done/issue-125.md)
+
+## 126. 解析与诊断问题：空 case 臂 EOF 无行号、case is 换行体须花括号、裸 var 静默失败、方法链断行
+
+- [x] 全部结案归档（2026-12-28）：①空 case 臂增 `CASE case_pattern_list ':' error` 产生式，定向报 `expected a statement in case body.`（行列齐全，仍按设计拒绝空臂）；②多语句体必须花括号（设计如此）——复测更正原边界（无花括号多语句体对值/类/泛型臂一律拒绝，并非仅泛型），回退一度误改的「接受多语句换行体」逻辑、恢复原语法（零冲突零警告）；③函数体裸 var/let 静默失败已被近期 NULL 守卫加固顺带修复（现报 `expected a type or '='.`），加测试钉住；④方法链断行经用户裁定「不是问题」（设计如此）不修；新增 test_case_body_multistmt.kl（花括号多语句可用）/ test_case_body_errors.kl（无花括号拒绝+空臂+裸 var/let），构建加 bison -Wall -Werror，三套回归 741/4/0、ctest 18/18/17；已入手册 switch 节 → [详情](done/issue-126.md)
 
 ## 130. `in` 配合 `!` 与 `||`：编译断言崩溃或条件恒假
 

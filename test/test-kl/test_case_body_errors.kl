@@ -1,0 +1,33 @@
+// RUN: ! koalac %s 2>&1 | filecheck %s
+
+// case-body diagnostics: a multi-statement body without braces is rejected (braces
+// are required), an empty case arm is rejected with a located diagnostic, and a bare
+// var/let with no type and no initializer is diagnosed in a function body.
+// '{{.*}}' skips the ANSI color codes between 'error:' and the message text.
+
+func braceless(v any) int {
+    switch v {
+        case is list[int]:
+            print("a")
+            print("b")
+        // CHECK: expected 'case' in switch body.
+        case _: return 0
+    }
+    return 0
+}
+
+func empty_arm(v int) int {
+    switch v {
+        case 1: return 1
+        case _:
+        // CHECK: expected a statement in case body.
+    }
+    return 0
+}
+
+func bare() {
+    var y
+    // CHECK: expected a type or '='.
+    let z
+    // CHECK: expected type or '='.
+}

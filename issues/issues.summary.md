@@ -97,10 +97,6 @@
 
 - [ ] 部分修复（1/5）：返回路径已修（`OP_DYNAMIC_CAST`）；体内 trait 分派、append 进 trait 容器仍崩 → [详情](issue-26.md)
 
-## 27. 参数/实参列表右括号前换行会被 ASI 插入分号而报错
-
-- [ ] 部分已修（2026-12-28）：`param_list` / `call_expr` / `index_expr` / `tuple_expr` 各加容忍尾随 `;` 的产生式（6 条，零冲突），openai_demo 的「`)` 独占行」形状已可用；仍不开尾逗号 `f(1,)`（NULL 路径崩溃已修，见 [gh-178](done/issue-gh-178.md)，容忍与否另行决策）→ [详情](issue-27.md)
-
 ## 50. 泛型一元运算符协议分发（`__neg__` / `__bitnot__`）
 
 - [ ] 未修复：语义层直接拒绝泛型类型的一元运算 → [详情](issue-50.md)
@@ -372,10 +368,6 @@
 ## 124. `OP_NUM_*` 全特性实现（VM handler 族）
 
 - [ ] 大部分完成：三族 TARGET 全齐、printer 9 条 case 已补（2026-12-20）；仅剩 `num.*` 比较跳转融合未做 → [详情](issue-124.md)
-
-## 126. 解析与诊断问题：空 case 臂 EOF 无行号、case is 换行体须花括号、裸 var 静默失败、方法链断行
-
-- [ ] 未修复：4 项均于 2026-11-22 以 koala 0.459（build 505）探针复现 → [详情](issue-126.md)
 
 ## 127. 类型系统限制：union 不能作返回类型、tuple 不隐式上转 any、`as any` 非法、pub 函数类型别名
 

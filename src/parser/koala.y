@@ -3229,6 +3229,14 @@ case_clause
         yyerrok;
         $$ = NULL;
     }
+    /* an empty case arm (no statement before the next case or '}') */
+    | CASE case_pattern_list ':' error
+    {
+        free_case_pattern_list($2);
+        kl_error(loc(@4), "expected a statement in case body.");
+        yyerrok;
+        $$ = NULL;
+    }
     ;
 
 case_pattern_list

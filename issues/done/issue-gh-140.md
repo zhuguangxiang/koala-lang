@@ -67,7 +67,7 @@ func main() { let x = }
 <summary><b>🔗 关联</b></summary>
 
 - [issue-154](issue-154.md)、[issue-155](issue-155.md)：同族已修（缺分号变体）。
-- [issue-126](../issue-126.md)：解析与诊断问题汇总（静默失败家族）。
+- [issue-126](issue-126.md)：解析与诊断问题汇总（静默失败家族）。
 - [gh-178](issue-gh-178.md)、[gh-179](issue-gh-179.md)：同批修复的其他 NULL 传播崩溃点。
 - GitHub: zhuguangxiang/koala-lang#140。
 

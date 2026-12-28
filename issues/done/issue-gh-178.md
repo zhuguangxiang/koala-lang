@@ -39,7 +39,7 @@ gdb 确认崩溃点分别为上述两行。
 <details>
 <summary><b>🔗 关联</b></summary>
 
-- [issue-27](../issue-27.md) 详情页原引用的 `#180` 为悬空编号（本地无 issue-180.md，当时 GitHub 最大编号 177），本 issue 即该崩溃的正式补号，issue-27 两处引用已改指本页。
+- [issue-27](issue-27.md) 详情页原引用的 `#180` 为悬空编号（本地无 issue-180.md，当时 GitHub 最大编号 177），本 issue 即该崩溃的正式补号，issue-27 两处引用已改指本页。
 - 尾逗号本身是否容忍是独立特性决策（见 issue-27），本 issue 只修崩溃。
 - 同族 NULL 传播加固见 [gh-179](issue-gh-179.md)。
 - GitHub: zhuguangxiang/koala-lang#178。
