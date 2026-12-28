@@ -164,9 +164,16 @@ func pass(xs ...int) int { print(xs[0])  print(xs!, typeof(xs!))  return 0 }
 <details>
 <summary><b>🔗 关联条目（91.9）</b></summary>
 
-- [#88](issue-88.md)（§90）已记的「可变参数 `...Trait` 接收类实例时 VM 崩溃」（打包 tuple 时元素未 `make_intf`）与本节**同源**，都在 `handle_valist_and_dfl_args()` 的打包处，宜一并设计。
-- [#87](issue-87.md)（§89）与 §90 已记的「泛型可变参数 `...T` 推断 `NYI()`」（`parser_generic.c:126` 的 `TYPE_VA_LIST` 分支）也在同一条链路上。
+- [#88](issue-88.md)（§90）曾记的「可变参数 `...Trait` 接收类实例时 VM 崩溃」（打包 tuple 时元素未
+  `make_intf`）**已修复**（2026-12-28 复测：逐元素 `make_intf` 后重建 tuple，见 #88 2️⃣），与本节**同源**，
+  都在 `handle_valist_and_dfl_args()` 的打包处。打包处现在已有元素转换逻辑，缺陷 A / B 的设计应基于
+  修复后的实现。2026-12-28 复测：缺陷 A（转发仍报 `expected 'int64', but got '...int64'`）、缺陷 B
+  （`count_bang(10, 20, 30)` 仍得 1）、缺陷 C（w1 形态仍报 bang 错误）**均仍复现**，本页状态不变。
+- [#87](issue-87.md)（§89）与 §90 曾记的「泛型可变参数 `...T` 推断 `NYI()`」（`parser_generic.c:126` 的
+  `TYPE_VA_LIST` 分支）也在同一条链路上；该 NYI **已修复**（2026-12-28 复测：`va(1, 2)` 不写类型实参
+  推断正常，见 #88 🧬1）。
 - 切片负下标语义：[#54](issue-54.md)（§11）。
 
 </details>
+
 </details>

@@ -1,0 +1,21 @@
+// RUN: ! koalac %s 2>&1 | filecheck %s
+// A ')' on its own line inserts ';' (auto-semicolon after an ID, a literal,
+// ')', ...). Argument lists, parameter lists, index brackets and tuples accept
+// it; a parenthesized expression must not, because without a ',' it cannot be
+// told apart from a one-element tuple -- accepting the ';' there would silently
+// turn the group into a tuple.
+
+func main() {
+    print((1 + 2
+    ))
+
+    // the inserted ';' is not an argument separator: two arguments still need a ','
+    print(int("1")
+    int("2"))
+}
+
+// CHECK: test_grouped_paren_newline.kl:9:16:
+// CHECK-SAME: expected ')'.
+// CHECK: test_grouped_paren_newline.kl:13:18:
+// CHECK-SAME: expected an expr list or ')'.
+// CHECK-NOT: error:

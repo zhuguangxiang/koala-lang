@@ -28,7 +28,7 @@ p3_case_empty.kl: error: unexpected end of file.
 koala: compilation failed
 ```
 
-exit 255。错误信息有文件名但**没有行列号**；给 default 臂加任意语句即编译通过。规避：default 臂必须有语句，或整臂删除（仅 `case is` 的 switch 合法）。同族见 [#7](issue-7.md)（单行块里 `let` 解析失败，同款 EOF 无行号）。
+exit 255。给 default 臂加任意语句即编译通过。规避：default 臂必须有语句，或整臂删除（仅 `case is` 的 switch 合法）。同族见 [#7](done/issue-7.md)（单行块里 `let` 解析失败，同款 EOF 无行号）。注：#7 的诊断质量修复（2026-12-28）后，本条兜底报错已带行列且不再误报 EOF（实测指向 `case _:` 后的 `}` 处 `5:5`，文案 `syntax error.`）；空臂被拒本身仍开。
 
 </details>
 

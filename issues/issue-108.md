@@ -2,7 +2,7 @@
 
 ← 返回 [问题列表](issues.summary.md)
 
-- [ ] 未实现 —— 计划约 2026-11-28 前后启动
+- [ ] 部分完成 —— 1️⃣ `enumerate` / `zip` 已实现（2026-12-28 复测确认）；2️⃣–6️⃣ 未实现（2️⃣ 顶层解构 2026-12-28 复测仍不支持）
 
 > 来源：`docs/Koala_TODO.md` §31（2026-10-28）
 
@@ -22,7 +22,7 @@
 ### 修复方案
 
 <details>
-<summary><b>1️⃣ `enumerate` / `zip`（规模 M，先设计）</b></summary>
+<summary><b>1️⃣ `enumerate` / `zip`（规模 M，先设计；✅ 已实现 2026-12-28）</b></summary>
 
 目标：`for (i, x) in enumerate(xs)` 与 `for (a, b) in zip(xs, ys)`。
 
@@ -36,6 +36,12 @@
 **文件**：`libs/std/builtin/*.kl`（或 native C），以及 3 个文档。**风险**：可能暴露泛型迭代器推断的缺口。
 
 **2026-10-28 核实：仍未解决。** `libs/std/builtin/enumerate.kl` 与 `zip.kl` 里只有注释掉的桩（`Enumerate[T] : Iterator[(int, T)]`、`Zip[T, U] : Iterator[(T, U)]`），所以 `enumerate(xs)` / `zip(xs, ys)` 报 "'enumerate' is not found"。§25 的清单把它们列在 `std/builtin` 下，但**尚未实现**。（同样见于 [#88](issue-88.md) 的泛型场景第 5 项。）
+
+**2026-12-28 复测：✅ 已实现。** `libs/std/builtin/enumerate.kl` / `zip.kl` 已是真实现：`std/builtin`
+自由函数 + `Enumerate[T]` / `Zip[T, U]` 惰性包装，可组合（如 `enumerate(zip(a, b))`）。实测
+`for (i, v) in enumerate([1, 2])`、`zip([1, 2, 3], [4, 5])`（在较短输入处停止，输出 `1 4 / 2 5`）、
+`enumerate("abc")`（`0 a / 1 b / 2 c`）、`enumerate(zip(...))` 均正常，默认 / `++ -O` / `KOALA_JIT=0`
+三种模式通过。上述待定问题已按实现落定；[#88](issue-88.md) 泛型场景第 5 项已同步标记完成。
 
 </details>
 
@@ -121,7 +127,8 @@ if let (host, port) = split_host_port(url) {
 <summary><b>🔗 关联</b></summary>
 
 - `if` 表达式的分支窄化缺失：见 [#63](issue-63.md) 第 1 项。
-- `enumerate` / `zip` 不可用：见 [#88](issue-88.md) 泛型场景第 5 项。
+- `enumerate` / `zip`：见 [#88](issue-88.md) 泛型场景第 5 项（2026-12-28 复测已实现，本页第 1️⃣ 项同步完成）。
 
 </details>
+
 </details>

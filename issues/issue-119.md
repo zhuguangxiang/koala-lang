@@ -146,7 +146,7 @@
 <summary><b>🔗 关联</b></summary>
 
 - [#120](issue-120.md)（§33）：同日发现的其他 bug，其中第 4 项（带泛型实参的 tuple 仍按不变比较）是本节第 2/3 项的延伸。
-- [#78](issue-78.md)：同一个 `isel_lower_binary()` 的 `c1 && c2`（两操作数都是常量）分支 `UNREACHABLE()` 路径（第 11 项）。
+- [#78](done/issue-78.md)：同一个 `isel_lower_binary()` 的 `c1 && c2`（两操作数都是常量）分支 `UNREACHABLE()` 路径（第 11 项）。注：该分支已于 2026-11-14 随 commit `6cdd2181` 修复（`lower_const` 物化后退回 reg 路径），本单第 11 项是否仍复现待复核。
 - [#106](issue-106.md)（§16）：`Heap[T : Comparable]` 一类泛型类 bound 崩溃，泛型不变性的邻近问题。
 
 ---

@@ -418,6 +418,9 @@ b\"              { YY_BYTES_BEGIN; }
     /* the last line has no newline: end its statement as a newline would. Once ';' is
        returned the token is ';', so the next call ends the input */
     YY_NEWLINE;
+    /* mark EOF in the token state so diagnostics can tell a real end of input
+       from an error detected at an ordinary token */
+    yyps->token = 0;
     yyterminate();
 }
 

@@ -5460,17 +5460,27 @@ ParserState *new_parser_state(ParserModule *pm, char *path, char *display_name)
     yyscan_t scanner;
     yylex_init_extra(ps, &scanner);
     yyset_in(in, scanner);
-    // make sure an aborted parse is not silent: 1 is a syntax error the
-    // recovery cannot handle (top_stmt catches errors, so it is the end of
-    // file), 2 is out of memory
+    /* make sure an aborted parse is not silent: 1 is a syntax error the
+       recovery cannot handle (it discards tokens until input runs out, so the
+       abort itself always looks like EOF), 2 is out of memory. err_loc/err_token
+       hold the lookahead recorded when the error was detected: word the message
+       as end-of-file only when the offending lookahead really was EOF.
+     */
     int ret = yyparse(ps, scanner);
     if (ret != 0 && ps->errors == 0) {
         if (ret == 2) {
             printf(BOLD("%s: ") ERROR_PREFIX "out of memory while parsing.\n", ps->filename);
+            ps->errors++;
+        } else if (ps->err_loc.line > 0) {
+            if (ps->err_token == 0) {
+                kl_error(ps->err_loc, "unexpected end of file.");
+            } else {
+                kl_error(ps->err_loc, "syntax error.");
+            }
         } else {
             printf(BOLD("%s: ") ERROR_PREFIX "unexpected end of file.\n", ps->filename);
+            ps->errors++;
         }
-        ps->errors++;
     }
     yylex_destroy(scanner);
 

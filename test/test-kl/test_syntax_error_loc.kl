@@ -1,0 +1,9 @@
+// RUN: not koalac %s 2>&1 | filecheck %s
+
+// issue-7: `top_stmt: error` reported loc(@1), the start of the skipped token
+// range (1:1 for a whole statement), instead of the offending token. Here the
+// missing '{' is detected at 'print' (line 9, column 9).
+
+// CHECK: 9:9: {{.*}}syntax error
+
+if true print(1)

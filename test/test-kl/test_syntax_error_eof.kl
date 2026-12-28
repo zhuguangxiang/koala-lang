@@ -1,0 +1,8 @@
+// RUN: not koalac %s 2>&1 | filecheck %s
+
+// issue-7: the abort fallback printed "unexpected end of file." with no
+// line/column. It now uses the lookahead location recorded at error detection,
+// which points at the unclosed '{' (line 8, column 19).
+
+// CHECK: 8:19: {{.*}}unexpected end of file.
+for i in range(2) {

@@ -1,0 +1,67 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala -O %s | filecheck %s
+// issue-7: a declaration may be the last statement of a single-line block
+// without a trailing ';'. Covers let/var/const/tuple declarations in bare
+// blocks and in if/for/while/loop bodies, plus scope and control groups.
+
+func touch(v int) int {
+    print("touch", v)
+    return v
+}
+
+func trailing_let() { let _a = 1 }
+
+func main() {
+    // trailing let in a for body, the initializer observes the loop variable
+    var s = 0
+    for i in range(3) { s += i; let _t = touch(i) }
+    print("s", s)
+
+    // trailing var in an if body, after a statement list
+    if true { let a = 1; print("a", a); var _b = a + 1 }
+
+    // trailing const in a bare block (const needs a constant initializer)
+    { const K = 5; print("K", K); const _J = K + 1 }
+
+    // trailing tuple declaration, '_' binds nothing
+    { let (a, b) = (1, 2); print("sum", a + b); let (_c, _d) = (3, 4) }
+
+    // trailing var without initializer is a plain declaration
+    { var x = 1; x += 1; print("x", x); var _y int }
+
+    // trailing let in while / loop bodies
+    var n = 0
+    while n < 2 { n += 1; let _w = n }
+    var m = 0
+    loop { m += 1; if m > 1 { break } let _l = m }
+
+    // the block scope does not leak: outer v stays 10
+    let v = 10
+    { let v = 20 }
+    print("v", v)
+
+    // nested single-line blocks
+    { { let _inner = 1 } }
+
+    // control groups: explicit ';' and multi-line blocks keep working
+    { let a = 1; }
+    {
+        let b = 2
+        print("b", b)
+    }
+    trailing_let()
+    print("done")
+}
+
+// CHECK: touch 0
+// CHECK-NEXT: touch 1
+// CHECK-NEXT: touch 2
+// CHECK-NEXT: s 3
+// CHECK-NEXT: a 1
+// CHECK-NEXT: K 5
+// CHECK-NEXT: sum 3
+// CHECK-NEXT: x 2
+// CHECK-NEXT: v 10
+// CHECK-NEXT: b 2
+// CHECK-NEXT: done
+// CHECK-NOT: {{.}}

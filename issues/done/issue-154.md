@@ -3,6 +3,7 @@
 ← [返回问题索引](../issues.summary.md)
 
 - [x] 已修复：`field_decl` 三分支补 `if ($$)` NULL 防护（与 `prefix_field_decl` 一致）；缺分号现报 `expected ';' or '='.` 语法诊断（exit 255，不再 SIGSEGV）；新增 2 个 lit 负向用例；debug lit 696/696 + ctest 14/14
+- [x] 回归后已恢复（2026-12-28）：实施 [#7](../issue-7.md) 时发现本修复**从未进入 git 历史**（全历史含 checkpoint 均无防护、`test_missing_semi.kl` 从未入库，`class A { var x int }` 在 HEAD 仍 SIGSEGV），疑似只改在工作区后被回退。已随 #7 一并恢复防护并重建 `test_missing_semi.kl`（FIELD prefix）；实测报 `expected field-decl or method-decl.`（exit 255，不崩），debug lit 732/732
 
 ---
 

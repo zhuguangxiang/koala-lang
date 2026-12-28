@@ -15,7 +15,20 @@
 #define STD_BUILTIN_PATH "std/builtin"
 #define PKG_PATH ps->pm->pkg_path
 
-#define yyerror(loc, ps, scanner, msg) ((void)0)
+/* record where the syntax error was detected (the offending lookahead) so
+   error recovery can point at it instead of the skipped token range; ps->token
+   is that lookahead (0 = EOF), kept so the abort fallback can word the message
+ */
+#define yyerror(loc, ps, scanner, msg) \
+    do { \
+        if (loc) { \
+            (ps)->err_loc.line = (loc)->first_line; \
+            (ps)->err_loc.col = (loc)->first_column; \
+            (ps)->err_loc.last_line = (loc)->last_line; \
+            (ps)->err_loc.last_col = (loc)->last_column; \
+            (ps)->err_token = (ps)->token; \
+        } \
+    } while (0)
 
 #define line(loc) ((loc).first_line)
 #define last_line(loc) ((loc).last_line)
@@ -785,7 +798,9 @@ top_stmt
     }
     | error {
         if (ps->errors == 0) {
-            kl_error(loc(@1), "syntax error");
+            /* loc(@1) spans the popped token range, i.e. the start of the
+               skipped statement; err_loc is the offending lookahead itself */
+            kl_error(ps->err_loc, "syntax error");
         }
         yyclearin; yyerrok;
         $$ = NULL;
@@ -1882,6 +1897,20 @@ param_list
         vector_concat($$, $3);
         vector_destroy($3);
     }
+    | id_type_arg_list semi
+    {
+        $$ = $1;
+    }
+    | kw_arg_list semi
+    {
+        $$ = $1;
+    }
+    | id_type_arg_list ',' kw_arg_list semi
+    {
+        $$ = $1;
+        vector_concat($$, $3);
+        vector_destroy($3);
+    }
     ;
 
 id_type_arg_list
@@ -2367,12 +2396,12 @@ field_decl
     : var_decl semi
     {
         $$ = $1;
-        var_set_where($$, VAR_FIELD);
+        if ($$) var_set_where($$, VAR_FIELD);
     }
     | let_decl semi
     {
         $$ = $1;
-        var_set_where($$, VAR_FIELD);
+        if ($$) var_set_where($$, VAR_FIELD);
     }
     | LET ID optional_type semi
     {
@@ -2639,6 +2668,58 @@ block
         $$ = $2;
         vector_push_back($$, &$3);
     }
+    | '{' let_decl '}'
+    {
+        $$ = vector_create_ptr();
+        if ($2) {
+            var_set_where($2, VAR_LOCAL);
+            vector_push_back($$, &$2);
+        }
+    }
+    | '{' var_decl '}'
+    {
+        $$ = vector_create_ptr();
+        if ($2) {
+            var_set_where($2, VAR_LOCAL);
+            vector_push_back($$, &$2);
+        }
+    }
+    | '{' const_decl '}'
+    {
+        $$ = vector_create_ptr();
+        if ($2) vector_push_back($$, &$2);
+    }
+    | '{' tuple_decl '}'
+    {
+        $$ = vector_create_ptr();
+        if ($2) vector_push_back($$, &$2);
+    }
+    | '{' local_list let_decl '}'
+    {
+        $$ = $2;
+        if ($3) {
+            var_set_where($3, VAR_LOCAL);
+            vector_push_back($$, &$3);
+        }
+    }
+    | '{' local_list var_decl '}'
+    {
+        $$ = $2;
+        if ($3) {
+            var_set_where($3, VAR_LOCAL);
+            vector_push_back($$, &$3);
+        }
+    }
+    | '{' local_list const_decl '}'
+    {
+        $$ = $2;
+        if ($3) vector_push_back($$, &$3);
+    }
+    | '{' local_list tuple_decl '}'
+    {
+        $$ = $2;
+        if ($3) vector_push_back($$, &$3);
+    }
     | '{' local_list error
     {
         free_stmt_list($2);
@@ -2690,12 +2771,12 @@ local
     | let_decl semi
     {
         $$ = $1;
-        var_set_where($$, VAR_LOCAL);
+        if ($$) var_set_where($$, VAR_LOCAL);
     }
     | var_decl semi
     {
         $$ = $1;
-        var_set_where($$, VAR_LOCAL);
+        if ($$) var_set_where($$, VAR_LOCAL);
     }
     | tuple_decl semi
     {
@@ -3636,6 +3717,11 @@ call_expr
         $$ = expr_from_call($1, $3);
         expr_set_loc($$, lloc(@1, @4));
     }
+    | primary_expr '(' call_arg_list semi ')'
+    {
+        $$ = expr_from_call($1, $3);
+        expr_set_loc($$, lloc(@1, @5));
+    }
     | primary_expr '(' error
     {
         expr_free($1);
@@ -3725,6 +3811,11 @@ index_expr
         // Foo[Bar, Baz]()
         $$ = expr_from_index($1, $3);
         expr_set_loc($$, lloc(@1, @4));
+    }
+    | primary_expr '[' index_expr_list semi ']'
+    {
+        $$ = expr_from_index($1, $3);
+        expr_set_loc($$, lloc(@1, @5));
     }
     | primary_expr '[' error
     {
@@ -4091,6 +4182,12 @@ tuple_expr
         vector_push_back($2, &$4);
         $$ = expr_from_tuple($2);
         expr_set_loc($$, lloc(@1, @5));
+    }
+    | '(' expr_list ',' expr semi ')'
+    {
+        vector_push_back($2, &$4);
+        $$ = expr_from_tuple($2);
+        expr_set_loc($$, lloc(@1, @6));
     }
     | '(' ')'
     {

@@ -1,0 +1,11 @@
+// RUN: not koalac %s 2>&1 | filecheck %s
+
+// issue-7: a 'for' without a block makes recovery run out of input; the
+// fallback now reports "syntax error." at the offending 'let' token (line 10,
+// column 23) -- not "unexpected end of file.", since the error was detected
+// at a real token, not at EOF.
+
+// CHECK: 10:23: {{.*}}syntax error.
+func main() {
+    for i in range(2) let x = 1
+}

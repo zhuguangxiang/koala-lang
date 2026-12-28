@@ -26,14 +26,29 @@
 
 - [x] 确认已修（2026-12-20）：`--display-name` 机制显示 `<string>`/`<stdin>`（与 `-e` 同批引入），各显示面无临时文件名泄漏；parse_args.test Case 21/22/24 锁定 → [详情](done/issue-5.md)
 
+## 7. 单行块里 `let` 解析失败
+
+- [x] 已修复归档（2026-12-28）：`block` 补 8 条尾置声明产生式（let/var/const/tuple），单行块尾置声明全部可用，并恢复 #154/#155 丢失的 NULL 防护；诊断质量一并修复（`err_loc` 记录出错 lookahead，`top_stmt: error` 与 EOF 兜底均指向出错 token）；三套回归 lit 735 过/0 失败/4 unsupported、ctest 18/18/17 → [详情](done/issue-7.md)
+
 ## 9. 误写 `p.0` 访问元组元素时，koalac 段错误
 
 - [x] 已修复：`p.0` 现在产生编译诊断，不再导致 `koalac` 段错误 → [详情](done/issue-9.md)
+
+## 14. 数字字面量后紧跟 `+` / `-`（无空格）词法报错
+
+- [x] 已修复归档（2026-12-27，经 gh-148，commit `949b5ed6`）：实际采用方案 A（词法删 `[+-]?` 前缀 + 语法层一元 +/- 折叠回字面量，Java/Rust 方案），非原倾向的 B；2026-12-28 复核全部复现形态通过（`2+3`/`a-1`/`(2+3)`/`[2+3,4]`/`arr[i-1]`/`f(n-1)`/`s[i+1:]`，`1e+5`/`1e-5`/`0x1F`/`-1` 语义保持）；等价测试已随 gh-148 入库（test_signed_literal_ops / test_int_lit / std test_int_literal）；klex/kparse 已迁出独立仓库，影响面失效；本单为 gh-148 重复报告，GitHub #14 以重复关闭 → [详情](done/issue-14.md)
 
 ## 18. dict 字面量混用 bool 键与 int 键时断言崩溃
 
 - [x] 已修复：bool/int 键相等性补操作数类型守卫，双向不再崩溃（runtime 既有缺陷，与 lowering 无关）；三构建回归 lit 724/724 → [详情](done/issue-18.md)
 
+## 23. 全局可选变量判空收窄后使用，ir_cast panic（既有缺陷）
+
+- [x] 已修复归档（2026-11-22，commit `44b1c754`）：shadow LOAD 对 `VAR_SCOPE_GLOBAL` 先 `klr_build_get_global` 再按需 cast（顺带补齐字段 `klr_build_get_field` 路径），与 #25 同根因一次结掉；回归 `test_narrow_global.kl` 同提交落地；2026-12-28 复核原复现与整跑在 koala / koala -O / --no-jit 及 debug HEAD 均通过，收窄域内回写不崩 → [详情](done/issue-23.md)
+
+## 25. 全局 trait 类型变量经 `is` 收窄后使用，ir_cast panic
+
+- [x] 已修复归档（2026-11-22，commit `44b1c754`）：与 #23 合并修复，同一处 shadow LOAD 守卫；trait `is` 收窄形态并入 `test_narrow_global.kl` 覆盖（全局/字段/局部与参数对照/否定 `is` 的 else 分支）；2026-12-28 复核最小复现在 koala 与 koala -O 均输出 `a`，原「放局部或字段」绕法不再必要 → [详情](done/issue-25.md)
 
 ## 28. enum 未实现 Equatable/Hashable/Printable，泛型约束检查失败
 
@@ -42,6 +57,10 @@
 ## 66. 无法创建空的元组列表 `list[(int, int)]`
 
 - [x] 已修复并关闭（2026-12-20）：两条空元组列表路径均可用（构造器 + 声明类型空字面量），诊断带 file:line；新增回归 test_empty_tuple_list.kl，koala/re 绕过已清理；lit 720/720、C 16/16、全库测试通过 → [详情](done/issue-66.md)
+
+## 78. 窄浮点类型的常量比较在后端失败
+
+- [x] 已修复归档（2026-11-14，commit `6cdd2181` feat:inlne&jit）：`isel_lower_binary` 的 `c1 && c2` 分支由 `UNREACHABLE()` 改为 `lower_const` 物化左操作数后退回 reg 路径（原建议策略二，现 isel.c:394）；2026-12-28 复核全部形态通过（float32/float16/bfloat16 常量比较，JIT/解释器/-O SSA/--no-inline/AOT 全路径）；test_number.kl less_f32 内联覆盖该分支，直接比较形态专名用例待补 → [详情](done/issue-78.md)
 
 ## 79. `bfloat16` 无法构造
 
@@ -97,11 +116,11 @@
 
 ## 154. 单行类体字段缺分号致解析器 NULL 解引用段错误（应报语法错误）
 
-- [x] 已修复：`field_decl` 三分支补 `if ($$)` NULL 防护；缺分号报 `expected ';' or '='.`（exit 255，不再 SIGSEGV）；新增 2 个 lit 负向用例；debug lit 696/696 + ctest 14/14 → [详情](done/issue-154.md)
+- [x] 已修复：`field_decl` 三分支补 `if ($$)` NULL 防护；缺分号报语法诊断（exit 255，不再 SIGSEGV）。2026-12-28 发现修复从未提交（HEAD 仍段错误），已随 #7 恢复防护并重建 test_missing_semi.kl → [详情](done/issue-154.md)
 
 ## 155. 单行块内 var/let 声明缺分号致解析器 NULL 解引用段错误（应报语法错误）
 
-- [x] 已修复：`local` 规则 `var_decl semi`/`let_decl semi` 两分支补 `if ($$)` NULL 防护（同 154）；缺分号报语法诊断（exit 255，不再 SIGSEGV）；新增 2 个 lit 负向用例；debug lit 698/698 + ctest 14/14 → [详情](done/issue-155.md)
+- [x] 已修复：`local` 规则 `var_decl semi`/`let_decl semi` 两分支补 `if ($$)` NULL 防护（同 154）；缺分号报语法诊断（exit 255，不再 SIGSEGV）。2026-12-28 发现修复从未提交（HEAD 仍段错误），已随 #7 恢复防护并重建 test_missing_semi.kl；`{ var x int }` 随 #7 转为合法 → [详情](done/issue-155.md)
 ## 157. `pkg1_native` 用 `%s` 打印 str：参数是子串时会多输出父字符串的内容
 
 - [x] 已修复（2026-12-20）：`swim` 改 `%.*s` + `STR_LEN`，重编 libpkg1_native.so；test_pkg_4.kl 增子串用例；debug/release/ASan lit 各 727/727 + C 16/16/15 → [详情](done/issue-157.md)

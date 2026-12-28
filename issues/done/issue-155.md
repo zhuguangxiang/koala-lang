@@ -3,6 +3,7 @@
 ← [返回问题索引](../issues.summary.md)
 
 - [x] 已修复：`local` 规则 `var_decl semi`/`let_decl semi` 两分支补 `if ($$)` NULL 防护（同 issue-154）；缺分号现报语法诊断（exit 255，不再 SIGSEGV）；新增 2 个 lit 负向用例；debug lit 698/698 + ctest 14/14
+- [x] 回归后已恢复（2026-12-28）：实施 [#7](../issue-7.md) 时发现本修复**从未进入 git 历史**（全历史含 checkpoint 均无防护、`test_missing_semi.kl` 从未入库，`func main() { let x int }` 在 HEAD 仍 SIGSEGV），疑似只改在工作区后被回退。已随 #7 一并恢复防护并重建 `test_missing_semi.kl`（LOCALVAR/LOCALLET prefix）。注意语义变化：#7 补产生式后 `func main() { var x int }` **转为合法**（无初始化尾置 var 声明），不再是错误用例；`let x int` 仍报 `expected '='.`，`var x int print(x)` 仍报 `expected ';' or '='.`，均不崩；debug lit 732/732
 
 ---
 

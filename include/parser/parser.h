@@ -135,6 +135,13 @@ typedef struct _ParserState {
 
     /* token */
     int token;
+    /* location of the lookahead when the last syntax error was detected;
+       recorded by yyerror so error recovery and the abort fallback can point
+       at the offending token instead of the skipped token range */
+    Loc err_loc;
+    /* the offending lookahead token itself (0 = EOF), recorded alongside
+       err_loc so the abort fallback can word the message correctly */
+    int err_token;
     /* multi-lines */
     int multi;
     /* errors */

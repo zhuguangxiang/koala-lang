@@ -1,0 +1,29 @@
+// RUN: not koalac %s 2>&1 | filecheck %s --check-prefix=FIELD
+// RUN: not koalac %s 2>&1 | filecheck %s --check-prefix=LOCALVAR
+// RUN: not koalac %s 2>&1 | filecheck %s --check-prefix=LOCALLET
+// RUN: not koalac %s 2>&1 | filecheck %s --check-prefix=BLOCKERR
+// RUN: not koalac %s 2>&1 | filecheck %s --check-prefix=TUPLEERR
+//
+// issue-154 / issue-155: a declaration missing its ';' must produce a syntax
+// diagnostic, not a NULL-deref segfault in the grammar action (var_set_where
+// on a NULL $$ from an error production). issue-7 error paths: a trailing
+// declaration with a broken initializer must also diagnose, not crash.
+// Each prefix requires its diagnostic, so a silent crash fails filecheck.
+
+class A { var x int }
+
+func f() { var x int print(x) }
+
+func g() { let x int }
+
+func h() { if true { let a = } }
+
+func k() { { let (a, b) = } }
+
+func main() {}
+
+// FIELD: expected field-decl or method-decl.
+// LOCALVAR: expected ';' or '='.
+// LOCALLET: expected '='.
+// BLOCKERR: expected an expr.
+// TUPLEERR: expected '='.
