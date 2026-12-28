@@ -1954,7 +1954,9 @@ static void remove_unreachable(Vector *stmts, int from_index)
 static int is_noreturn_call(Expr *exp)
 {
     if (!exp || exp->kind != EXPR_CALL_KIND) return 0;
-    Symbol *sym = ((CallExpr *)exp)->lhs->sym;
+    Expr *lhs = ((CallExpr *)exp)->lhs;
+    if (!lhs) return 0;
+    Symbol *sym = lhs->sym;
     if (!sym || sym->kind != SYM_FUNC) return 0;
     if (strcmp(sym->name, "panic") && strcmp(sym->name, "unreachable")) return 0;
     return !strcmp(sym->path, "std/builtin");

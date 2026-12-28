@@ -296,3 +296,15 @@
 
 - [x] 已修复归档（2026-12-27）：Java/Rust 方案——koala.l 五条数字规则删 `[+-]?`（保留指数内 `[eE][+-]?`），语法层 `expr_from_signed_unary` 把一元 +/- 折叠回字面量（2^63→INT64_MIN 特例、-INT64_MIN 与超界幅值诊断契约不变、非字面量不折叠）；新增 `signed_int_literal` 供 enum/annotation 使用，bison 零冲突；语义变化 `-1.to_str()` 现为类型错误须写 `(-1).to_str()`（全库无此写法，已入手册）；新增 test_signed_literal_ops / test_signed_literal_dot，扩展 test_int_lit 与 std test_int_literal；三套回归 debug/release/asan lit 各 727 过/3 unsupported/0 失败、ctest 18/18/17，std/koala 库与 examples 全过 → [详情](done/issue-gh-148.md)
 
+## gh-140. `let x = }` 缺右值致解析器段错误（issue-154/155 同族新变体，单行/多行均触发）
+
+- [x] 确认已修归档（2026-12-28 复测）：issue-7 单行块改造 + issue-154/155 同族 NULL 防护已覆盖，本轮未改代码；4 形态（let/var × 单行/多行）全部干净报 `expected an expr.` + `expected '}'.`（255）；新增 test_syntax_null_guard.kl（RHS 前缀计数锁定），三套回归 lit 各 738 过/4 unsupported/0 失败、ctest 18/18/17 → [详情](done/issue-gh-140.md)
+
+## gh-178. koalac 段错误：func 形参表尾逗号触发 func_decl 动作 NULL 解引用
+
+- [x] 已修复归档（2026-12-28）：`func_decl` 两分支（block 体/表达式体）补 `if ($$)` 防护，NULL 时释放 body/右值防泄漏；复测 `func f(a int,) {}` / `func f(a int,) = 1;` 均报 `expected a valid function declaration.`（255）；本 issue 为 issue-27 悬空引用 #180 的正式补号（两处引用已改指）；新增 test_syntax_null_guard.kl，三套回归 lit 各 738 过/4 unsupported/0 失败、ctest 18/18/17，bison 零冲突 → [详情](done/issue-gh-178.md)
+
+## gh-179. koalac 段错误：语法错误 NULL 传播——case_body 空表达式与元组赋值目标 NULL 元素
+
+- [x] 已修复归档（2026-12-28）：`case_body: expr` 补 `if ($1)`（NULL 保留空体块）、`is_noreturn_call` 补 lhs NULL 检查；同族加固 tuple_expr/元组赋值目标 push 补 `if ($4)`、call_expr/index_expr 不再包装 NULL 子表达式（释放实参/下标表）、NOT 对齐 `'?'` 防护；复测两崩溃输入均报诊断（255），release/asan 二进制探针全绿；新增 test_syntax_null_guard.kl，三套回归 lit 各 738 过/4 unsupported/0 失败、ctest 18/18/17 → [详情](done/issue-gh-179.md)
+

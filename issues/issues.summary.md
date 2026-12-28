@@ -99,7 +99,7 @@
 
 ## 27. 参数/实参列表右括号前换行会被 ASI 插入分号而报错
 
-- [ ] 部分已修（2026-12-28）：`param_list` / `call_expr` / `index_expr` / `tuple_expr` 各加容忍尾随 `;` 的产生式（6 条，零冲突），openai_demo 的「`)` 独占行」形状已可用；仍不开尾逗号 `f(1,)`（依赖 #180）→ [详情](issue-27.md)
+- [ ] 部分已修（2026-12-28）：`param_list` / `call_expr` / `index_expr` / `tuple_expr` 各加容忍尾随 `;` 的产生式（6 条，零冲突），openai_demo 的「`)` 独占行」形状已可用；仍不开尾逗号 `f(1,)`（NULL 路径崩溃已修，见 [gh-178](done/issue-gh-178.md)，容忍与否另行决策）→ [详情](issue-27.md)
 
 ## 50. 泛型一元运算符协议分发（`__neg__` / `__bitnot__`）
 
@@ -496,10 +496,6 @@
 ## gh-139. kldb 无赋值能力：`p p.y=3` 误报 no field，拟增独立 `set` 命令
 
 - [ ] 未实现：已选方案 A（独立 `set` + 字面量右值 + 类型校验，`p` 只读）；局部/全局类型校验来源待决 → [详情](issue-gh-139.md)
-
-## gh-140. `let x = }` 缺右值致解析器段错误（issue-154/155 同族新变体，单行/多行均触发）
-
-- [ ] 未修复：`let`/`var` 带 `=` 但右值缺失、后接 `}` 时 koalac NULL 解引用段错误（exit 139）零诊断；EOF 形态正常报错；待 gdb 定位动作补 NULL 防护 → [详情](issue-gh-140.md)
 
 ## gh-141. kldb v2：主循环迁移到 Koala（libs/koala/kldb）+ 命令行增强 + 协程支持
 

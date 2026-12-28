@@ -1,0 +1,55 @@
+// RUN: not koalac %s 2>&1 | filecheck %s --check-prefix=PROTO
+// RUN: not koalac %s 2>&1 | filecheck %s --check-prefix=TUPLE
+// RUN: not koalac %s 2>&1 | filecheck %s --check-prefix=CASE
+// RUN: not koalac %s 2>&1 | filecheck %s --check-prefix=RHS
+//
+// Syntax errors must produce diagnostics, not NULL-deref segfaults:
+// - a bad func proto (trailing comma in the param list) yields a NULL $$
+//   that func_decl used to dereference (block-body and expr-body forms);
+// - a NULL element in a tuple-assign target list used to reach the semantic
+//   walk and crash in is_noreturn_call;
+// - a case body expression reduced to NULL used to crash on $1->loc;
+// - gh-140: 'let/var x =' with a missing RHS before '}' (single-line and
+//   multi-line blocks).
+// Each prefix requires its diagnostics, so a silent crash fails filecheck.
+
+func bad_proto(a int,) {}
+
+func bad_expr_body(a int,) = 1;
+
+func tuple_target() { (a, b + ) = (1, 2) }
+
+func let_rhs() { let x = }
+
+func var_rhs() { var x = }
+
+let subject = 1
+switch subject {
+case 1: 1 +
+}
+
+// the switch arm error recovery consumes this function's closing '}' as its
+// recovery terminator; the multi-line variants below must still be diagnosed
+func after_switch() { let x = }
+
+func let_rhs_ml() {
+    let x =
+}
+
+func var_rhs_ml() {
+    var x =
+}
+
+func main() {}
+
+// PROTO: expected a valid function declaration.
+// PROTO: expected a valid function declaration.
+// TUPLE: expected an expr.
+// TUPLE: expected ')'.
+// CASE: expected 'case' in switch body.
+// RHS: expected an expr.
+// RHS: expected an expr.
+// RHS: expected an expr.
+// RHS: expected an expr.
+// RHS: expected an expr.
+// RHS: expected an expr.

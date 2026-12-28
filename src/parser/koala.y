@@ -1798,17 +1798,28 @@ func_decl
     : func_proto_decl block
     {
         $$ = $1;
-        ((FuncDeclStmt *)$$)->body = $2;
+        if ($$) {
+            ((FuncDeclStmt *)$$)->body = $2;
+        } else {
+            // bad proto after error recovery: drop the parsed body
+            free_stmt_list($2);
+        }
     }
     | func_proto_decl '=' value_expr semi
     {
         $$ = $1;
-        Vector *block = vector_create_ptr();
-        Stmt *s = stmt_from_expr($3);
-        stmt_set_loc(s, loc(@3));
-        vector_push_back(block, &s);
-        ((FuncDeclStmt *)$$)->body = block;
-        ((FuncDeclStmt *)$$)->is_expr_body = 1;
+        if ($$) {
+            Vector *block = vector_create_ptr();
+            if ($3) {
+                Stmt *s = stmt_from_expr($3);
+                stmt_set_loc(s, loc(@3));
+                vector_push_back(block, &s);
+            }
+            ((FuncDeclStmt *)$$)->body = block;
+            ((FuncDeclStmt *)$$)->is_expr_body = 1;
+        } else {
+            expr_free($3);
+        }
     }
     ;
 
@@ -2841,7 +2852,7 @@ assignment
     | '(' expr_list ',' expr ')' assign_operator expr
     {
         // (a, b) = t: the targets are a tuple literal of at least two items
-        vector_push_back($2, &$4);
+        if ($4) vector_push_back($2, &$4);
         Expr *lhs = expr_from_tuple($2);
         expr_set_loc(lhs, lloc(@1, @5));
         $$ = stmt_from_tuple_assign($6, loc(@6), lhs, $7);
@@ -3255,9 +3266,14 @@ case_body
     }
     | expr
     {
-        Stmt *s = stmt_from_expr($1);
-        stmt_set_loc(s, $1->loc);
-        $$ = case_body_single(s);
+        if ($1) {
+            Stmt *s = stmt_from_expr($1);
+            stmt_set_loc(s, $1->loc);
+            $$ = case_body_single(s);
+        } else {
+            // NULL expr from error recovery: keep an empty body block
+            $$ = case_body_single(NULL);
+        }
     }
     | assignment
     {
@@ -3691,8 +3707,12 @@ primary_expr
     | primary_expr NOT
     {
         // only optional type
-        $$ = expr_from_bang($1);
-        expr_set_loc($$, lloc(@1, @2));
+        if ($1 == NULL) {
+            $$ = NULL;
+        } else {
+            $$ = expr_from_bang($1);
+            expr_set_loc($$, lloc(@1, @2));
+        }
     }
     | primary_expr '?'
     {
@@ -3709,18 +3729,33 @@ primary_expr
 call_expr
     : primary_expr '(' ')'
     {
-        $$ = expr_from_call($1, NULL);
-        expr_set_loc($$, lloc(@1, @3));
+        // a NULL callee from error recovery must not be wrapped into a call
+        if ($1 == NULL) {
+            $$ = NULL;
+        } else {
+            $$ = expr_from_call($1, NULL);
+            expr_set_loc($$, lloc(@1, @3));
+        }
     }
     | primary_expr '(' call_arg_list ')'
     {
-        $$ = expr_from_call($1, $3);
-        expr_set_loc($$, lloc(@1, @4));
+        if ($1 == NULL) {
+            free_expr_list($3);
+            $$ = NULL;
+        } else {
+            $$ = expr_from_call($1, $3);
+            expr_set_loc($$, lloc(@1, @4));
+        }
     }
     | primary_expr '(' call_arg_list semi ')'
     {
-        $$ = expr_from_call($1, $3);
-        expr_set_loc($$, lloc(@1, @5));
+        if ($1 == NULL) {
+            free_expr_list($3);
+            $$ = NULL;
+        } else {
+            $$ = expr_from_call($1, $3);
+            expr_set_loc($$, lloc(@1, @5));
+        }
     }
     | primary_expr '(' error
     {
@@ -3809,13 +3844,23 @@ index_expr
         // Foo[Bar]()
         // FOO[Bar?]()
         // Foo[Bar, Baz]()
-        $$ = expr_from_index($1, $3);
-        expr_set_loc($$, lloc(@1, @4));
+        if ($1 == NULL) {
+            free_expr_list($3);
+            $$ = NULL;
+        } else {
+            $$ = expr_from_index($1, $3);
+            expr_set_loc($$, lloc(@1, @4));
+        }
     }
     | primary_expr '[' index_expr_list semi ']'
     {
-        $$ = expr_from_index($1, $3);
-        expr_set_loc($$, lloc(@1, @5));
+        if ($1 == NULL) {
+            free_expr_list($3);
+            $$ = NULL;
+        } else {
+            $$ = expr_from_index($1, $3);
+            expr_set_loc($$, lloc(@1, @5));
+        }
     }
     | primary_expr '[' error
     {
@@ -4179,13 +4224,13 @@ tuple_expr
     | '(' expr_list ',' expr ')'
     {
         // (1, "hello", [1,2,3])
-        vector_push_back($2, &$4);
+        if ($4) vector_push_back($2, &$4);
         $$ = expr_from_tuple($2);
         expr_set_loc($$, lloc(@1, @5));
     }
     | '(' expr_list ',' expr semi ')'
     {
-        vector_push_back($2, &$4);
+        if ($4) vector_push_back($2, &$4);
         $$ = expr_from_tuple($2);
         expr_set_loc($$, lloc(@1, @6));
     }
