@@ -1,0 +1,30 @@
+// RUN: koalac %s --package-name=std/prelude --irgen --enable-escape --dump=escape | filecheck %s
+
+// '@intrinsic' may carry '@noesc' just like '@native': the intrinsic impl only
+// reads the marked parameter. This mirrors std/prelude's print_intern(objs ...),
+// which is lowered to OP_PRINT; here a generic intrinsic keeps the call path so
+// the '@noesc' summary itself is exercised.
+@intrinsic
+@noesc(objs)
+func consume_intern(objs ...) {}
+
+// CHECK-LABEL: --- Escape Analysis [@consume_intern] ---
+// CHECK: param %objs : no-escape
+
+// The Koala wrapper is NOT annotated: its body is analyzed and should inherit the
+// no-escape verdict from the intrinsic, exactly as print inherits from print_intern.
+pub func consume(objs ...) {
+    consume_intern(objs)
+}
+
+// CHECK-LABEL: --- Escape Analysis [@consume] ---
+// CHECK: param %objs : no-escape
+
+// A caller building a tuple and handing it to the wrapper keeps the tuple local.
+pub func caller(n int) {
+    let t = (n, n)
+    consume(t)
+}
+
+// CHECK-LABEL: --- Escape Analysis [@caller] ---
+// CHECK: alloc %0 (build_tuple) : no-escape

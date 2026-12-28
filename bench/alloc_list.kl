@@ -1,5 +1,19 @@
 // Allocation profile: grow a list by append (dynamic realloc), then index-sum.
 // Go analogue: bench/go/alloc_list.go
+//
+// Escape-analysis reference (gh-157 step 4b): container-throughput workload, NOT
+// escape-sensitive -- the list escapes via the storage native append and is
+// dynamically indexed, so escape ON/OFF is ~1.01x (noise) even after step 4a.
+//
+// How to run (escape ON/OFF A/B). koala finds koalac via PATH, so prepend the
+// build dir or it picks up the installed old compiler:
+//
+//   export PATH=build/debug/bin:$PATH
+//   export LD_LIBRARY_PATH=build/debug/lib:test/test_pkg
+//   export KOALA_PATH=libs/std/dist/:libs/koala/dist/:test/:./
+//   hyperfine -w 3 -r 10 \
+//     'koala bench/alloc_list.kl' \
+//     'koala bench/alloc_list.kl ++ --enable-escape'
 
 func main() {
     let l = list[int]()

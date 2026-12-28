@@ -11,6 +11,8 @@
 #include "cgen.h"
 #include "cmd.h"
 #include "domtree.h"
+#include "escape.h"
+#include "sroa.h"
 #include "isel.h"
 #include "koalapath.h"
 #include "log.h"
@@ -44,6 +46,7 @@ static void usage(void)
         "  --cgen               Enable code generation stage.\n"
         "  --fusion             Enable fusion optimization passes.\n"
         "  --tail-call          Enable tail call optimization.\n"
+        "  --enable-escape      Run escape analysis (no-op under -g).\n"
         "  --build-stdlib       Build the Koala standard library.\n"
         "  --write-klc          Write the compiled output to a .klc file.\n"
         "  --int-trap           Enable trap checking for integer cast.\n"
@@ -62,6 +65,8 @@ static void usage(void)
         "                           code      - codegen output\n"
         "                           itable    - dump interface table\n"
         "                           locals    - dump local name table (debug profile)\n"
+        "                           escape    - escape analysis verdicts (needs --enable-escape)\n"
+        "                           sroa-ir   - IR after scalar replacement (needs --enable-escape)\n"
         "                           all       - dump all stages\n"
         "  --display-name=<name>\n"
         "                       Name of a single source file in errors and line info.\n"
@@ -152,6 +157,10 @@ static DumpFlags parse_dump_flags(const char *s)
             flags |= DUMP_ITABLE;
         else if (str_equal(tok, "locals"))
             flags |= DUMP_LOCALS;
+        else if (str_equal(tok, "escape"))
+            flags |= DUMP_ESCAPE;
+        else if (str_equal(tok, "sroa-ir"))
+            flags |= DUMP_SROA_IR;
         else if (str_equal(tok, "all"))
             flags |= DUMP_ALL;
 
@@ -221,6 +230,7 @@ static void parse_command(int argc, char *argv[])
         { "unroll", no_argument, 0, 18 },
         { "rsi", no_argument, 0, 19 },
         { "display-name", required_argument, 0, 20 },
+        { "enable-escape", no_argument, 0, 21 },
         { NULL, 0, NULL, 0 },
     };
 
@@ -322,6 +332,10 @@ static void parse_command(int argc, char *argv[])
 
             case 20:
                 display_name = optarg;
+                break;
+
+            case 21:
+                cmd_opt.enable_escape = 1;
                 break;
 
             /*
@@ -647,6 +661,17 @@ static int compile(ParserModule *pm)
     // after irgen, all generic functions are specialized
     if (inline_enabled()) {
         kl_inline(m);
+    }
+
+    /*
+     * escape analysis (read-only) then scalar replacement of non-escaping objects,
+     * right after inline so the verdicts see the inlined bodies, and before the
+     * cleanup passes so the slots and constants SROA exposes get folded and
+     * SSA-promoted by the regular pipeline
+     */
+    if (escape_enabled()) {
+        kl_escape_pass(m);
+        kl_sroa_pass(m);
     }
 
     if (opt_enabled()) {

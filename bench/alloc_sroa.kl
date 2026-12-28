@@ -1,0 +1,42 @@
+// Escape-analysis microbenchmark (gh-157 step 4b): SROA scalar-replacement probe.
+// Each iteration allocates a short-lived Point, writes its two fields, and reads
+// them back locally -- no native call, no storage, never retained. The Point is
+// strictly non-escaping.
+//
+// What it measures:
+//   - escape OFF: 2M heap Point allocations + GC pressure (baseline).
+//   - escape ON: SROA (step 2) scalar-replaces the Point into registers and
+//     deletes the per-iteration allocation -> large speedup (~7.5x measured).
+//
+// Unlike bench/alloc_escape.kl, the Point here never passes through a native, so
+// SROA applies WITHOUT step 4a (native noescape summaries). Contrast
+// bench/alloc_list.kl (container throughput, ~0 escape benefit even after 4a).
+//
+// How to run (escape ON/OFF A/B). koala finds koalac via PATH, so prepend the
+// build dir or it picks up the installed old compiler:
+//
+//   export PATH=build/debug/bin:$PATH
+//   export LD_LIBRARY_PATH=build/debug/lib:test/test_pkg
+//   export KOALA_PATH=libs/std/dist/:libs/koala/dist/:test/:./
+//   hyperfine -w 3 -r 10 \
+//     'koala bench/alloc_sroa.kl' \
+//     'koala bench/alloc_sroa.kl ++ --enable-escape'
+//
+// Escape verdicts:
+//   koalac bench/alloc_sroa.kl --ssa --enable-escape --dump=escape
+
+class Point {
+    var x int
+    var y int
+}
+
+func main() {
+    var sum = 0
+    for i in range(0, 2000000) {
+        let p = Point()
+        p.x = i
+        p.y = i + 1
+        sum += p.x * p.x + p.y * p.y
+    }
+    print(sum)
+}

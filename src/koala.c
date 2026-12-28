@@ -129,6 +129,10 @@ static int compile(const char *input, const char *display_name, const char *outp
         argv[n++] = "--rsi";
     }
 
+    if (opt->enable_escape) {
+        argv[n++] = "--enable-escape";
+    }
+
     if (opt->dump) {
         snprintf(buf_2, sizeof(buf_2), "--dump=%s", opt->dump);
         argv[n++] = buf_2;

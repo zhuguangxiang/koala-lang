@@ -5,6 +5,7 @@
 
 #include "cgen.h"
 #include "cmd.h"
+#include "escape.h"
 #include "klc.h"
 #include "parser.h"
 
@@ -91,6 +92,55 @@ static void write_meta_global(VarSymbol *var, KlcFile *klc)
     klc_add_var(klc, var->name, var->ts->signature, dfl_val_idx, flags);
 }
 
+/*
+ * The escape summary to serialize for a function: the hand-written '@noesc'
+ * contract names plus every reference parameter the escape analysis proved
+ * KLR_ESC_NONE. The verdict is a property of the function body (caller
+ * independent), so it is exported for any function with an analyzed body,
+ * including the implicit 'self' of an instance method. The two-level verdict
+ * (NONE/GLOBAL) is fully encoded by the NONE set: an unlisted reference
+ * parameter falls back to the reader's conservative GLOBAL default, and a
+ * scalar is NONE by its type. An opaque function has no analyzed body, so only
+ * its hand-written contract is exported.
+ */
+static Vector *collect_noesc_names(FuncSymbol *fn_sym)
+{
+    Vector *names = vector_create_ptr();
+
+    /* the hand-written '@noesc' contract first, so its names keep their order */
+    if (fn_sym->noesc_params) {
+        char *name;
+        vector_foreach(name, fn_sym->noesc_params) {
+            vector_push_back(names, &name);
+        }
+    }
+
+    /* then the inferred no-escape reference parameters of the analyzed body */
+    KlrValue *ir = fn_sym->ir_val;
+    if (ir && klr_is_func(ir)) {
+        KlrFunc *fn = (KlrFunc *)ir;
+        KlrParam *param;
+        vector_foreach(param, &fn->params) {
+            KlrValue *pv = (KlrValue *)param;
+            if (param->escape != KLR_ESC_NONE) continue;
+            if (!klr_type_may_ref(pv->ts)) continue;
+            if (!pv->name || !pv->name[0]) continue;
+
+            int found = 0;
+            char *n;
+            vector_foreach(n, names) {
+                if (str_equal(n, pv->name)) {
+                    found = 1;
+                    break;
+                }
+            }
+            if (!found) vector_push_back(names, &pv->name);
+        }
+    }
+
+    return names;
+}
+
 static void write_meta_func(FuncSymbol *fn_sym, KlcKlass *klass, KlcFile *klc)
 {
     int flags = 0;
@@ -172,6 +222,25 @@ static void write_meta_func(FuncSymbol *fn_sym, KlcKlass *klass, KlcFile *klc)
             }
         }
     }
+
+    /*
+     * '@noesc' escape summary: the parameter names ride as bare-id annotation
+     * params (which = ANNOT_PARAM_ID), so they survive the .klc round-trip and
+     * load_func can rebuild noesc_params for the escape analysis. The list merges
+     * the hand-written contract with the inferred no-escape parameters (see
+     * collect_noesc_names), so a koala wrapper like 'print' carries its summary
+     * too. This reuses write_anns: no new field and no .klc format change.
+     */
+    Vector *noesc_names = collect_noesc_names(fn_sym);
+    if (!vector_empty(noesc_names)) {
+        klc_func_add_ann(fn, "noesc", NULL, NULL);
+        KlcAnnot *ann = vector_get(&fn->anns, vector_size(&fn->anns) - 1);
+        char *name;
+        vector_foreach(name, noesc_names) {
+            klc_func_add_ann_param(fn, ann, name, ANNOT_PARAM_ID, 0, NULL);
+        }
+    }
+    vector_destroy(noesc_names);
 }
 
 static void write_meta_field(VarSymbol *fld_sym, KlcKlass *klass)

@@ -38,24 +38,46 @@
 #define loc(l) (Loc){line(l), col(l), last_line(l), last_col(l)}
 #define lloc(l, r) (Loc){line(l), col(l), last_line(r), last_col(r)}
 
-/* combine two annotations on one declaration: only '@specialized' + '@native'
-   (in either order) is allowed. Normalized so '@specialized' stays in 'ann'
-   (the specialized machinery reads it unchanged) and '@native' goes to 'ann2'
-   (is_native_func checks it, so the clones inherit SYM_FLAGS_NATIVE). */
+/* combine two annotations on one declaration. Allowed pairs (either order):
+   - '@specialized' + '@native': normalized so '@specialized' stays in 'ann'
+     (the specialized machinery reads it unchanged) and '@native' goes to 'ann2'
+     (is_native_func checks it, so the clones inherit SYM_FLAGS_NATIVE).
+   - '@native'/'@intrinsic' + '@noesc': the '@native'/'@intrinsic' stays in 'ann'
+     and the '@noesc' escape summary is routed to the dedicated 'noesc' slot
+     (check_noesc_annotation). An @intrinsic lowered to a read-only opcode still
+     carries the summary as its source-level contract. */
 static PrefixFlags combine_two_annotations(ParserState *ps, PrefixFlags x, PrefixFlags y)
 {
     Annotation *a = &x.ann;
     Annotation *b = &y.ann;
     int a_spec = a->ident && !strcmp(a->ident, "specialized");
     int a_nat = a->ident && !strcmp(a->ident, "native");
+    int a_intr = a->ident && !strcmp(a->ident, "intrinsic");
+    int a_noesc = a->ident && !strcmp(a->ident, "noesc");
     int b_spec = b->ident && !strcmp(b->ident, "specialized");
     int b_nat = b->ident && !strcmp(b->ident, "native");
-    if (!((a_spec && b_nat) || (a_nat && b_spec))) {
-        kl_error(b->id_loc,
-                 "only '@specialized' and '@native' can be combined on a declaration");
-    }
+    int b_intr = b->ident && !strcmp(b->ident, "intrinsic");
+    int b_noesc = b->ident && !strcmp(b->ident, "noesc");
 
     PrefixFlags r;
+    if (((a_nat || a_intr) && b_noesc) || (a_noesc && (b_nat || b_intr))) {
+        /* keep '@native'/'@intrinsic' in ann, route '@noesc' to the dedicated slot */
+        if (a_nat || a_intr) {
+            r = x;
+            r.noesc = y.ann;
+        } else {
+            r = y;
+            r.noesc = x.ann;
+        }
+        return r;
+    }
+
+    if (!((a_spec && b_nat) || (a_nat && b_spec))) {
+        kl_error(b->id_loc,
+                 "only '@specialized'+'@native' or '@native'/'@intrinsic'+'@noesc' can be "
+                 "combined on a declaration");
+    }
+
     if (a_spec) {
         r = x;
         r.ann2 = y.ann;
@@ -963,6 +985,14 @@ annot_param
         Buffer *buf = &ps->sbuf;
         param->sval = atom_nstr(buf->buf, buf->len);
         param->which = ANNOT_PARAM_STR;
+        $$ = param;
+    }
+    | ID
+    {
+        /* bare identifier, e.g. '@noesc(a, b)' parameter names */
+        AnnotParam *param = mm_alloc_obj(param);
+        param->key = $1;
+        param->which = ANNOT_PARAM_ID;
         $$ = param;
     }
     ;

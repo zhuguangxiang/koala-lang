@@ -1,0 +1,19 @@
+// RUN: koalac %s --irgen --enable-escape --dump=escape | filecheck %s
+
+// The synthesized __eq__ is a @native stub, so it is opaque: an object handed
+// to it escapes even though the stub's koala body is just 'unreachable'. The
+// verdict comes from the marker, never from reading the stub body.
+
+class Node {
+    var val int = 0
+    func __init__(_v int) { val = _v }
+}
+
+// CHECK-LABEL: --- Escape Analysis [@cmp] ---
+// CHECK: alloc %0 (new) : escapes
+// CHECK: alloc %1 (new) : escapes
+func cmp() bool {
+    let a = Node(1)
+    let b = Node(2)
+    return a == b
+}

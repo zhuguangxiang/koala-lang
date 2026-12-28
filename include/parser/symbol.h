@@ -144,6 +144,9 @@ typedef struct _FuncSymbol {
     char *ann_key;
     char *ann_val;
     Vector *ann_params; // Vector<AnnotParam*>
+    /* '@noesc' parameter names (Vector<char*>); NULL if none. Escape summary:
+       these params are only read by the native impl, never stored/returned. */
+    Vector *noesc_params;
     /* return type */
     TypeSpec *ret;
     /* ArgInfo list */

@@ -1179,6 +1179,7 @@ static void func_decl_stmt_free(Stmt *stmt)
 
     annotation_free(&s->flags.ann);
     annotation_free(&s->flags.ann2);
+    annotation_free(&s->flags.noesc);
 
     Vector *tps = s->tps;
     TypeParamDecl *tp;

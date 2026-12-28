@@ -1,0 +1,58 @@
+// RUN: koalac %s --irgen --enable-escape --dump=escape | filecheck %s
+
+class Point {
+    var x int = 0
+    var y int = 0
+    func __init__(_x int, _y int) { x = _x; y = _y }
+}
+
+// a native that only reads its argument: '@noesc' keeps the caller's object local
+@native
+@noesc(p)
+func read_pt(p Point) int {}
+
+// CHECK-LABEL: --- Escape Analysis [@read_pt] ---
+// CHECK: param %p : no-escape
+
+func noesc_caller() int {
+    let p = Point(1, 2)
+    return read_pt(p)
+}
+
+// CHECK-LABEL: --- Escape Analysis [@noesc_caller] ---
+// CHECK: alloc %0 (new) : no-escape
+
+// the same native without '@noesc': the argument conservatively escapes
+@native
+func keep_pt(p Point) int {}
+
+// an opaque reference parameter is conservatively escaped by default
+// CHECK-LABEL: --- Escape Analysis [@keep_pt] ---
+// CHECK: param %p : escapes
+
+func plain_caller() int {
+    let p = Point(3, 4)
+    return keep_pt(p)
+}
+
+// CHECK-LABEL: --- Escape Analysis [@plain_caller] ---
+// CHECK: alloc %0 (new) : escapes
+
+// only the marked parameter is read-only; the unmarked one still escapes
+@native
+@noesc(a)
+func two_pt(a Point, b Point) int {}
+
+// CHECK-LABEL: --- Escape Analysis [@two_pt] ---
+// CHECK: param %a : no-escape
+// CHECK: param %b : escapes
+
+func two_caller() int {
+    let p = Point(5, 6)
+    let q = Point(7, 8)
+    return two_pt(p, q)
+}
+
+// CHECK-LABEL: --- Escape Analysis [@two_caller] ---
+// CHECK: alloc %0 (new) : no-escape
+// CHECK: alloc %1 (new) : escapes

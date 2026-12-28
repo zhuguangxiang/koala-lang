@@ -1,0 +1,151 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ --ssa | filecheck %s
+// RUN: koala %s ++ --enable-escape | filecheck %s
+// RUN: koala %s ++ --ssa --enable-escape | filecheck %s
+
+// Scalar replacement of non-escaping objects must not change observable results:
+// field writes / reads, constructor defaults, zero-init reads, float / bool fields,
+// a fresh object per loop iteration, and an object that escapes through a return.
+
+class Point {
+    var x int
+    var y int
+}
+
+class Box {
+    var v int = 7
+}
+
+class Flags {
+    var on bool = true
+    var ratio float = 0.5
+}
+
+func dist() int {
+    let p = Point()
+    p.x = 3
+    p.y = 4
+    return p.x * p.x + p.y * p.y
+}
+
+func default_read() int {
+    let b = Box()
+    return b.v
+}
+
+// a constant field default feeding a constant binary: the rewrite must not leave
+// two constant operands behind (isel asserts such binaries came from the inliner)
+func default_mul() int {
+    let b = Box()
+    return b.v * 100
+}
+
+func zero_read() int {
+    let p = Point()
+    return p.x + p.y
+}
+
+func flags() {
+    let f = Flags()
+    print(f.on, f.ratio)
+    f.on = false
+    f.ratio = 2.5
+    print(f.on, f.ratio)
+}
+
+func loop_sum(n int) int {
+    var s = 0
+    for i in range(n) {
+        let p = Point()
+        p.x = i
+        p.y = i + 1
+        s = s + p.x + p.y
+    }
+    return s
+}
+
+func make() Point {
+    let p = Point()
+    p.x = 9
+    return p
+}
+
+func tup_sum(a int, b int) int {
+    let t = (a, b)
+    return t[0] + t[1]
+}
+
+func tup_snapshot() int {
+    var x = 1
+    let t = (x, x + 10)
+    x = 2
+    return t[0] * 100 + t[1]
+}
+
+func tup_loop(n int) int {
+    var s = 0
+    for i in range(n) {
+        let t = (i, i * 2)
+        s = s + t[0] + t[1]
+    }
+    return s
+}
+
+func tup_dyn(idx int, a int) int {
+    let t = (a, a + 1)
+    return t[idx]
+}
+
+func tup_escape(a int) (int, int) {
+    let t = (a, a + 1)
+    return t
+}
+
+func tup_obj() int {
+    let p = Point()
+    p.x = 5
+    let t = (p,)
+    return t[0].x
+}
+
+// an all-constant tuple is a shared const-pool object, not an allocation site;
+// its constant-index reads (also nested) fold in const-copy-prop
+func const_tup_nested() int {
+    let t = (1, (2, 3))
+    return t[1][0] + t[0]
+}
+
+func main() {
+    print(dist())
+    print(default_read())
+    print(default_mul())
+    print(zero_read())
+    flags()
+    print(loop_sum(5))
+    let q = make()
+    print(q.x)
+    print(tup_sum(3, 4))
+    print(tup_snapshot())
+    print(tup_loop(4))
+    print(tup_dyn(1, 8))
+    let e = tup_escape(5)
+    print(e[0] + e[1])
+    print(tup_obj())
+    print(const_tup_nested())
+}
+
+// CHECK: 25
+// CHECK-NEXT: 7
+// CHECK-NEXT: 700
+// CHECK-NEXT: 0
+// CHECK-NEXT: true 0.5
+// CHECK-NEXT: false 2.5
+// CHECK-NEXT: 25
+// CHECK-NEXT: 9
+// CHECK-NEXT: 7
+// CHECK-NEXT: 111
+// CHECK-NEXT: 18
+// CHECK-NEXT: 9
+// CHECK-NEXT: 11
+// CHECK-NEXT: 5
+// CHECK-NEXT: 3

@@ -1,0 +1,53 @@
+// Escape-analysis microbenchmark (gh-157 step 4b). NOT a general throughput
+// benchmark -- it exists specifically to measure escape analysis.
+//
+// Each iteration allocates a short-lived Point, writes its two fields, then
+// passes it ONLY to read-only natives (str -> len) before discarding it. The
+// Point never escapes semantically: nothing retains it, no storage native
+// (append/insert/map[k]=v) ever sees it.
+//
+// What it measures:
+//   - escape OFF: 2M heap Point allocations + GC pressure (baseline).
+//   - escape ON + native noescape summaries (step 4a): the Point stays NONE,
+//     SROA scalar-replaces it into registers and deletes the per-iteration
+//     allocation -> large speedup.
+//
+// IMPORTANT: until step 4a lands, escape.c judges every native-call argument
+// GLOBAL, so str(p)/len(...) force the Point to escape and escape ON/OFF shows
+// ~0 difference here. The gain appears once read-only natives (str/len/print/
+// hash/==/contains) are marked @noescape. Contrast bench/alloc_list.kl, whose
+// list escapes via the STORAGE native append and is dynamically indexed, so it
+// sees ~0 escape benefit even after 4a.
+//
+// How to run (escape ON/OFF A/B). koala finds koalac via PATH, so prepend the
+// build dir or it picks up the installed old compiler:
+//
+//   export PATH=build/debug/bin:$PATH
+//   export LD_LIBRARY_PATH=build/debug/lib:test/test_pkg
+//   export KOALA_PATH=libs/std/dist/:libs/koala/dist/:test/:./
+//   hyperfine -w 3 -r 10 \
+//     'koala bench/alloc_escape.kl' \
+//     'koala bench/alloc_escape.kl ++ --enable-escape'
+//
+// Escape verdicts:
+//   koalac bench/alloc_escape.kl --ssa --enable-escape --dump=escape
+
+class Point : ToString {
+    var x int
+    var y int
+
+    func to_str() str {
+        return "Point"
+    }
+}
+
+func main() {
+    var sum = 0
+    for i in range(0, 2000000) {
+        let p = Point()
+        p.x = i
+        p.y = i + 1
+        sum += len(str(p))
+    }
+    print(sum)
+}

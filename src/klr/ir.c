@@ -6,6 +6,7 @@
 #include "ir.h"
 #include <string.h>
 #include "domtree.h"
+#include "escape.h"
 #include "log.h"
 #include "mm.h"
 
@@ -827,6 +828,17 @@ KlrValue *klr_func_add_param(KlrValue *val, TypeSpec *ts, char *name)
     KlrFunc *fn = (KlrFunc *)val;
     KlrParam *param = mm_alloc_obj(param);
     INIT_KLR_VALUE(param, KLR_VALUE_PARAM, klr_lower_type(ts), name);
+
+    /* a scalar parameter is passed by value and can never escape; a reference
+     * parameter stays conservative until kl_escape_pass proves it clean.
+     */
+    if (klr_type_may_ref(param->ts)) {
+        param->escape = KLR_ESC_GLOBAL;
+    } else {
+        param->escape = KLR_ESC_NONE;
+    }
+    param->noescape = 0;
+
     vector_push_back(&fn->params, &param);
     return (KlrValue *)param;
 }

@@ -26,6 +26,7 @@ typedef struct _AnnotParam {
     int which;
 #define ANNOT_PARAM_INT 1
 #define ANNOT_PARAM_STR 2
+#define ANNOT_PARAM_ID  3
 } AnnotParam;
 
 typedef struct _Annotation {
@@ -45,6 +46,11 @@ typedef struct _PrefixFlags {
     only the '@specialized' + '@native' combination is allowed
     */
     Annotation ann2;
+    /*
+    '@noesc' escape summary, routed here when combined with '@native'
+    (see combine_two_annotations); empty unless present.
+    */
+    Annotation noesc;
 } PrefixFlags;
 
 /* identifier */

@@ -1,0 +1,18 @@
+// RUN: koalac %s --package-name=std/prelude --irgen --enable-escape --dump=escape | filecheck %s
+
+// Same intrinsic/wrapper pair as test_escape_intrinsic_noesc.kl, but WITHOUT a
+// downstream caller of the wrapper. The wrapper's '@noesc' inheritance must not
+// depend on whether some other function happens to call it.
+@intrinsic
+@noesc(objs)
+func consume_intern(objs ...) {}
+
+// CHECK-LABEL: --- Escape Analysis [@consume_intern] ---
+// CHECK: param %objs : no-escape
+
+pub func consume(objs ...) {
+    consume_intern(objs)
+}
+
+// CHECK-LABEL: --- Escape Analysis [@consume] ---
+// CHECK: param %objs : no-escape

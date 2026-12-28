@@ -475,6 +475,8 @@ static KlrValue *_add_literal(ParserState *ps, Literal *lit)
 }
 
 static KlrValue *get_callable(ParserState *ps, Symbol *sym);
+static int is_noesc_param(FuncSymbol *sym, char *name);
+static uint64_t noesc_param_mask(FuncSymbol *sym);
 
 /* bytes are mutable: an evaluation of a bytes constant copies it, like a list
  * literal. The copy is a plain static-method call, `bytes.from_bytes(lit)`:
@@ -523,6 +525,7 @@ static void emit_ir_ident(ParserState *ps, Expr *exp)
                 ASSERT(parent && parent->kind == SYM_PACKAGE);
                 val = klr_add_ext_func(MOD, parent->name, func_sym->ret, sym->name);
                 ((KlrExtFunc *)val)->proto = func_sym->ts;
+                ((KlrExtFunc *)val)->noesc_mask = noesc_param_mask(func_sym);
             } else if (sym->kind == SYM_VAR) {
                 Symbol *parent = sym->parent;
                 ASSERT(parent && parent->kind == SYM_PACKAGE);
@@ -1603,8 +1606,10 @@ static KlrValue *get_class_method(ParserState *ps, Symbol *sym)
 static KlrValue *get_callable(ParserState *ps, Symbol *sym)
 {
     if (sym->ir_val) {
-        if (klr_is_extfunc(sym->ir_val) && !((KlrExtFunc *)sym->ir_val)->proto) {
-            ((KlrExtFunc *)sym->ir_val)->proto = sym->ts;
+        if (klr_is_extfunc(sym->ir_val) && sym->kind == SYM_FUNC) {
+            KlrExtFunc *ef = (KlrExtFunc *)sym->ir_val;
+            if (!ef->proto) ef->proto = sym->ts;
+            ef->noesc_mask = noesc_param_mask((FuncSymbol *)sym);
         }
         return sym->ir_val;
     }
@@ -1654,6 +1659,7 @@ static KlrValue *get_callable(ParserState *ps, Symbol *sym)
         ASSERT(owner->ir_val && owner->ir_val->kind == KLR_VALUE_EXT_MODULE);
         sym->ir_val = klr_add_ext_func(MOD, owner->name, ((FuncSymbol *)sym)->ret, sym->name);
         ((KlrExtFunc *)sym->ir_val)->proto = sym->ts;
+        ((KlrExtFunc *)sym->ir_val)->noesc_mask = noesc_param_mask((FuncSymbol *)sym);
     } else {
         // For a local trait all slots are created up-front by _add_trait(), which also
         // caches them on the symbols, so only external traits can reach here.
@@ -3169,8 +3175,15 @@ static void emit_ir_func_decl(ParserState *ps, Stmt *stmt)
     Annotation *ann2 = &fn->flags.ann2;
     int is_native = (ann->ident && !strcmp(ann->ident, "native")) ||
                     (ann2->ident && !strcmp(ann2->ident, "native"));
-    if (ann && ann->ident &&
-        (!strcmp(ann->ident, "intrinsic") || (is_native && vector_empty(fn->body)))) {
+    int is_intrinsic = ann->ident && !strcmp(ann->ident, "intrinsic");
+
+    if (is_native || is_intrinsic) {
+        /* the real impl may live in the runtime: escape verdicts of the params come
+           from '@noesc' or the type-based default, never from the koala body */
+        ((KlrFunc *)sym->ir_val)->opaque = 1;
+    }
+
+    if (is_intrinsic || (is_native && vector_empty(fn->body))) {
         // no koala body: it must be called, never inlined
         ((KlrFunc *)sym->ir_val)->no_inline = 1;
         KlrBuilder bldr;
@@ -5020,6 +5033,34 @@ static void _add_global(KlrModule *m, VarDeclStmt *var)
     sym->ir_val = gvar;
 }
 
+/* whether 'name' is listed in the function's '@noesc' escape summary */
+static int is_noesc_param(FuncSymbol *sym, char *name)
+{
+    if (!sym->noesc_params) return 0;
+    char *n;
+    vector_foreach(n, sym->noesc_params) {
+        if (str_equal(n, name)) return 1;
+    }
+    return 0;
+}
+
+/* '@noesc' summary as a per-parameter bitmask (bit i => param i is read-only),
+   used to carry the summary onto an external function reference across modules */
+static uint64_t noesc_param_mask(FuncSymbol *sym)
+{
+    if (!sym->noesc_params) return 0;
+    uint64_t mask = 0;
+    int idx = 0;
+    ArgInfo *arg;
+    vector_foreach(arg, sym->params) {
+        if (idx < 64 && is_noesc_param(sym, arg->name)) {
+            mask |= (uint64_t)1 << idx;
+        }
+        idx++;
+    }
+    return mask;
+}
+
 // declare an IR function from its symbol's signature
 static KlrValue *_declare_func(KlrModule *m, FuncSymbol *sym, char *name)
 {
@@ -5029,6 +5070,7 @@ static KlrValue *_declare_func(KlrModule *m, FuncSymbol *sym, char *name)
     ArgInfo *arg;
     vector_foreach(arg, sym->params) {
         param = klr_func_add_param(fval, arg->ts, arg->name);
+        ((KlrParam *)param)->noescape = is_noesc_param(sym, arg->name);
         if (arg->sym) arg->sym->ir_val = param;
     }
 
@@ -5183,6 +5225,7 @@ static void emit_specialized_funcs(ParserState *ps)
             KlrFunc *new_fn = (KlrFunc *)spec_sym->ir_val;
             klr_specialize_func(origin, new_fn, tp_args, &hooks);
             new_fn->no_inline = origin->no_inline;
+            new_fn->opaque = origin->opaque;
 
             if (dump_no_opt_ir_enabled()) {
                 fprintf(stdout, "--- IR Dump After ir-gen(no-opt) ---\n");
@@ -5224,6 +5267,7 @@ static void _add_method(KlrKlass *kls, FuncDeclStmt *meth, TypeSpec *self_ts)
     ArgInfo *arg;
     vector_foreach(arg, _sym->params) {
         param = klr_func_add_param(fval, arg->ts, arg->name);
+        ((KlrParam *)param)->noescape = is_noesc_param(_sym, arg->name);
         arg->sym->ir_val = param;
     }
 

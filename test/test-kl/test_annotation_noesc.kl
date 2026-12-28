@@ -1,0 +1,19 @@
+// RUN: ! koalac %s | filecheck %s
+
+// the id must name a declared parameter
+@native
+@noesc(unknown)
+func f(s str) int {}
+
+// '@noesc' only makes sense on a native/intrinsic function
+@noesc(s)
+func g(s str) int {}
+
+// the arguments are bare parameter names, not key=value pairs
+@native
+@noesc(s=1)
+func h(s str) int {}
+
+// CHECK: '@noesc' parameter 'unknown' is not a parameter of func 'f'.
+// CHECK: '@noesc' on func 'g' must be combined with '@native' or '@intrinsic'.
+// CHECK: '@noesc' on func 'h' expects parameter names, not key=value pairs.

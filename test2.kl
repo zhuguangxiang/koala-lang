@@ -1,0 +1,10 @@
+class Point {
+    var x int
+    var y int
+    func __init__(x = 0, y = 0) {
+        self.x = x
+        self.y = y
+    }
+}
+
+print(Point(), Point(1,2))

@@ -57,6 +57,9 @@ static void print_usage(const char *prog)
         "                           code      - codegen output\n"
         "                           itable    - dump interface table\n"
         "                           locals    - dump local name table (debug profile)\n"
+        "                           escape    - escape analysis verdicts (needs --enable-escape)\n"
+        "                           sroa-ir   - IR after scalar replacement (needs "
+        "--enable-escape)\n"
         "                           all       - dump all stages\n"
         "  --package-name       Specify the package name.\n"
         "  --strip-lineinfo     Strip line information from the output.\n"
@@ -219,13 +222,20 @@ int kl_parse_args(int argc, char *argv[])
     KoalaOptions *opt = &kl_cmd_opt;
 
     static struct option long_opts[] = {
-        { "dump", required_argument, 0, 1 }, { "int-trap", no_argument, 0, 2 },
-        { "float-trap", no_argument, 0, 3 }, { "help", no_argument, 0, 'h' },
-        { "version", no_argument, 0, 'v' },  { "package-name", required_argument, 0, 4 },
-        { "test", no_argument, 0, 5 },       { "strip-lineinfo", no_argument, 0, 6 },
-        { "no-inline", no_argument, 0, 7 },  { "unroll", no_argument, 0, 9 },
-        { "rsi", no_argument, 0, 10 },       { "no-jit", no_argument, 0, 11 },
-        { "fast-exit", no_argument, 0, 12 }, { "debug", no_argument, 0, 13 },
+        { "dump", required_argument, 0, 1 },
+        { "int-trap", no_argument, 0, 2 },
+        { "float-trap", no_argument, 0, 3 },
+        { "help", no_argument, 0, 'h' },
+        { "version", no_argument, 0, 'v' },
+        { "package-name", required_argument, 0, 4 },
+        { "test", no_argument, 0, 5 },
+        { "strip-lineinfo", no_argument, 0, 6 },
+        { "no-inline", no_argument, 0, 7 },
+        { "unroll", no_argument, 0, 9 },
+        { "rsi", no_argument, 0, 10 },
+        { "no-jit", no_argument, 0, 11 },
+        { "fast-exit", no_argument, 0, 12 },
+        { "debug", no_argument, 0, 13 },
         { 0, 0, 0, 0 },
     };
 

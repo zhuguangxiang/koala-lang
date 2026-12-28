@@ -26,6 +26,8 @@ typedef enum _DumpFlags {
     DUMP_UNROLL_IR = 1 << 9,
     DUMP_RSI_IR = 1 << 10,
     DUMP_LOCALS = 1 << 11,
+    DUMP_ESCAPE = 1 << 12,
+    DUMP_SROA_IR = 1 << 13,
     DUMP_ALL = 0xFFFFFFFF,
 } DumpFlags;
 
@@ -43,6 +45,7 @@ typedef struct _CompileOptions {
     int enable_cgen;
     int enable_fusion;
     int enable_tail_call;
+    int enable_escape;
     int build_stdlib;
     int enable_write_klc;
     int enable_int_trap;

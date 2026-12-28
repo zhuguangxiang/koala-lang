@@ -1,0 +1,22 @@
+// RUN: koalac %s --irgen --enable-escape --dump=escape | filecheck %s
+
+// 'hash' lowers to the read-only OP_HASH opcode: it only reads the tuple, so the
+// locally built tuple does not escape.
+func hash_local(n int) int {
+    let t = (n, n)
+    return hash(t)
+}
+
+// CHECK-LABEL: --- Escape Analysis [@hash_local] ---
+// CHECK: alloc %0 (build_tuple) : no-escape
+
+// 'print' lowers to a call to the std/prelude wrapper (opaque), boxing the tuple
+// into another tuple first: both tuples conservatively escape.
+func print_escape(n int) {
+    let t = (n, n)
+    print(t)
+}
+
+// CHECK-LABEL: --- Escape Analysis [@print_escape] ---
+// CHECK: alloc %0 (build_tuple) : escapes
+// CHECK: alloc %1 (build_tuple) : escapes

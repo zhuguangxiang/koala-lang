@@ -1,0 +1,18 @@
+// RUN: koalac %s 2>&1 | filecheck %s
+
+// a scalar parameter is passed by value and cannot escape: marking it warns
+@native
+@noesc(x)
+func f(x int) int {}
+
+@native
+@noesc(u)
+func g(u uint) int {}
+
+@native
+@noesc(b)
+func h(b bool) int {}
+
+// CHECK: '@noesc' on scalar parameter 'x' of func 'f' is unnecessary and is ignored.
+// CHECK: '@noesc' on scalar parameter 'u' of func 'g' is unnecessary and is ignored.
+// CHECK: '@noesc' on scalar parameter 'b' of func 'h' is unnecessary and is ignored.

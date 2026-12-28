@@ -177,6 +177,13 @@ typedef struct {
 /* function parameter */
 typedef struct _KlrParam {
     KLR_VALUE_HEAD
+
+    /* escape verdict (KlrEscape), filled by kl_escape_pass, conservative default */
+    int escape;
+
+    /* '@noesc' summary: the native impl only reads this parameter, never stores
+       or returns it, so a call site need not raise the matching argument */
+    int noescape;
 } KlrParam;
 
 struct _KlrKlass;
@@ -191,8 +198,14 @@ typedef struct _KlrFunc {
     /* flag: true if this function contains a tail call instruction */
     int has_tailcall;
 
-    /* flag: true if a @native/@intrinsic function without a koala body, which must be called */
+    /* flag: true if the function must be called, never inlined: a @native/@intrinsic
+     * function without a koala body, or a @noline function */
     int no_inline;
+
+    /* flag: true if a @native/@intrinsic function whose real impl may live in the
+     * runtime; escape verdicts of its params come from '@noesc' or the type-based
+     * default, never from the koala body */
+    int opaque;
 
     /* max number of call arguments in this function */
     int max_call_args;
@@ -439,6 +452,9 @@ typedef struct _KlrExtFunc {
     KlrExtModule *module;
     KlrExtKlass *klass;
     TypeSpec *proto;
+    /* '@noesc' summary: bit i set => parameter i is only read by the native impl.
+       Carried across modules so an imported native keeps its escape summary. */
+    uint64_t noesc_mask;
 } KlrExtFunc;
 
 typedef struct _KlrExtIntf {
@@ -573,6 +589,12 @@ typedef struct _KlrInsn {
 
     /* Raw operands for MachInsn */
     KlrRawOper raws[3];
+
+    /*
+     * escape verdict (KlrEscape) of an allocation site (OP_NEW, OP_BUILD_TUPLE),
+     * filled by kl_escape_pass, conservative default
+     */
+    int escape;
 
     /* number of operands */
     int num_opers;

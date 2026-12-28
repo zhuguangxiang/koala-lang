@@ -1790,7 +1790,82 @@ static void check_func_prefix(ParserState *ps, FuncDeclStmt *fn)
         return;
     }
 
+    if (str_equal(ann->ident, "noesc")) {
+        kl_error(ann->id_loc,
+                 "'@noesc' on func '%s' must be combined with '@native' or '@intrinsic'.",
+                 fn->id.name);
+        return;
+    }
+
     kl_error(ann->id_loc, "unknown annotation '%s'", ann->ident);
+}
+
+/*
+ * Validate '@noesc(id1, id2, ...)' on a native/intrinsic function: each id must
+ * name a declared parameter; a scalar parameter (int/uint/float/bool/enum) is passed
+ * by value and cannot escape, so marking it is unnecessary -> warn and skip.
+ * The surviving reference-typed parameter names are recorded on the symbol
+ * for the escape analysis to consume (a native call only reads them).
+ */
+static void check_noesc_annotation(ParserState *ps, FuncDeclStmt *fn, FuncSymbol *fn_sym)
+{
+    Annotation *ann = &fn->flags.noesc;
+    if (!ann->ident) return;
+
+    if (!vector_empty(ann->types) || ann->value) {
+        kl_error(ann->id_loc, "'@noesc' on func '%s' takes a parameter-name list only.",
+                 fn->id.name);
+        return;
+    }
+
+    if (vector_empty(ann->params)) {
+        kl_error(ann->id_loc, "'@noesc' on func '%s' needs at least one parameter name.",
+                 fn->id.name);
+        return;
+    }
+
+    Vector *names = vector_create_ptr();
+    AnnotParam *param;
+    vector_foreach(param, ann->params) {
+        if (param->which != ANNOT_PARAM_ID) {
+            kl_error(ann->id_loc,
+                     "'@noesc' on func '%s' expects parameter names, not key=value pairs.",
+                     fn->id.name);
+            continue;
+        }
+
+        ParamDecl *pd;
+        ParamDecl *found = NULL;
+        vector_foreach(pd, fn->args) {
+            if (pd && str_equal(pd->id.name, param->key)) {
+                found = pd;
+                break;
+            }
+        }
+        if (!found) {
+            kl_error(ann->id_loc, "'@noesc' parameter '%s' is not a parameter of func '%s'.",
+                     param->key, fn->id.name);
+            continue;
+        }
+
+        TypeSpec *ts = found->type;
+        if (ts && (type_is_int(ts) || type_is_uint(ts) || type_is_any_float(ts) ||
+                   type_is_bool(ts) || type_is_enum(ts))) {
+            kl_warn(ann->id_loc,
+                    "'@noesc' on scalar parameter '%s' of func '%s' is unnecessary "
+                    "and is ignored.",
+                    param->key, fn->id.name);
+            continue;
+        }
+
+        vector_push_back(names, &param->key);
+    }
+
+    if (!vector_empty(names)) {
+        fn_sym->noesc_params = names;
+    } else {
+        vector_destroy(names);
+    }
 }
 
 static void check_class_prefix(ParserState *ps, KlassDeclStmt *klass)
@@ -1877,6 +1952,7 @@ static Symbol *_add_func(ParserState *ps, HashMap *stbl, FuncDeclStmt *fn, int t
     }
 
     check_func_prefix(ps, fn);
+    check_noesc_annotation(ps, fn, fn_sym);
 
     /* Func backing flags, set here (before the @specialized cloning below) so the
        clones inherit them as well:

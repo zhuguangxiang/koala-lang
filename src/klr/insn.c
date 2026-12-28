@@ -4,6 +4,7 @@
  */
 
 #include <string.h>
+#include "escape.h"
 #include "ir.h"
 #include "log.h"
 #include "mm.h"
@@ -114,6 +115,10 @@ static KlrInsn *new_insn(OpCode op, int num_opers, char *name)
     INIT_KLR_VALUE(insn, KLR_VALUE_INSN, NULL, name);
     insn->code = op;
     insn->num_opers = num_opers;
+
+    /* conservative until kl_escape_pass proves the allocation clean */
+    insn->escape = KLR_ESC_GLOBAL;
+
     init_list(&insn->bb_link);
     return insn;
 }

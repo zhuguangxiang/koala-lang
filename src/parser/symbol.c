@@ -146,6 +146,11 @@ static void __symbol_free(Symbol *sym)
             }
             vector_destroy(fn->ann_params);
 
+            /* noesc parameter names are borrowed atoms / klc strings, so only
+             * the vector storage is owned here.
+             */
+            vector_destroy(fn->noesc_params);
+
             ASSERT(!sym->stbl);
             break;
         }

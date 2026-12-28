@@ -1,0 +1,21 @@
+// RUN: koalac %s --irgen --enable-escape --dump=escape | filecheck %s
+
+// A read-only reference parameter is no-escape even when no function in this
+// module calls the function: the verdict comes from the analyzed body, not
+// from whether a caller happens to edge the parameter in the propagation graph.
+
+class Point {
+    var x int = 0
+    func __init__(_x int) { x = _x }
+}
+
+// CHECK-LABEL: --- Escape Analysis [@reads] ---
+// CHECK: param %p : no-escape
+func reads(p Point) int {
+    return p.x
+}
+
+// an empty koala body keeps nothing either: it is analyzed, not an opaque stub
+// CHECK-LABEL: --- Escape Analysis [@ignores] ---
+// CHECK: param %p : no-escape
+func ignores(p Point) {}

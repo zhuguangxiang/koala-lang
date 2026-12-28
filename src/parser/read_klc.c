@@ -463,6 +463,30 @@ static void load_func(KlcFunc *fn, KlassSymbol *kls_sym, LoadContext *ctx)
         sym->parent = ctx->pkg_sym;
     }
 
+    /* rebuild the '@noesc' escape summary from the serialized annotation so an
+       imported native keeps its noescape params (see write_meta_func) */
+    FuncSymbol *fn_sym = (FuncSymbol *)sym;
+    KlcAnnot *ann;
+    vector_foreach(ann, &fn->anns) {
+        if (!ann) continue;
+        KlcConst *ann_name = klc_get_const(ctx->klc, ann->name_index);
+        if (!ann_name || !str_equal(ann_name->sval, "noesc")) continue;
+
+        Vector *names = vector_create_ptr();
+        KlcAnnotParam *ap;
+        vector_foreach(ap, &ann->params) {
+            if (!ap || ap->which != ANNOT_PARAM_ID) continue;
+            KlcConst *pn = klc_get_const(ctx->klc, ap->key_index);
+            if (pn) vector_push_back(names, &pn->sval);
+        }
+
+        if (!vector_empty(names)) {
+            fn_sym->noesc_params = names;
+        } else {
+            vector_destroy(names);
+        }
+    }
+
     // The param fixups need the function symbol as their scope.
     ArgInfo *param;
     vector_foreach(param, params) {

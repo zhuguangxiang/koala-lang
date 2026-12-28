@@ -1,0 +1,252 @@
+// RUN: koalac %s --irgen --enable-escape --dump=escape | filecheck %s
+
+// CHECK-LABEL: --- Escape Analysis [@__init__] ---
+
+class Point {
+    var x int = 0
+    var y int = 0
+    func __init__(_x int, _y int) { x = _x; y = _y }
+}
+
+class Node {
+    var val int = 0
+    var next Node? = nil
+    func __init__(_v int) { val = _v }
+}
+
+var g_point Point? = nil
+var g_node Node? = nil
+
+// only field reads: the object stays in the frame, __init__ takes it as an argument
+func local_only() int {
+    let p = Point(1, 2)
+    return p.x + p.y
+}
+
+// CHECK-LABEL: --- Escape Analysis [@local_only] ---
+// CHECK: alloc %0 (new) : no-escape
+
+// stored into a module global
+func to_global() {
+    g_point = Point(3, 4)
+}
+
+// CHECK-LABEL: --- Escape Analysis [@to_global] ---
+// CHECK: alloc %0 (new) : escapes
+
+// returned to the caller
+func returns() Point {
+    return Point(5, 6)
+}
+
+// CHECK-LABEL: --- Escape Analysis [@returns] ---
+// CHECK: alloc %0 (new) : escapes
+
+// a param that is only read
+func reads(p Point) int {
+    return p.x
+}
+
+// CHECK-LABEL: --- Escape Analysis [@reads] ---
+// CHECK: param %p : no-escape
+
+// passed to a function of this module that does not keep it
+func passed() int {
+    let p = Point(7, 8)
+    return reads(p)
+}
+
+// CHECK-LABEL: --- Escape Analysis [@passed] ---
+// CHECK: alloc %0 (new) : no-escape
+
+// a tuple built from params and only read
+func tuple_local(a int, b int) int {
+    let t = (a, b)
+    return t[0] + t[1]
+}
+
+// CHECK-LABEL: --- Escape Analysis [@tuple_local] ---
+// CHECK: param %a : no-escape
+// CHECK: param %b : no-escape
+// CHECK: alloc %0 (build_tuple) : no-escape
+
+// stored into a field of another object
+func field_store() int {
+    let a = Node(1)
+    let b = Node(2)
+    a.next = b
+    return a.val
+}
+
+// CHECK-LABEL: --- Escape Analysis [@field_store] ---
+// CHECK: alloc %0 (new) : no-escape
+// CHECK: alloc %1 (new) : escapes
+
+// the callee stores its argument into a field, so the caller's object escapes too
+func keep(p Node, holder Node) {
+    holder.next = p
+}
+
+// CHECK-LABEL: --- Escape Analysis [@keep] ---
+// CHECK: param %p : escapes
+// CHECK: param %holder : no-escape
+
+func keep_caller() {
+    let p = Node(1)
+    let h = Node(2)
+    keep(p, h)
+}
+
+// CHECK-LABEL: --- Escape Analysis [@keep_caller] ---
+// CHECK: alloc %0 (new) : escapes
+// CHECK: alloc %1 (new) : no-escape
+
+// handed to a function of another module, boxed into the varargs tuple
+func to_print() {
+    let p = Point(1, 2)
+    print(p)
+}
+
+// CHECK-LABEL: --- Escape Analysis [@to_print] ---
+// CHECK: alloc %0 (new) : escapes
+// CHECK: alloc %1 (build_tuple) : escapes
+
+// boxed into a tuple that is handed to another module
+func tuple_print() {
+    let n = Node(1)
+    print((n, 2))
+}
+
+// CHECK-LABEL: --- Escape Analysis [@tuple_print] ---
+// CHECK: alloc %0 (new) : escapes
+// CHECK: alloc %1 (build_tuple) : escapes
+// CHECK: alloc %2 (build_tuple) : escapes
+
+// put into a list of another module
+func to_list() int {
+    let a = Node(1)
+    let l = [a]
+    return l.len()
+}
+
+// CHECK-LABEL: --- Escape Analysis [@to_list] ---
+// CHECK: alloc %0 (new) : escapes
+// CHECK: alloc %1 (new) : escapes
+
+// two objects merged by a local slot that is stored into a global
+func phi_escape(c bool) {
+    var p = Node(1)
+    if c {
+        p = Node(2)
+    }
+    g_node = p
+}
+
+// CHECK-LABEL: --- Escape Analysis [@phi_escape] ---
+// CHECK: param %c : no-escape
+// CHECK: alloc %0 (new) : escapes
+// CHECK: alloc %1 (new) : escapes
+
+// a param that only flows into the return value
+func give_back(p Node) Node {
+    return p
+}
+
+// CHECK-LABEL: --- Escape Analysis [@give_back] ---
+// CHECK: param %p : escapes
+
+func give_caller() int {
+    let n = Node(1)
+    let m = give_back(n)
+    return m.val
+}
+
+// CHECK-LABEL: --- Escape Analysis [@give_caller] ---
+// CHECK: alloc %0 (new) : escapes
+
+// an op this pass does not model: identity compare, conservatively escapes
+func identity(a Node, b Node) bool {
+    return a == b
+}
+
+// CHECK-LABEL: --- Escape Analysis [@identity] ---
+// CHECK: param %a : escapes
+// CHECK: param %b : escapes
+
+// two objects merged by a local slot that is only read: both stay in the frame
+func phi_local(c bool) int {
+    var p = Node(1)
+    if c {
+        p = Node(2)
+    }
+    return p.val
+}
+
+// CHECK-LABEL: --- Escape Analysis [@phi_local] ---
+// CHECK: param %c : no-escape
+// CHECK: alloc %0 (new) : no-escape
+// CHECK: alloc %1 (new) : no-escape
+
+// a mutable function value: the callee cannot be resolved, the argument escapes
+func via_mutable_value() int {
+    var f = { |p Node| p.val }
+    let n = Node(1)
+    return f(n)
+}
+
+// CHECK-LABEL: --- Escape Analysis [@via_mutable_value] ---
+// CHECK: alloc %0 (new) : escapes
+
+// an immutable function value resolves to the lambda, whose param only reads
+func via_value() int {
+    let f = { |p Node| p.val }
+    let n = Node(1)
+    return f(n)
+}
+
+// CHECK-LABEL: --- Escape Analysis [@via_value] ---
+// CHECK: alloc %0 (new) : no-escape
+
+// the methods of the classes come last in the dump
+
+// CHECK-LABEL: --- Escape Analysis [@Point:__init__] ---
+// CHECK: param %self : no-escape
+// CHECK: param %_x : no-escape
+// CHECK: param %_y : no-escape
+
+// the synthesized __eq__/__ne__/hash/fmt are opaque stubs (unreachable body) at this
+// stage, so their reference parameters take the conservative type-based default: escapes
+
+// CHECK-LABEL: --- Escape Analysis [@Point:__eq__] ---
+// CHECK: param %self : escapes
+// CHECK: param %other : escapes
+
+// CHECK-LABEL: --- Escape Analysis [@Point:__ne__] ---
+// CHECK: param %self : escapes
+// CHECK: param %other : escapes
+
+// CHECK-LABEL: --- Escape Analysis [@Point:hash] ---
+// CHECK: param %self : escapes
+
+// CHECK-LABEL: --- Escape Analysis [@Point:fmt] ---
+// CHECK: param %self : escapes
+// CHECK: param %f : escapes
+
+// CHECK-LABEL: --- Escape Analysis [@Node:__init__] ---
+// CHECK: param %self : no-escape
+// CHECK: param %_v : no-escape
+
+// CHECK-LABEL: --- Escape Analysis [@Node:__eq__] ---
+// CHECK: param %self : escapes
+// CHECK: param %other : escapes
+
+// CHECK-LABEL: --- Escape Analysis [@Node:__ne__] ---
+// CHECK: param %self : escapes
+// CHECK: param %other : escapes
+
+// CHECK-LABEL: --- Escape Analysis [@Node:hash] ---
+// CHECK: param %self : escapes
+
+// CHECK-LABEL: --- Escape Analysis [@Node:fmt] ---
+// CHECK: param %self : escapes
+// CHECK: param %f : escapes

@@ -41,6 +41,7 @@ pub func open(path str, mode = "r") fs.File? {
 /// Each object is formatted through its `Printable` implementation and
 /// written to the specified writer.
 @intrinsic
+@noesc(w, sep, end, objs)
 func print_intern(w io.Writer, sep str, end str, objs ...) {}
 
 /// Print objects separated by `sep` and followed by `end`.

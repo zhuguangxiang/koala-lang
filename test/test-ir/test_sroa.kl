@@ -1,0 +1,127 @@
+// RUN: koalac %s --irgen --enable-escape --dump=sroa-ir | filecheck %s
+
+// Scalar replacement: a non-escaping object only accessed through constant scalar
+// fields is split into per-field local slots; the allocation, the trivial ctor call,
+// the object slot and the field accesses are erased. Objects that escape (returned,
+// built by a ctor with arguments, or held in a reassigned slot) stay on the heap and
+// produce no sroa dump at all. Non-escaping tuples read at constant scalar indices get
+// an immutable snapshot slot per accessed element at the build site. A rewritten
+// function is then cleaned up with const-copy-prop and DCE, so the dump shows the
+// folded result (and no binary is left with two constant operands).
+
+class Point {
+    var x int
+    var y int
+}
+
+class Box {
+    var v int = 7
+}
+
+class Heap {
+    var v int = 1
+    func __init__(_v int) { v = _v }
+}
+
+func sroa_dist() int {
+    let p = Point()
+    p.x = 3
+    p.y = 4
+    return p.x * p.x + p.y * p.y
+}
+
+// CHECK-LABEL: --- IR Dump After sroa [@sroa_dist] ---
+// CHECK-NOT: new
+// CHECK-NOT: get_field
+// CHECK-NOT: set_field
+// CHECK-NOT: local
+// CHECK: ret 25 int64
+
+func sroa_default() int {
+    let b = Box()
+    return b.v
+}
+
+// CHECK-LABEL: --- IR Dump After sroa [@sroa_default] ---
+// CHECK: ret 7 int64
+
+// a constant field default feeding a constant binary folds in the cleanup
+func sroa_default_mul() int {
+    let b = Box()
+    return b.v * 100
+}
+
+// CHECK-LABEL: --- IR Dump After sroa [@sroa_default_mul] ---
+// CHECK-NOT: = mul
+// CHECK: ret 700 int64
+
+func keep_heap_ret() Point {
+    return Point()
+}
+
+func keep_heap_ctor() int {
+    let h = Heap(2)
+    return h.v
+}
+
+func keep_heap_var() int {
+    var p = Point()
+    p = Point()
+    return p.x
+}
+
+// none of the keep_heap functions is replaced, so none of them is dumped
+// CHECK-NOT: --- IR Dump After sroa [@keep_heap
+
+func sroa_zero() int {
+    let p = Point()
+    return p.x
+}
+
+// CHECK-LABEL: --- IR Dump After sroa [@sroa_zero] ---
+// CHECK: ret 0 int64
+
+// tuples: every accessed element gets an immutable snapshot at the build site; the
+// cleanup forwards it to its source when safe (never a mutable local into a let)
+
+func sroa_tup(a int, b int) int {
+    let t = (a, b)
+    return t[0] + t[1]
+}
+
+// CHECK-LABEL: --- IR Dump After sroa [@sroa_tup] ---
+// CHECK-NOT: build_tuple
+// CHECK-NOT: seq.get
+// CHECK: add %a int64, %b int64
+
+func sroa_tup_snap() int {
+    var x = 1
+    let t = (x, x + 10)
+    x = 2
+    return t[0]
+}
+
+// CHECK-LABEL: --- IR Dump After sroa [@sroa_tup_snap] ---
+// CHECK-NOT: seq.get
+// CHECK-NOT: build_tuple
+// CHECK: ret 1 int64
+
+func keep_tup_dyn(idx int, a int) int {
+    let t = (a, a + 1)
+    return t[idx]
+}
+
+func keep_tup_ret(a int) (int, int) {
+    let t = (a, a + 1)
+    return t
+}
+
+func keep_tup_obj() int {
+    let p = Point()
+    p.x = 5
+    let t = (p,)
+    return t[0].x
+}
+
+// a dynamic index, an escaping return and a non-scalar element all stay on the heap
+// CHECK-NOT: --- IR Dump After sroa [@keep_tup
