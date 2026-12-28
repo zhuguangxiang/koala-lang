@@ -292,13 +292,13 @@
 
 - [x] 两项全完成归档（2026-12-27）：项 1 随 #8 落地（init=254 / main=253 / --test 失败=252 / 编译错误=255，`sys.exit(code)` 透传，三套回归全绿）；项 2 用户裁定「main 没有返回值」——不支持 `func main() int`，主动退出码只有 `sys.exit` 一条通道（规范层面裁定，编译器未强制 main 签名约束，如需编译期拒绝另行立项） → [详情](done/issue-60.md)
 
-## gh-148. 词法器把 +/- 吞进数字字面量：无空格 1+1 解析失败
-
-- [x] 已修复归档（2026-12-27）：Java/Rust 方案——koala.l 五条数字规则删 `[+-]?`（保留指数内 `[eE][+-]?`），语法层 `expr_from_signed_unary` 把一元 +/- 折叠回字面量（2^63→INT64_MIN 特例、-INT64_MIN 与超界幅值诊断契约不变、非字面量不折叠）；新增 `signed_int_literal` 供 enum/annotation 使用，bison 零冲突；语义变化 `-1.to_str()` 现为类型错误须写 `(-1).to_str()`（全库无此写法，已入手册）；新增 test_signed_literal_ops / test_signed_literal_dot，扩展 test_int_lit 与 std test_int_literal；三套回归 debug/release/asan lit 各 727 过/3 unsupported/0 失败、ctest 18/18/17，std/koala 库与 examples 全过 → [详情](done/issue-gh-148.md)
-
 ## gh-140. `let x = }` 缺右值致解析器段错误（issue-154/155 同族新变体，单行/多行均触发）
 
 - [x] 确认已修归档（2026-12-28 复测）：issue-7 单行块改造 + issue-154/155 同族 NULL 防护已覆盖，本轮未改代码；4 形态（let/var × 单行/多行）全部干净报 `expected an expr.` + `expected '}'.`（255）；新增 test_syntax_null_guard.kl（RHS 前缀计数锁定），三套回归 lit 各 738 过/4 unsupported/0 失败、ctest 18/18/17 → [详情](done/issue-gh-140.md)
+
+## gh-148. 词法器把 +/- 吞进数字字面量：无空格 1+1 解析失败
+
+- [x] 已修复归档（2026-12-27）：Java/Rust 方案——koala.l 五条数字规则删 `[+-]?`（保留指数内 `[eE][+-]?`），语法层 `expr_from_signed_unary` 把一元 +/- 折叠回字面量（2^63→INT64_MIN 特例、-INT64_MIN 与超界幅值诊断契约不变、非字面量不折叠）；新增 `signed_int_literal` 供 enum/annotation 使用，bison 零冲突；语义变化 `-1.to_str()` 现为类型错误须写 `(-1).to_str()`（全库无此写法，已入手册）；新增 test_signed_literal_ops / test_signed_literal_dot，扩展 test_int_lit 与 std test_int_literal；三套回归 debug/release/asan lit 各 727 过/3 unsupported/0 失败、ctest 18/18/17，std/koala 库与 examples 全过 → [详情](done/issue-gh-148.md)
 
 ## gh-178. koalac 段错误：func 形参表尾逗号触发 func_decl 动作 NULL 解引用
 
@@ -308,3 +308,6 @@
 
 - [x] 已修复归档（2026-12-28）：`case_body: expr` 补 `if ($1)`（NULL 保留空体块）、`is_noreturn_call` 补 lhs NULL 检查；同族加固 tuple_expr/元组赋值目标 push 补 `if ($4)`、call_expr/index_expr 不再包装 NULL 子表达式（释放实参/下标表）、NOT 对齐 `'?'` 防护；复测两崩溃输入均报诊断（255），release/asan 二进制探针全绿；新增 test_syntax_null_guard.kl，三套回归 lit 各 738 过/4 unsupported/0 失败、ctest 18/18/17 → [详情](done/issue-gh-179.md)
 
+## gh-180. 语法错误恢复: index/map 空指针崩溃与 klass_list 恢复死循环
+
+- [x] 已修复归档（2026-12-28）：B 类潜在组实证确认 2 处 SEGV + 1 处恢复死循环——`parse_index` 循环后补 `if (!arg) return`、`parse_map_entry` 前置 `if (!key || !val) return`、`klass_list error` 移除 `yy_clear_ok`（yyerrok + 无法跟随 extends 的 lookahead 反复弹栈归约同一错误产生式，EOF/保留 token 处无限循环刷屏，v9 探针证明与 NULL 无关）；其余 B 类站点实证已有下游守卫或无法产出 NULL 无需修改；38 探针复测全部有界诊断（255），10 个挂起变体全消除，release/asan 交叉探针全绿；新增 test_syntax_null_guard2.kl（INDEX/MAP/KLASS），三套回归 lit 各 739 过/4 unsupported/0 失败、ctest 18/18/17，bison 零冲突 → [详情](done/issue-gh-180.md)

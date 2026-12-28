@@ -872,11 +872,19 @@ static void parse_map_entry(ParserState *ps, Expr *exp)
     }
 
     Expr *key = entry->key;
+    Expr *val = entry->val;
+
+    /*
+     * Key or value may be NULL after error recovery (e.g. `{l.0: 2}` or
+     * `{1: l.0}`); the error is already reported, leave the entry untyped
+     * so parse_map skips it.
+     */
+    if (!key || !val) return;
+
     key->ctx = EXPR_CTX_LOAD;
     key->expected = key_ts;
     parser_visit_expr(ps, key);
 
-    Expr *val = entry->val;
     val->ctx = EXPR_CTX_LOAD;
     val->expected = val_ts;
     parser_visit_expr(ps, val);
@@ -3909,6 +3917,12 @@ static void parse_index(ParserState *ps, Expr *exp)
         parser_visit_expr(ps, arg);
         if (!arg->ts) return;
     }
+
+    /*
+     * The sole element may be NULL after error recovery (e.g. `a[l.0]`);
+     * the error is already reported, stop instead of dereferencing it below.
+     */
+    if (!arg) return;
 
     // the symbol of the indexed type: a variable gives its type's symbol; a call result
     // has no symbol (e.g. 'r.addrs()[0]'), it gives the symbol of its result type

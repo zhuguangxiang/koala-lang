@@ -1,0 +1,43 @@
+// RUN: not koalac %s 2>&1 | filecheck %s --check-prefix=INDEX
+// RUN: not koalac %s 2>&1 | filecheck %s --check-prefix=MAP
+// RUN: not koalac %s 2>&1 | filecheck %s --check-prefix=KLASS
+//
+// B-class latent NULL-propagation sites, confirmed by probes (gh-180):
+// - a NULL sole index element (`a[l.0]`) used to crash parse_index on
+//   arg->kind after the skip loop;
+// - a NULL map key/value (`{l.0: 2}` / `{1: l.0}`) used to crash
+//   parse_map_entry on key->ctx / val->ctx;
+// - `klass_list error` with yyerrok used to loop forever when the
+//   lookahead cannot follow `extends` (e.g. '{' cleared by an earlier
+//   recovery): the parser pops back to the same error rule and reduces
+//   it again on the same token. A hang here fails the lit timeout.
+// Each prefix requires its diagnostics, so a silent crash fails filecheck.
+
+func idx_null() { let l = [1]; let a = [1]; let x = a[l.0] }
+
+func map_key_null() { let l = [1]; let m = {l.0: 2} }
+
+func map_val_null() { let l = [1]; let m = {1: l.0} }
+
+class C1 : Bad. {}
+
+// recovery from the class errors swallows tokens up to the next '{'; the
+// buffer functions donate their body so the following cases still parse
+func buffer1() {}
+
+class C2 : Other & Bad. {}
+
+func buffer2() {}
+
+class C3 : Other }
+
+func main() {}
+
+// INDEX: expected an identifer.
+// MAP: expected an identifer.
+// MAP: expected an identifer.
+// MAP: expected an identifer.
+// KLASS: expected and identifier.
+// KLASS: expected '&' and type.
+// KLASS: expected and identifier.
+// KLASS: expected '&' and type.

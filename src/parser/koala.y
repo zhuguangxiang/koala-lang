@@ -2352,7 +2352,13 @@ klass_list
     {
         free_klass_list($1);
         kl_error(loc(@2), "expected '&' and type.");
-        yy_clear_ok;
+        /*
+         * No yy_clear_ok here: if the lookahead cannot follow `extends`
+         * (e.g. '{' was cleared by an earlier recovery, leaving '}' or a
+         * kept statement keyword), yyerrok lets the parser pop back to
+         * this rule and reduce it again on the same token, looping
+         * forever. Stay in recovery so bison discards tokens or aborts.
+         */
         $$ = NULL;
     }
     ;
