@@ -780,6 +780,32 @@ static bool _copies_clash(KlrCoalesceContext *ctx, Vector *copies, KlrInsn *insn
     return false;
 }
 
+/*
+ * Does the terminator of `pred` read a local that one of the copies writes?
+ * Copies placed in `pred` run before its terminator, so a branch condition
+ * living in the destination local would be overwritten and the wrong edge
+ * taken (gh-181). Such copies must go to a split edge block instead.
+ */
+static bool _term_reads_copy_dst(KlrCoalesceContext *ctx, KlrBasicBlock *pred, Vector *copies)
+{
+    KlrInsn *term = insn_last(pred);
+
+    for (int i = 0; i < term->num_opers; i++) {
+        KlrValue *val = insn_oper_value(term, i);
+        if (!val || klr_is_block(val)) continue;
+
+        KlrValue *loc = _loc_of(ctx, val);
+        if (!loc && klr_is_local(val)) loc = val;
+        if (!loc) continue;
+
+        PhiCopy *c;
+        vector_foreach_ptr(c, copies) {
+            if (c->dst == loc) return true;
+        }
+    }
+    return false;
+}
+
 /* Position the builder at the exit of `bb`, where the copies of its out-edge(s) go.
  * The copies go above the branch condition when they can, so that the compare still
  * sits right before the branch (needed by the fusion); they cannot when the
@@ -819,14 +845,21 @@ static KlrBasicBlock *_split_edge(KlrBasicBlock *pred, KlrBasicBlock *succ)
         if (val == (KlrValue *)succ) set_operand_at(term, i, (KlrValue *)mid);
     }
 
-    /* retarget the edge in place to keep the order of pred's out-edges */
+    /*
+     * Retarget the edges in place to keep the order of pred's out-edges. A branch
+     * with both targets alike has two edges to the same block; both move to mid,
+     * so the copies run on either path.
+     */
     KlrEdge *edge = klr_find_edge(pred, succ);
     ASSERT(edge);
-    list_remove(&edge->in_link);
-    --succ->num_inedges;
-    edge->dst = mid;
-    list_push_back(&mid->in_edges, &edge->in_link);
-    ++mid->num_inedges;
+    while (edge) {
+        list_remove(&edge->in_link);
+        --succ->num_inedges;
+        edge->dst = mid;
+        list_push_back(&mid->in_edges, &edge->in_link);
+        ++mid->num_inedges;
+        edge = klr_find_edge(pred, succ);
+    }
 
     KlrBuilder bldr;
     klr_builder_head(&bldr, mid);
@@ -939,7 +972,18 @@ static void _place_edge_copies(KlrFunc *fn, KlrCoalesceContext *ctx, KlrBasicBlo
     KlrBuilder bldr;
 
     if (one_target) {
-        _builder_at_exit(&bldr, ctx, pred, &copies[0]);
+        if (!_term_reads_copy_dst(ctx, pred, &copies[0])) {
+            _builder_at_exit(&bldr, ctx, pred, &copies[0]);
+            _emit_parallel_copy(&bldr, entry_bb, &copies[0]);
+            goto out;
+        }
+
+        /*
+         * The terminator reads a copied local (a branch with both targets alike):
+         * the copies cannot run in `pred`, give the edge its own block.
+         */
+        KlrBasicBlock *mid = _split_edge(pred, succs[0]);
+        klr_builder_before(&bldr, insn_last(mid));
         _emit_parallel_copy(&bldr, entry_bb, &copies[0]);
         goto out;
     }
@@ -983,6 +1027,12 @@ static void _place_edge_copies(KlrFunc *fn, KlrCoalesceContext *ctx, KlrBasicBlo
             }
         }
     }
+
+    /*
+     * The terminator reads a local a copy writes: hoisted copies would run before
+     * the branch and overwrite its condition (gh-181), so split the edges instead.
+     */
+    if (hoist && _term_reads_copy_dst(ctx, pred, &all)) hoist = false;
 
     if (hoist) {
         _builder_at_exit(&bldr, ctx, pred, &all);

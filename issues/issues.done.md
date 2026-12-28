@@ -323,3 +323,7 @@
 ## gh-180. 语法错误恢复: index/map 空指针崩溃与 klass_list 恢复死循环
 
 - [x] 已修复归档（2026-12-28）：B 类潜在组实证确认 2 处 SEGV + 1 处恢复死循环——`parse_index` 循环后补 `if (!arg) return`、`parse_map_entry` 前置 `if (!key || !val) return`、`klass_list error` 移除 `yy_clear_ok`（yyerrok + 无法跟随 extends 的 lookahead 反复弹栈归约同一错误产生式，EOF/保留 token 处无限循环刷屏，v9 探针证明与 NULL 无关）；其余 B 类站点实证已有下游守卫或无法产出 NULL 无需修改；38 探针复测全部有界诊断（255），10 个挂起变体全消除，release/asan 交叉探针全绿；新增 test_syntax_null_guard2.kl（INDEX/MAP/KLASS），三套回归 lit 各 739 过/4 unsupported/0 失败、ctest 18/18/17，bison 零冲突 → [详情](done/issue-gh-180.md)
+
+## gh-181. de-ssa phi copy 提到 branch 前覆盖分支条件：-O 下 while j<n && !flag 循环体不执行
+
+- [x] 已修复归档（2026-12-28，方案 A）：`-O` 编译「动态上界 `while j<n && !flag`」时 de-ssa 把 `flag=false` 的 phi copy 提进 pred、插在 branch 前，覆盖与分支条件共享的 class local → 循环体永不执行（plot histogram 全落最后 bin，`-O --force` 后 3/27 文件失败）；修复在 copy 落点侧拦截：新增 `_term_reads_copy_dst`，hoist 判定与 one_target 路径检查 terminator 读取、冲突改走 `_split_edge` 拆边，`_split_edge` 支持双目标相同 branch 多边；不动干涉判断（`_value_live_out` 漏 terminator 的附注缺口留档）；新增 test_phi_coalesce_branch_cond.kl（三 RUN）+ test_ssa_branch_cond_copy.kl（dump 检查），debug/asan lit 各 743 过/4 unsupported/0 失败、ctest 18/17，plot `-O --force` 后 JIT 开/关均 27/27 → [详情](done/issue-gh-181.md)

@@ -1,0 +1,29 @@
+// RUN: koalac %s --ssa --dump=ssa | filecheck %s
+//
+// gh-181: the entry condition of `while j < nb - 1 && !found` shares the class
+// local of `found`. The copies feeding the loop-header PHIs must not be hoisted
+// into the logical-end block: they would run before the branch and overwrite
+// its condition, so the loop body would never execute. The edge to the loop
+// body is split into a phi-copy block instead.
+
+func f(nb int) int {
+    var b = nb - 1
+    var j = 0
+    var found = false
+    while j < nb - 1 && !found {
+        if j == 0 {
+            b = j
+            found = true
+        }
+        j = j + 1
+    }
+    return b
+}
+
+// CHECK-LABEL: --- IR Dump After de-ssa [@f] ---
+// CHECK: %bb2(logical-end):
+// CHECK-NEXT: branch %lc.found.phi.1 bool, label %bb3, label %bb10
+// CHECK: %bb3(phi-copy):
+// CHECK: move %lc.found.phi.1 bool, false bool
+// CHECK: jmp label %bb4
+// CHECK-NOT: = phi

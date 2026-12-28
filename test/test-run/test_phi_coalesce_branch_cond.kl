@@ -1,0 +1,49 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ -O | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ -O | filecheck %s
+
+// gh-181: de-ssa must not hoist a phi copy above a branch whose condition lives
+// in the copied local. In `while j < nb - 1 && !found` with a dynamic bound, the
+// entry condition shared the class local of `found`; the copy `found = false`
+// ran before the branch, so the loop body never executed and `b` kept nb - 1.
+
+func f(nb int) int {
+    var b = nb - 1
+    var j = 0
+    var found = false
+    while j < nb - 1 && !found {
+        if j == 0 {
+            b = j
+            found = true
+        }
+        j = j + 1
+    }
+    return b
+}
+
+// same loop, returning the counter: distinguishes "loop ran once" from "skipped"
+func g(nb int) int {
+    var b = nb - 1
+    var j = 0
+    var found = false
+    while j < nb - 1 && !found {
+        if j == 0 {
+            b = j
+            found = true
+        }
+        j = j + 1
+    }
+    return j
+}
+
+func main() {
+    print(f(4))
+    print(f(1))
+    print(g(4))
+    print(g(1))
+}
+
+// CHECK: 0
+// CHECK: 0
+// CHECK: 1
+// CHECK: 0
