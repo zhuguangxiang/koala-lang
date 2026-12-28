@@ -2,7 +2,7 @@
 
 ← 返回 [问题列表](issues.summary.md)
 
-- [ ] 部分完成 —— list/map/bytes/tuple 字面量已不再共享；Open 4 项中 1 已修，余 3 项 + 1 个根因待决
+- [ ] 部分完成 —— 字面量已不共享；Open 4 项中 2 已结（bytes 已修、折叠抉择已失效），余 2 项 + 1 个根因待决
 
 > 来源：`docs/Koala_TODO.md` §37（2026-11-01）
 
@@ -21,6 +21,10 @@ list 与 map 字面量不再经 const pool 共享。此前全常量的 `[1, 2, 3
 
 测试：`test/test-run/test_const_mutable_fresh.kl`（运行期，在旧编译器上失败）与 `test/test-ir/test_const_mutable_ir.kl`（no-opt IR、优化 IR、LIR）。
 
+**2026-12-28 更新**：以上为当时实现；`build_intern` 随后已整体移除，构造路径演化为
+list → `new` + `call @list:__init__`（实参展平）、map → `new` + `call @dict:__init__` +
+逐对 `seq.set`、tuple → 常量池 / `build_tuple`。「可变字面量不共享」语义保持不变，测试仍有效。
+
 </details>
 
 ---
@@ -30,34 +34,45 @@ list 与 map 字面量不再经 const pool 共享。此前全常量的 `[1, 2, 3
 <details>
 <summary><b>1️⃣ ✅ bytes 字面量仍在共享 —— 已修（见 §83）</b></summary>
 
-irgen 把 `bytes` 字面量包进 `build_intern @bytes`（`INTERN_BYTES`），VM 求值成 pool 数据的一份拷贝，所以 `mk_bytes()[0] = 120` 不再影响下一次 `mk_bytes()` 的返回值；`bytes` 常量读回也一致。
+当时 irgen 把 `bytes` 字面量包进 `build_intern @bytes`（`INTERN_BYTES`），VM 求值成 pool 数据的
+一份拷贝。**2026-12-28 更新**：`build_intern` 已移除，现改为 `bytes.from_bytes(lit)` 静态方法
+调用拷贝（`irgen.c`），语义不变 —— `mk_bytes()[0] = 120` 不影响下一次 `mk_bytes()` 的返回值；
+`bytes` 常量读回也一致。
 
 测试：`test/test-run/test_bytes_literal_copy.kl`。
 
 </details>
 
 <details>
-<summary><b>2️⃣ `const_copy_prop.c`（OP_IR_CALL 折叠）</b></summary>
+<summary><b>2️⃣ ✅ `const_copy_prop.c` 常量调用折叠 —— 已失效（2026-12-28 核实）</b></summary>
 
-对 `list` class 的常量调用仍用 `klr_const_list` 折叠，`tuple(...)` 调用用 `klr_const_tuple`，**都没有不可变性检查**。
+原记录：对 `list` class 的常量调用用 `klr_const_list` 折叠、`tuple(...)` 用 `klr_const_tuple`，
+都没有不可变性检查；需决定改发 `build_intern` 还是断言不可达。
 
-已知输入都无法到达（irgen 自己下降 `list[T](...)`，不走调用）；需要决定：在那里改发 `build_intern`，还是断言该路径不可达。
+现 `build_intern` 与 `klr_const_list` 均已删除；`const_copy_prop.c`（现位于
+`src/klr/opt/const_copy_prop.c`）不再有 list/tuple 常量调用折叠（`do_fold` 对带 CONST 标记的
+call 直接 return 0），`klr_const_tuple` 仅用于 irgen 的常量 tuple 字面量路径。
+原抉择点已随 op 移除失效，本项关闭。
 
 </details>
 
 <details>
 <summary><b>3️⃣ 现已无用的路径</b></summary>
 
-`klr_const_list` / `klr_const_map` 只剩第 2 项在用；`is_mergeable_key()`（`klr/ir.c`，编译期合并重复的常量 map 键）已不再使用（重复键由运行期 dict 合并）；loader 的 const list / dict 分支（`modobj.c`、`load_module.c`）与 `KL_MACH_CONST_LIST` / `_DICT` writer 分支对字面量已不可达。
+**2026-12-28 更新**：
 
-**暂意保留**；第 2 项定案后再删。
+- `klr_const_list` / `klr_const_map` / `is_mergeable_key()` 已从仓库删除（随 `build_intern`
+  移除；dict 常量键编译期合并见 [#19](issue-19.md)，需重写）。
+- `klr_const_tuple` **仍在使用**：`emit_ir_tuple` 的全常量 tuple 进常量池。
+- loader / writer 的 `KLC_CONST_LIST` 分支（`klc.c`、`modobj.c`、`load_module.c`）仍在；
+  字面量已不再产生 const list / dict，这些分支的可达性需重新盘点后再决定删除。
 
 </details>
 
 <details>
 <summary><b>4️⃣ 空 list 字面量与声明类型</b></summary>
 
-`let l list[int] = []` 失败（`Types of two sides are not matched. lhs: list<j> =/= rhs: list<o>`）：`[]` 没有从声明取元素类型。`list[int]()` 可以。**早于本次改动就存在**（与 [#66](issue-66.md) 的同族问题相关）。
+`let l list[int] = []` 失败（`Types of two sides are not matched. lhs: list<j> =/= rhs: list<o>`）：`[]` 没有从声明取元素类型。`list[int]()` 可以。**早于本次改动就存在**（与 [#66](done/issue-66.md) 的同族问题相关）。
 
 </details>
 

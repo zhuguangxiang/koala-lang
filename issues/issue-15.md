@@ -22,7 +22,9 @@ Phase 2 把 list 构造从 `build_intern @list` 改为普通的 `new` + `call @l
 
 展平条件**写死为 `type_is_list(callee->ts)`**（`irgen.c` 的 `emit_ir_call`）。
 
-目前标准库里只有 `list` 和 `tuple` 声明了 `__init__(args ...T)`，tuple 按用户要求仍走 `build_intern @tuple`（不可变、可进常量池），所以展平**没有推广到通用路径**。
+目前标准库里只有 `list` 和 `tuple` 声明了 `__init__(args ...T)`，tuple 按用户要求仍直接构造
+（全常量进常量池，否则 `build_tuple`；`emit_tuple_call` 直接返回实参），所以展平**没有推广到
+通用路径**。（2026-12-28 更新：`build_intern` 已移除，tuple 构造现为 `OP_BUILD_TUPLE`。）
 
 </details>
 

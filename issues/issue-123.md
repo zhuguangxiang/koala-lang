@@ -103,7 +103,8 @@
 - **接口方法允许部分实现**，未实现方法运行时被执行则抛异常，避免大量 Adapter 类（现状：trait 一致性连签名都不查，见 [#118](issue-118.md) 48.2 第 6 项）；
 - 生成 IR 后插入 transform 把部分 op 转为 call，再交给 opt（与 [#113](issue-113.md) §49 / [#117](issue-117.md) §47.3 选项 2 同一方向）；
 - 逻辑运算符不可重载；`__and__` / `__or__` / `__xor__` 是位运算符（可重载）；
-- 自动添加 free 释放 `build_intern` 之类的 op；
+- ~~自动添加 free 释放 `build_intern` 之类的 op~~ —— 已过时：`build_intern` 已移除
+  （构造改为 `new` + `__init__` / `seq.set` / `build_tuple`），且 GC 已落地，对象回收由 GC 负责；
 - koala 支持脚本执行，但只编译当前 kl 源文件，依赖包必须事先编译为 klc（既保住脚本体验，又是静态类型语言）。
 
 **逃逸分析：先只支持入参，native 由程序员标记**

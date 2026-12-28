@@ -40,7 +40,9 @@ v1 继续在 TValue 模型内做类型覆盖：int64 / uint64 / 窄整型 / floa
 
 - [ ] float64 族（XMM；float16/32/bfloat16 同窄 int 模式，作用于 float64）。注：float/bool 的**基础覆盖已提前在 v1（TValue 镜像）落地**，此处指拆箱后的重新发射。
 - [ ] `get_field`/`set_field`、`get_global`/`set_global`。
-- [ ] `new`/`build_intern`/float 与 int 互转 cast（C helper）。
+- [ ] `new`/`build_tuple`/float 与 int 互转 cast（C helper）。注：基础覆盖**已提前在 v1 落地**
+  （`jit.c` 已发射 `OP_NEW` / `OP_BUILD_TUPLE` / `OP_INT_CAST` / `OP_FLOAT_CAST` /
+  `OP_FLOAT_TO_INT` / `OP_INT_TO_FLOAT`；`build_intern` 已移除），此处指拆箱后的重新发射。
 - [ ] `OP_CALL` flag=1（itab）/flag=2（callable）；方法资格（owner=TypeObject，经 `tp->module` 解析）。
 - 验收：`--jit=force` 下 lit 全套通过；stdlib 热点基本全覆盖。
 

@@ -58,6 +58,10 @@
 
 - [x] 已修复：enum 自动实现 `Printable`/`Hashable`/`Equatable[E]`（无 `Comparable`），泛型约束、trait 变量、`hash()`/`fmt()`、跨包全部通过；顺带去掉 class 手写这两个 trait 的重复追加 → [详情](done/issue-28.md)
 
+## 62. `build_intern` 操作数个数溢出 `nargs:8` 上限
+
+- [x] 已关闭（2026-12-28）：`build_intern` 已移除，构造改为 `new`+`__init__` / 逐对 `seq.set` / `build_tuple`（nargs 12 位 + 显式上限兜底）；溢出统一被 `nlocals + max_call_args > 256` 编译期检查先行拦截，254/255/300/5000 元素边界实测通过，截断 nargs 不再静默进字节码 → [详情](done/issue-62.md)
+
 ## 66. 无法创建空的元组列表 `list[(int, int)]`
 
 - [x] 已修复并关闭（2026-12-20）：两条空元组列表路径均可用（构造器 + 声明类型空字面量），诊断带 file:line；新增回归 test_empty_tuple_list.kl，koala/re 绕过已清理；lit 720/720、C 16/16、全库测试通过 → [详情](done/issue-66.md)
