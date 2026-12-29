@@ -1,0 +1,56 @@
+// RUN: koala %s | filecheck %s
+//
+// gh-182: allocating a large bytes used to abort in bytes_mark
+// (ASSERT(bs->data)) when the large-block allocation triggered a GC while
+// the object was already registered as a root but data was still NULL.
+// bytes_mark now skips NULL data like str_mark (commit 4e765a76). Churn the
+// heap, allocate at/above the 16 MiB boundary, force collections, and verify
+// the content survives.
+
+import "std/gc"
+
+func churn(n int) {
+    var i = 0
+    while i < n {
+        let v = list[int]()
+        v.append(i)
+        i += 1
+    }
+}
+
+func main() {
+    churn(20000)
+
+    let a = bytes(16_777_216)
+    print(a.len() == 16_777_216)
+    a[0] = 65
+    a[16_777_215] = 66
+    gc.collect()
+    print(a[0] == 65)
+    print(a[16_777_215] == 66)
+
+    churn(20000)
+    let b = bytes(16_777_217)
+    print(b.len() == 16_777_217)
+    b[16_777_216] = 67
+    gc.collect()
+    print(b[16_777_216] == 67)
+
+    churn(20000)
+    let c = bytes(33_554_432)
+    print(c.len() == 33_554_432)
+    c[33_554_431] = 68
+    gc.collect()
+    print(c[33_554_431] == 68)
+
+    print("ok")
+}
+
+// CHECK: true
+// CHECK-NEXT: true
+// CHECK-NEXT: true
+// CHECK-NEXT: true
+// CHECK-NEXT: true
+// CHECK-NEXT: true
+// CHECK-NEXT: true
+// CHECK-NEXT: ok

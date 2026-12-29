@@ -74,7 +74,7 @@ panic**（不是截断），消息自带出路：
 
 收尾过程中发现并另立三单跟踪（均与本修复无关的既有缺陷）：
 
-- [gh-182](../issue-gh-182.md)：bytes 大分配触发 GC 时 bytes_mark 断言崩溃；
+- [gh-182](issue-gh-182.md)：bytes 大分配触发 GC 时 bytes_mark 断言崩溃；
 - [gh-183](../issue-gh-183.md)：bytes 尺寸 int64→int/uint32 静默截断（≥2 GiB）；
 - [gh-184](../issue-gh-184.md)：new_nstr 的 (int)len+1 截断可致堆溢出。
 

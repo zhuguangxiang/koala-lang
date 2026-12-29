@@ -339,3 +339,6 @@
 ## gh-181. de-ssa phi copy 提到 branch 前覆盖分支条件：-O 下 while j<n && !flag 循环体不执行
 
 - [x] 已修复归档（2026-12-28，方案 A）：`-O` 编译「动态上界 `while j<n && !flag`」时 de-ssa 把 `flag=false` 的 phi copy 提进 pred、插在 branch 前，覆盖与分支条件共享的 class local → 循环体永不执行（plot histogram 全落最后 bin，`-O --force` 后 3/27 文件失败）；修复在 copy 落点侧拦截：新增 `_term_reads_copy_dst`，hoist 判定与 one_target 路径检查 terminator 读取、冲突改走 `_split_edge` 拆边，`_split_edge` 支持双目标相同 branch 多边；不动干涉判断（`_value_live_out` 漏 terminator 的附注缺口留档）；新增 test_phi_coalesce_branch_cond.kl（三 RUN）+ test_ssa_branch_cond_copy.kl（dump 检查），debug/asan lit 各 743 过/4 unsupported/0 失败、ctest 18/17，plot `-O --force` 后 JIT 开/关均 27/27 → [详情](done/issue-gh-181.md)
+## gh-182. bytes 大分配触发 GC 时 bytes_mark 断言崩溃（data 尚为 NULL）
+
+- [x] 已修复归档（2026-12-29，commit `4e765a76`）：`bytes_mark` 对齐 `str_mark` 的 NULL 防护（`if (bs->data)`），大对象分配期间触发 GC 不再断言；`_bytes_init` 顺带改 int64 取参 + 负值 raise；新增 test_bytes_large_alloc_gc.kl（16 MiB/16 MiB+1/32 MiB + churn + collect + 读回），三套全量回归 lit 各 744 过/4 unsupported/0 失败、ctest 18/18/17 → [详情](done/issue-gh-182.md)

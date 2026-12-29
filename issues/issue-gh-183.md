@@ -5,6 +5,9 @@
 - [ ] 1. **修复**：`_bytes_init` 校验尺寸上限并 raise 可恢复错误；评估 `kl_new_bytes` 调用方强转
 - [ ] 2. **回归**：补边界尺寸测试，三套全量回归绿
 
+> 状态说明（2026-12-29）：本单曾随批次实施修复并关闭 GH，后随 gh-186 范围回退
+> 整体撤销（代码已回到 HEAD），GH 已 reopen，待 gh-186 统一实施。
+
 ### 详细描述
 
 ---
@@ -72,6 +75,6 @@ koala -e 'let b = bytes(2_147_483_648); print(b.len())'
 <summary>🔗 关联</summary>
 
 - [issue-4](done/issue-4.md)：16 MiB 默认 cap 讨论中发现本缺陷。
-- [gh-182](issue-gh-182.md) / [gh-184](issue-gh-184.md)：同批发现。
+- [gh-182](done/issue-gh-182.md) / [gh-184](issue-gh-184.md)：同批发现。
 
 </details>

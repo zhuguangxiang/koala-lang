@@ -5,6 +5,9 @@
 - [ ] 1. **修复**：`new_nstr` 入口校验 `len >= INT32_MAX` 时 panic；评估 gc 接口尺寸参数 size_t 化
 - [ ] 2. **回归**：补边界长度 C 单测，三套全量回归绿
 
+> 状态说明（2026-12-29）：本单曾随批次实施修复并关闭 GH，后随 gh-186 范围回退
+> 整体撤销（代码已回到 HEAD），GH 已 reopen，待 gh-186 统一实施。
+
 ### 详细描述
 
 ---
@@ -78,6 +81,6 @@ bytes 在分配阶段已 panic（见 [gh-183](issue-gh-183.md)）。风险在其
 <summary>🔗 关联</summary>
 
 - [issue-4](done/issue-4.md)：16 MiB 默认 cap 讨论中发现本缺陷。
-- [gh-182](issue-gh-182.md) / [gh-183](issue-gh-183.md)：同批发现。
+- [gh-182](done/issue-gh-182.md) / [gh-183](issue-gh-183.md)：同批发现。
 
 </details>
