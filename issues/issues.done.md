@@ -38,6 +38,10 @@
 
 - [x] 已修复：`p.0` 现在产生编译诊断，不再导致 `koalac` 段错误 → [详情](done/issue-9.md)
 
+## 10. `ut.assert_eq` 传入可选类型时 koalac 断言崩溃
+
+- [x] 已修复归档（2026-12-29，commit `beb8752d`）：`check_generic_bound` 断言改守卫，可选/`any`/`as` 结果等无类符号类型报 `does not satisfy constraint` 而非崩溃；2026-12-29 复核原场景（`str?`）并补回归用例，test-kl 184 用例全过 → [详情](done/issue-10.md)
+
 ## 14. 数字字面量后紧跟 `+` / `-`（无空格）词法报错
 
 - [x] 已修复归档（2026-12-27，经 gh-148，commit `949b5ed6`）：实际采用方案 A（词法删 `[+-]?` 前缀 + 语法层一元 +/- 折叠回字面量，Java/Rust 方案），非原倾向的 B；2026-12-28 复核全部复现形态通过（`2+3`/`a-1`/`(2+3)`/`[2+3,4]`/`arr[i-1]`/`f(n-1)`/`s[i+1:]`，`1e+5`/`1e-5`/`0x1F`/`-1` 语义保持）；等价测试已随 gh-148 入库（test_signed_literal_ops / test_int_lit / std test_int_literal）；klex/kparse 已迁出独立仓库，影响面失效；本单为 gh-148 重复报告，GitHub #14 以重复关闭 → [详情](done/issue-14.md)

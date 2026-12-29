@@ -49,10 +49,6 @@
 
 - [ ] 未修复：⚠️ 原记录只有标题无正文，现象与方案均待补充 → [详情](issue-6.md)
 
-## 10. `ut.assert_eq` 传入可选类型时 koalac 断言崩溃
-
-- [ ] 未修复：`check_generic_bound` 断言失败，已用 `next_strict()` 绕过 → [详情](issue-10.md)
-
 ## 11. 原生代码连续分配多个对象时，C 局部变量不是 GC root
 
 - [ ] 未修复：缺原生代码临时 root 机制，中途触发 GC 会误回收 → [详情](issue-11.md)

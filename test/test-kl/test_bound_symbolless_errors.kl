@@ -5,6 +5,9 @@
 // on the missing symbol (parser_expr.c); it must report a clean "does not
 // satisfy constraint" error and keep going, never abort.
 
+import "std/ut"
+import "koala/collections" as co
+
 func eq[T: Equatable](a T, b T) {}
 
 func from_any() any { return 42 }
@@ -24,6 +27,17 @@ func main() {
     // a runtime `as` cast yields an optional; without `!` it is symbol-less too
     eq(from_any() as int, 42)
     // CHECK: type argument 'int64?' does not satisfy constraint on type parameter 'T'
+
+    // issue-10: a `str?` local is symbol-less as well
+    let s str? = "v"
+    eq(s, "v")
+    // CHECK: type argument 'str?' does not satisfy constraint on type parameter 'T'
+
+    // issue-10 verbatim: `next()` returns `str?`; use `next_strict()` or `!` instead
+    let dq = co.Deque[str]()
+    dq.push_back("v")
+    ut.assert_eq(dq.iter().next(), "v")
+    // CHECK: type argument 'str?' does not satisfy constraint on type parameter 'T'
 
     // CHECK-NOT: Assertion
     // CHECK-NOT: Why goes here
