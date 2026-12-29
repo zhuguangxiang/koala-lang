@@ -6,12 +6,12 @@
 #define _GNU_SOURCE // memrchr
 #include "bytesobj.h"
 #include <string.h>
+#include "abstract.h"
 #include "buffer.h"
 #include "gc.h"
 #include "hashmap.h"
 #include "listobj.h"
 #include "shadowstack.h"
-#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -1169,8 +1169,7 @@ static void bytes_mark(Object *self)
 {
     BytesObject *bs = (BytesObject *)self;
     ASSERT(bs != empty_bytes);
-    ASSERT(bs->data);
-    gc_mark(bs->data);
+    if (bs->data) gc_mark(bs->data);
 }
 
 /* pub class bytes : Sequence[uint8] { ... } */

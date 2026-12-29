@@ -58,6 +58,9 @@ koala -e 'import "std/sys"; sys.stdout.write_str("hello"); sys.exit(0)'
   在所有 G 停止之后做，避免与并发写竞争。
 - 与 issue-145 的 fast-exit 相关：fast-exit 跳过 `_free` 钩子；将来若把 flush
   挂进释放钩子，fast-exit 路径必须**显式**补 flush，不能依赖钩子。
+- issue-6 的机制 B（`write_str` 未 flush 遇 panic 丢失）与本条同根因；
+  issue-6 已于 2026-12-29 暂缓（panic/退出路径执行 Koala flush 的 GC/重入风险），
+  本条保持 open。
 
 </details>
 
