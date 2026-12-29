@@ -134,6 +134,45 @@ static inline double now_ns(void)
 #define ERROR_PREFIX BOLD_SEQ COLOR_RED "error: " COLOR_RESET
 #define WARN_PREFIX  BOLD_SEQ COLOR_YELLOW "warning: " COLOR_RESET
 
+/*
+ * ANSI styling is for terminals only: redirected logs and pipes get
+ * plain text. The tty-ness of stdout cannot change during a run, so
+ * the check is cached after the first call.
+ */
+static inline int kl_stdout_is_tty(void)
+{
+    static int cached = -1;
+    if (cached < 0) {
+        cached = isatty(STDOUT_FILENO);
+    }
+    return cached;
+}
+
+/* runtime-selected pieces of the diagnostic prefixes above */
+static inline const char *kl_bold_seq(void)
+{
+    if (kl_stdout_is_tty()) return BOLD_SEQ;
+    return "";
+}
+
+static inline const char *kl_color_reset(void)
+{
+    if (kl_stdout_is_tty()) return COLOR_RESET;
+    return "";
+}
+
+static inline const char *kl_error_prefix(void)
+{
+    if (kl_stdout_is_tty()) return ERROR_PREFIX;
+    return "error: ";
+}
+
+static inline const char *kl_warn_prefix(void)
+{
+    if (kl_stdout_is_tty()) return WARN_PREFIX;
+    return "warning: ";
+}
+
 #define INT12_MIN  (-2048)
 #define INT12_MAX  (2047)
 #define UINT12_MAX (4095u)

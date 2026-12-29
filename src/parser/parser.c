@@ -5471,7 +5471,8 @@ ParserState *new_parser_state(ParserModule *pm, char *path, char *display_name)
     int ret = yyparse(ps, scanner);
     if (ret != 0 && ps->errors == 0) {
         if (ret == 2) {
-            printf(BOLD("%s: ") ERROR_PREFIX "out of memory while parsing.\n", ps->filename);
+            printf("%s%s: %s%sout of memory while parsing.\n", kl_bold_seq(), ps->filename,
+                   kl_color_reset(), kl_error_prefix());
             ps->errors++;
         } else if (ps->err_loc.line > 0) {
             if (ps->err_token == 0) {
@@ -5480,7 +5481,8 @@ ParserState *new_parser_state(ParserModule *pm, char *path, char *display_name)
                 kl_error(ps->err_loc, "syntax error.");
             }
         } else {
-            printf(BOLD("%s: ") ERROR_PREFIX "unexpected end of file.\n", ps->filename);
+            printf("%s%s: %s%sunexpected end of file.\n", kl_bold_seq(), ps->filename,
+                   kl_color_reset(), kl_error_prefix());
             ps->errors++;
         }
     }

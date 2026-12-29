@@ -67,9 +67,10 @@ static void klr_simple_alloc_registers(KlrFunc *func)
             kls_name = kls->name;
             sep = "::";
         }
-        printf(ERROR_PREFIX "function '%s%s%s' needs %d registers (%d locals + %d call args), "
-                            "more than %d (simple RA does not reuse registers)\n",
-               kls_name, sep, func->name, nregs, func->nlocals, func->max_call_args, MAX_REGS);
+        printf("%sfunction '%s%s%s' needs %d registers (%d locals + %d call args), "
+               "more than %d (simple RA does not reuse registers)\n",
+               kl_error_prefix(), kls_name, sep, func->name, nregs, func->nlocals,
+               func->max_call_args, MAX_REGS);
         func->module->errors++;
     }
 

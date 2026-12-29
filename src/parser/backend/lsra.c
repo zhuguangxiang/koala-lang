@@ -460,10 +460,10 @@ static void klr_lsra_run(KlrFunc *func)
     if (nregs > MAX_REGS) {
         KlrModule *m = func->module;
         KlrKlass *kls = func->klass;
-        printf(ERROR_PREFIX "function '%s%s%s' needs %d registers (%d locals + %d call args), "
-                            "more than %d\n",
-               kls ? kls->name : "", kls ? "::" : "", func->name, nregs, func->nlocals,
-               func->max_call_args, MAX_REGS);
+        printf("%sfunction '%s%s%s' needs %d registers (%d locals + %d call args), "
+               "more than %d\n",
+               kl_error_prefix(), kls ? kls->name : "", kls ? "::" : "", func->name, nregs,
+               func->nlocals, func->max_call_args, MAX_REGS);
         m->errors++;
     }
 

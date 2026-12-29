@@ -169,44 +169,47 @@ Symbol *find_symbol(ParserState *ps, Ident *id);
 /* clang-format off */
 
 #define kl_printf_error(fmt, ...) do { \
-    if (isatty(STDOUT_FILENO)) \
-        fprintf(stdout, ERROR_PREFIX fmt, ##__VA_ARGS__); \
-    else \
-        fprintf(stdout, "error: " fmt, ##__VA_ARGS__); \
+    fprintf(stdout, "%s" fmt, kl_error_prefix(), ##__VA_ARGS__); \
 } while (0)
 
 void kl_error_detail(ParserState *, Loc *);
 
 #define kl_error(_loc, fmt, ...) do { \
     if (ps->errors++ >= MAX_ERRORS) { \
-        printf(BOLD("%s: ") ERROR_PREFIX "Too many errors.\n", ps->filename); \
+        printf("%s%s: %s%sToo many errors.\n", \
+            kl_bold_seq(), ps->filename, kl_color_reset(), kl_error_prefix()); \
     } else { \
         Loc _loc_ = _loc; \
-        printf(BOLD("%s:%d:%d: ") ERROR_PREFIX fmt "\n", \
-            ps->filename, _loc_.line, _loc_.col, ##__VA_ARGS__); \
+        printf("%s%s:%d:%d: %s%s" fmt "\n", \
+            kl_bold_seq(), ps->filename, _loc_.line, _loc_.col, \
+            kl_color_reset(), kl_error_prefix(), ##__VA_ARGS__); \
         kl_error_detail(ps, &_loc_); \
     } \
 } while (0)
 
 #define kl_warn(_loc, fmt, ...) do { \
     Loc _loc_ = _loc; \
-    printf(BOLD("%s:%d:%d: ") WARN_PREFIX fmt "\n", \
-        ps->filename, _loc_.line, _loc_.col, ##__VA_ARGS__); \
+    printf("%s%s:%d:%d: %s%s" fmt "\n", \
+        kl_bold_seq(), ps->filename, _loc_.line, _loc_.col, \
+        kl_color_reset(), kl_warn_prefix(), ##__VA_ARGS__); \
     kl_error_detail(ps, &_loc_); \
 } while (0)
 
 #define kl_error_incompatible_type(_loc, expected, actual) do { \
     if (ps->errors++ >= MAX_ERRORS) { \
-        printf(BOLD("%s: ") ERROR_PREFIX "Too many errors.\n", ps->filename); \
+        printf("%s%s: %s%sToo many errors.\n", \
+            kl_bold_seq(), ps->filename, kl_color_reset(), kl_error_prefix()); \
     } else { \
         BUF(buf); \
-        buf_write_str(&buf, ERROR_PREFIX "Incompatible type: expected '"); \
+        buf_write_str(&buf, kl_error_prefix()); \
+        buf_write_str(&buf, "Incompatible type: expected '"); \
         type_spec_print(expected, &buf); \
         buf_write_str(&buf, "', but got '"); \
         type_spec_print(actual, &buf); \
         buf_write_str(&buf, "'.\n"); \
         Loc _loc_ = _loc; \
-        printf(BOLD("%s:%d:%d: ") "%s", ps->filename, _loc_.line, _loc_.col, BUF_STR(buf)); \
+        printf("%s%s:%d:%d: %s%s", kl_bold_seq(), ps->filename, _loc_.line, _loc_.col, \
+            kl_color_reset(), BUF_STR(buf)); \
         kl_error_detail(ps, &_loc_); \
         FINI_BUF(buf); \
     } \

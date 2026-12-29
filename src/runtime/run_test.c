@@ -17,6 +17,26 @@ static char test_results[4096]; // store all test results
 
 static void render_progress(int index, int total)
 {
+    /*
+     * Not a terminal (log file or pipe): append one plain symbol per
+     * test, without colors or carriage returns, and close the line
+     * with the final count.
+     */
+    if (!kl_stdout_is_tty()) {
+        if (index == 0) printf("[");
+        char c = test_results[index];
+        if (c == 'F') {
+            printf("F");
+        } else if (c == 'S') {
+            printf("S");
+        } else {
+            printf(".");
+        }
+        if (index + 1 == total) printf("]  %d/%d\n", total, total);
+        fflush(stdout);
+        return;
+    }
+
     const int window = 50; // number of symbols to show
     int start = 0;
 

@@ -1200,16 +1200,16 @@ void klr_build_rpo(KlrFunc *fn);
 #define klr_error(ast, fmt, ...) \
     do { \
         Loc _loc = (ast)->loc; \
-        printf(BOLD("%s:%d:%d: ") ERROR_PREFIX fmt "\n", (ast)->filename, _loc.line, _loc.col, \
-               ##__VA_ARGS__); \
+        printf("%s%s:%d:%d: %s%s" fmt "\n", kl_bold_seq(), (ast)->filename, _loc.line, _loc.col, \
+               kl_color_reset(), kl_error_prefix(), ##__VA_ARGS__); \
         (m)->errors++; \
     } while (0)
 
 #define klr_warn(ast, fmt, ...) \
     do { \
         Loc _loc = (ast)->loc; \
-        printf(BOLD("%s:%d:%d: ") WARN_PREFIX fmt "\n", (ast)->filename, _loc.line, _loc.col, \
-               ##__VA_ARGS__); \
+        printf("%s%s:%d:%d: %s%s" fmt "\n", kl_bold_seq(), (ast)->filename, _loc.line, _loc.col, \
+               kl_color_reset(), kl_warn_prefix(), ##__VA_ARGS__); \
     } while (0)
 
 KlrValue *klr_build_cast(KlrBuilder *bldr, KlrValue *val, TypeSpec *dst_ts, char *name);
