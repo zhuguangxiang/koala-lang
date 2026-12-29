@@ -530,7 +530,7 @@ pub class Stat {
     pub let nlink int
     pub let ino int
     pub let dev int
-    func __init__(sz int, mt float64, mt_ns int, md int, at_ns int, ct_ns int, _uid int, _gid int, _nlink int, _ino int, _dev int)
+    func __init__(sz int, mt float64, mt_ns int, md int, at_ns int, ct_ns int, uid int, gid int, nlink int, ino int, dev int)
     pub func is_file() bool
     pub func is_dir() bool
     pub func is_symlink() bool
@@ -624,7 +624,7 @@ the same file system when their `dev` is equal.
 
 <a id="stat.__init__"></a>
 
-**`__init__(sz int, mt float64, mt_ns int, md int, at_ns int, ct_ns int, _uid int, _gid int, _nlink int, _ino int, _dev int)`**
+**`__init__(sz int, mt float64, mt_ns int, md int, at_ns int, ct_ns int, uid int, gid int, nlink int, ino int, dev int)`**
 
 <a id="stat.is_file"></a>
 
@@ -657,7 +657,7 @@ class _WalkFrame {
     let dirs list[Path]
     let files list[Path]
     var next = 0
-    func __init__(_dir Path, _dirs list[Path], _files list[Path])
+    func __init__(dir Path, dirs list[Path], files list[Path])
 }
 ```
 
@@ -683,7 +683,7 @@ class _WalkFrame {
 
 <a id="_walkframe.__init__"></a>
 
-**`__init__(_dir Path, _dirs list[Path], _files list[Path])`**
+**`__init__(dir Path, dirs list[Path], files list[Path])`**
 
 <a id="walker"></a>
 
@@ -697,7 +697,7 @@ pub class Walker : Iterator[(Path, list[Path], list[Path])] {
     let frames list[_WalkFrame]
     var started = false
     var ready (Path, list[Path], list[Path])? = nil
-    pub func __init__(top Path, _topdown = true)
+    pub func __init__(top Path, topdown = true)
     pub func has_next() bool
     func _next_bottom_up() bool
     pub func next_strict() (Path, list[Path], list[Path])
@@ -770,7 +770,7 @@ The step found by `has_next` and not yet returned.
 
 <a id="walker.__init__"></a>
 
-**`__init__(top Path, _topdown = true)`**
+**`__init__(top Path, topdown = true)`**
 
 Create a `Walker` starting at `top`; `fs.walk` is the normal way to get one.
 
@@ -1522,7 +1522,7 @@ sorted in ascending order. Panics if the directory cannot be opened.
 ### `read_all`
 
 ```kl
-pub func read_all(path Path | str, max = 65_536) bytes
+pub func read_all(path Path | str, max = 16_777_216) bytes
 ```
 
 Read the entire file `path` into a new `bytes`.
@@ -1532,8 +1532,10 @@ for its size, allocates exactly that many bytes, and reads them in one shot.
 
 Because the whole file is loaded into memory, the read is guarded by `max`:
 if the file is larger than `max` bytes it panics *before* allocating. The
-default cap is 64 KiB, chosen for memory-constrained (embedded) targets;
-pass a larger `max`, or `-1` for unlimited, to override.
+default cap is 16 MiB, a coarse guard against accidentally loading a huge
+file (a log, an image, a database); pass a larger `max`, or `-1` for
+unlimited, to override. Memory-constrained targets should pass an explicit
+small `max`.
 
 For a file that legitimately does not fit in memory, stream it instead:
 `fs.open(path)` + `File.read(chunk)` in a loop, or `io.read_all(reader)` /
@@ -1548,7 +1550,7 @@ See: `read_str`, `read_bytes`, `write_bytes`.
 ### `read_str`
 
 ```kl
-pub func read_str(path Path | str, max = 65_536) str
+pub func read_str(path Path | str, max = 16_777_216) str
 ```
 
 Read the entire file `path` and decode it as UTF-8 into a `str`.
@@ -1556,7 +1558,10 @@ Read the entire file `path` and decode it as UTF-8 into a `str`.
 Same size guard and streaming guidance as `read_all`; this is simply
 `read_all(path, max).to_str()`.
 
-Panics if the file does not exist, exceeds `max` (default 64 KiB, `-1` for
+Peak memory is roughly twice the file size: the `bytes` buffer plus the
+decoded `str` copy. `max` bounds the file size, not that peak.
+
+Panics if the file does not exist, exceeds `max` (default 16 MiB, `-1` for
 unlimited), or cannot be read.
 
 See: `read_all`, `write_str`.

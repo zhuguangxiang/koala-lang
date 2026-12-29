@@ -45,10 +45,6 @@
 
 - [ ] 未修复：语法糖 `[T]` 未实现，表达式侧 `[str]()` 能否构造待定 → [详情](issue-1.md)
 
-## 4. `fs.read_str` 默认 `max = 65_536`
-
-- [ ] 未修复：读大文件需显式传 `max`，截断还是报错未确认 → [详情](issue-4.md)
-
 ## 6. `panic` 写 stdout 时消息丢失
 
 - [ ] 未修复：⚠️ 原记录只有标题无正文，现象与方案均待补充 → [详情](issue-6.md)
@@ -516,4 +512,22 @@
 ## gh-173. -O2 uint/int 混种窄化双常量未折叠致 isel.c:395 ASSERT(INLINED) 崩溃（原 gh-166 项 4）
 
 - [ ] 待修（2026-12-27 立项，原 gh-166 项 4 拆出独立跟踪）：-O2 编译 uint/int 混种窄化（如 `let w int64 = uint8(5); w + 1`）崩溃 isel.c:395 ASSERT(INLINED)，-O1 正常；触发是混种非位宽，var（build_ssa）/let（SCCP let 求值）双路径均丢类型边界，SCCP 拒折混种致双常量无 INLINED 到 isel；根源 irgen 隐式宽化缺 cast；修复方案待定（irgen 补 cast / 传播处转换 / 其他）；两用例置 UNSUPPORTED → [详情](issue-gh-173.md)
+
+
+## gh-182. bytes 大分配触发 GC 时 bytes_mark 断言崩溃（data 尚为 NULL）
+
+- [ ] 待修（2026-12-29 立项，issue-4 收尾时发现）：`bytes(16_777_216/217)` 均崩 bytesobj.c:1172 ASSERT(bs->data)；`_bytes_init`/`kl_new_bytes` 先 protect 对象再分配 data，gc_alloc_bytes 大对象路径触发 GC 时 data 尚为 NULL；与 2^24 边界无关；建议 bytes_mark 对齐 str_mark 的 NULL 防护 → [详情](issue-gh-182.md)
+
+## gh-183. bytes 尺寸 int64→int/uint32 静默截断（≥2 GiB）
+
+- [ ] 待修（2026-12-29 立项，issue-4 讨论中发现）：`_bytes_init` 把 int64 尺寸传 `gc_alloc_bytes(int)`、size 字段 uint32；2^31~2^32 负数 panic、≥2^32 静默截断长度错误；16 MiB 默认 cap 不受影响，仅 `max=-1` 读 ≥2 GiB 触发；建议入口校验上限 raise，长期 gc 接口 size_t 化 → [详情](issue-gh-183.md)
+
+## gh-184. new_nstr 的 (int)len+1 截断可致堆溢出（len≥2^31）
+
+- [ ] 待修（2026-12-29 立项，issue-4 讨论中发现）：`gc_alloc_bytes((int)len+1)` 后按完整 size_t len memcpy；len==2^32-1 时只分配 16 字节却拷 ~4 GiB，堆溢出；read_str 路径不受影响，风险在大拼接/repair_utf8 等；建议入口 len>=INT32_MAX panic，与 gh-183 同根 → [详情](issue-gh-184.md)
+
+
+## gh-185. Buffer 层尺寸全 int：>2 GiB 增长溢出/buf_reserve 截断可致堆溢出
+
+- [ ] 待修（2026-12-29 立项，gh-183 调用方评估发现；曾随 gh-183/184 批次修复，后随 gh-186 范围回退撤销，重新开放）：Buffer 增长运算全 int，~1.43 GiB 以上 1.5x/2x 溢出（UB）、`buf_reserve` 强转 `(int)size` 致 >2 GiB 请求假装预留成功 → 堆溢出（`fmt.__int__` 可达）；建议 reserve 内部 size_t 化 + INT32_MAX 显式 panic，grow_size/expand 提升 int64，`buf_write_nstr`/`escape_nstr` 去窄化 → [详情](issue-gh-185.md)
 

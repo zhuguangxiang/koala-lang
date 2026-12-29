@@ -94,3 +94,24 @@ func test_fs_read_all_exceeds_cap() {
     ut.assert(fs.write_bytes("/tmp/kl_fs_ra_big.bin", bytes(100)))
     fs.read_all("/tmp/kl_fs_ra_big.bin", 10)
 }
+
+@test
+func test_fs_read_all_default_cap() {
+    // The default cap is 16 MiB (issue-4): a file past the old 64 KiB
+    // default reads without an explicit max.
+    ut.assert(fs.write_bytes("/tmp/kl_fs_ra_100k.bin", bytes(100_000)))
+    ut.assert_eq(fs.read_all("/tmp/kl_fs_ra_100k.bin").len(), 100_000)
+    ut.assert_eq(fs.read_str("/tmp/kl_fs_ra_100k.bin").len(), 100_000)
+    fs.remove("/tmp/kl_fs_ra_100k.bin")
+}
+
+@should_panic
+func test_fs_read_all_exceeds_default_cap() {
+    // One byte past the 16 MiB default cap: read_all must panic before
+    // allocating, even without an explicit max. A sparse file (truncate,
+    // no data written) keeps the test cheap in memory and on disk.
+    let f = fs.open("/tmp/kl_fs_ra_16m.bin", "w")!
+    ut.assert(f.truncate(16_777_217))
+    f.close()
+    fs.read_all("/tmp/kl_fs_ra_16m.bin")
+}

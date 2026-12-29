@@ -550,8 +550,10 @@ pub func list_dir(p Path | str) list[Path] {}
 ///
 /// Because the whole file is loaded into memory, the read is guarded by `max`:
 /// if the file is larger than `max` bytes it panics *before* allocating. The
-/// default cap is 64 KiB, chosen for memory-constrained (embedded) targets;
-/// pass a larger `max`, or `-1` for unlimited, to override.
+/// default cap is 16 MiB, a coarse guard against accidentally loading a huge
+/// file (a log, an image, a database); pass a larger `max`, or `-1` for
+/// unlimited, to override. Memory-constrained targets should pass an explicit
+/// small `max`.
 ///
 /// For a file that legitimately does not fit in memory, stream it instead:
 /// `fs.open(path)` + `File.read(chunk)` in a loop, or `io.read_all(reader)` /
@@ -560,7 +562,7 @@ pub func list_dir(p Path | str) list[Path] {}
 /// Panics if the file does not exist (via `size`) or cannot be read.
 ///
 /// See: `read_str`, `read_bytes`, `write_bytes`.
-pub func read_all(path Path | str, max = 65_536) bytes {
+pub func read_all(path Path | str, max = 16_777_216) bytes {
     let n = size(path)
     if (max >= 0) && (n > max) {
         panic("read_all: '" + _path_str(path) + "' is " + n.to_str() + " bytes, exceeds cap " + max.to_str() + " (pass a larger max, or -1 for unlimited)")
@@ -576,10 +578,13 @@ pub func read_all(path Path | str, max = 65_536) bytes {
 /// Same size guard and streaming guidance as `read_all`; this is simply
 /// `read_all(path, max).to_str()`.
 ///
-/// Panics if the file does not exist, exceeds `max` (default 64 KiB, `-1` for
+/// Peak memory is roughly twice the file size: the `bytes` buffer plus the
+/// decoded `str` copy. `max` bounds the file size, not that peak.
+///
+/// Panics if the file does not exist, exceeds `max` (default 16 MiB, `-1` for
 /// unlimited), or cannot be read.
 ///
 /// See: `read_all`, `write_str`.
-pub func read_str(path Path | str, max = 65_536) str {
+pub func read_str(path Path | str, max = 16_777_216) str {
     return read_all(path, max).to_str()
 }

@@ -22,6 +22,10 @@
 
 - [x] 已修复归档（2026-12-27）：`str`/`bytes` 补 `find`/`rfind`，为 `index`/`rindex` 别名（方法表复用 `_str_index`/`_str_rindex`、`_bytes_index`/`_bytes_rindex`），返回 -1、不抛异常，不改既有 `index` 行为；新增 `test_find_rfind.kl`，三套回归 debug/release/asan lit 784 过/3 unsupported/0 失败、ctest 18/18/17 → [详情](done/issue-3.md)
 
+## 4. `fs.read_str` 默认 `max = 65_536`
+
+- [x] 已修复归档（2026-12-29）：确认超限是**分配前 panic 非截断**；采纳方案 C，`read_all`/`read_str` 默认 cap 64 KiB → 16 MiB（覆盖仓库最大单文件 sqlite3.c ≈9.14 MiB；read_str 峰值 ≈2× 文件大小已写入文档；嵌入式显式传小 max）；正/负例回归入库（负例用稀疏文件绕开 gh-182）；三套回归 lit 743 过/4 unsupported/0 失败、ctest 18/18/17，libs 全绿；同批发现 gh-182/183/184 另立跟踪 → [详情](done/issue-4.md)
+
 ## 5. `-e` 模式下模块名显示为临时文件名
 
 - [x] 确认已修（2026-12-20）：`--display-name` 机制显示 `<string>`/`<stdin>`（与 `-e` 同批引入），各显示面无临时文件名泄漏；parse_args.test Case 21/22/24 锁定 → [详情](done/issue-5.md)
