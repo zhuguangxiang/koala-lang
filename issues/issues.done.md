@@ -74,6 +74,10 @@
 
 - [x] 已修复并关闭（2026-12-20）：两条空元组列表路径均可用（构造器 + 声明类型空字面量），诊断带 file:line；新增回归 test_empty_tuple_list.kl，koala/re 绕过已清理；lit 720/720、C 16/16、全库测试通过 → [详情](done/issue-66.md)
 
+## 68. `BufReader.read_line` 保留 CRLF 中的 `\r`
+
+- [x] 已修复归档（2026-12-29，commit `3ac4c639`）：`read_line` 剥 `\n` 结尾行的 CRLF `\r`（EOF 截尾行保留、孤立 `\r` 不算行尾，均已拍板），与 `Lines` 行为一致，redis 绕过已删；回归 `test_read_line_byte.kl` 11/11；`std_io_api.md` 条目不一致裁定不处理 → [详情](done/issue-68.md)
+
 ## 78. 窄浮点类型的常量比较在后端失败
 
 - [x] 已修复归档（2026-11-14，commit `6cdd2181` feat:inlne&jit）：`isel_lower_binary` 的 `c1 && c2` 分支由 `UNREACHABLE()` 改为 `lower_const` 物化左操作数后退回 reg 路径（原建议策略二，现 isel.c:394）；2026-12-28 复核全部形态通过（float32/float16/bfloat16 常量比较，JIT/解释器/-O SSA/--no-inline/AOT 全路径）；test_number.kl less_f32 内联覆盖该分支，直接比较形态专名用例待补 → [详情](done/issue-78.md)
