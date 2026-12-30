@@ -357,3 +357,7 @@
 ## gh-182. bytes 大分配触发 GC 时 bytes_mark 断言崩溃（data 尚为 NULL）
 
 - [x] 已修复归档（2026-12-29，commit `4e765a76`）：`bytes_mark` 对齐 `str_mark` 的 NULL 防护（`if (bs->data)`），大对象分配期间触发 GC 不再断言；`_bytes_init` 顺带改 int64 取参 + 负值 raise；新增 test_bytes_large_alloc_gc.kl（16 MiB/16 MiB+1/32 MiB + churn + collect + 读回），三套全量回归 lit 各 744 过/4 unsupported/0 失败、ctest 18/18/17 → [详情](done/issue-gh-182.md)
+
+## gh-187. SSA unroll fix_exits 未判空 JMP_COND 保留槽致 segfault（-O --unroll）
+
+- [x] 已修复归档（2026-12-30）：`fix_exits` 盲扫出口块非 phi 指令全部操作数，撞上 jmp_cond 恒 NULL 的融合保留槽（槽 1）→ `klr_is_insn(NULL)` 段错误，`-O --unroll` 编译 tarfile `header_block` 触发（循环后紧跟 if 的出口块形态）；`is_loop_val` 入口判空修复；新增 lit 回归 test_unroll_ssa_exit_branch.kl，test-debug lit 750 总/746 过/4 不支持/0 失败、ctest 18/18，install-debug + build-std-koala-examples 全绿（24 汇总 0 failed，`-O` 阶段 tarfile.klc 正常生成） → [详情](done/issue-gh-187.md)

@@ -119,6 +119,8 @@ static int in_loop(SsaLoop *loop, KlrBasicBlock *bb) { return loop->in_loop[bb->
 
 static int is_loop_val(SsaLoop *loop, KlrValue *val)
 {
+    /* an operand slot may be NULL: jmp_cond keeps slot 1 reserved for fusion */
+    if (!val) return 0;
     return klr_is_insn(val) && in_loop(loop, ((KlrInsn *)val)->bb);
 }
 

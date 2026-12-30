@@ -1,0 +1,24 @@
+// RUN: koalac %s --ssa --unroll --dump=ssa | filecheck %s
+
+// A counted loop whose exit block ends in a conditional branch (an `if` right
+// after the loop). jmp_cond keeps operand slot 1 NULL (reserved for fusion);
+// fix_exits scanned it without a NULL check and crashed (gh-187). The loop
+// counter does not escape, so the peel proceeds and the exit block is scanned.
+
+func f(x int) int {
+    var i = 0
+    while i < 8 { print(i); i = i + 1 }
+    if x > 0 { return 1 }
+    return -1
+}
+
+// Fully unrolled: eight peeled prints with constant counters 0..7, no phi and
+// no back edge left, and the exit block's conditional branch is intact.
+// CHECK-LABEL: --- IR Dump After unroll [@f] ---
+// CHECK-NOT:   phi
+// CHECK:       %7 = build_tuple, 7 int64
+// CHECK-NOT:   phi
+// CHECK:       cmpgt %x int64, 0 int64
+// CHECK:       branch
+// CHECK:       ret 1 int64
+// CHECK:       ret -1 int64
