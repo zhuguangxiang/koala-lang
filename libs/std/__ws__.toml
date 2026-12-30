@@ -1,4 +1,5 @@
 [workspace]
 name = "koala.std"
 version = "0.1.0"
+options = ["--unroll", "--rsi"]
 packages = ["builtin", "fs", "io", "os", "sys", "gc", "ut", "prelude", "co"]

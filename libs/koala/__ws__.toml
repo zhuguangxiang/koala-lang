@@ -1,6 +1,7 @@
 [workspace]
 name = "koala.koala"
 version = "0.1.0"
+options = ["--unroll", "--rsi"]
 packages = [
     "argparse",
     "base64",
