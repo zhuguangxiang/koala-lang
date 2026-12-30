@@ -786,7 +786,10 @@ void kl_lower_operands(KlrFunc *fn, KlMachModule *m)
 
                 case OP_INT_NEG:
                 case OP_INT_NOT:
-                case OP_FLOAT_NEG: {
+                case OP_UINT_NOT:
+                case OP_FLOAT_NEG:
+                case OP_NUM_NEG:
+                case OP_NUM_NOT: {
                     lower_unary_opers(insn);
                     break;
                 }

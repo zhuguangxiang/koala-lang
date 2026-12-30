@@ -28,7 +28,7 @@ func n_ne(a Comparable[int], b int) bool = a != b
 func f_add(a Arithmetic[float], b float) float = a + b
 func f_lt(a Comparable[float], b float) bool = a < b
 func f_ge(a Comparable[float], b float) bool = a >= b
-func u_add(a Arithmetic[uint], b uint) uint = a + b
+func u_and(a Bitwise[uint], b uint) uint = a & b
 func u_lt(a Comparable[uint], b uint) bool = a < b
 
 @test
@@ -68,7 +68,7 @@ func test_num_float_uint() {
     ut.assert_true(f_lt(1.5, 2.5))
     ut.assert_true(f_ge(2.5, 2.5))
     ut.assert_false(f_lt(2.5, 1.5))
-    ut.assert_eq(u_add(uint(100), uint(200)), uint(300))
+    ut.assert_eq(u_and(uint(12), uint(10)), uint(8))
     ut.assert_true(u_lt(uint(100), uint(200)))
     ut.assert_false(u_lt(uint(200), uint(100)))
 }
@@ -92,5 +92,5 @@ func test_num_float_uint() {
 // JIT-DAG: [jit] func @n_ne
 // JIT-DAG: [jit] func @f_add
 // JIT-DAG: [jit] func @f_lt
-// JIT-DAG: [jit] func @u_add
+// JIT-DAG: [jit] func @u_and
 // JIT-DAG: [jit] func @u_lt

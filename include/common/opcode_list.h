@@ -2711,6 +2711,63 @@ X(OP_LOAD_TYPE, FORMAT_RIdx2, "load_type")
  */
 X(OP_DYNAMIC_CAST, FORMAT_RRImm, "dynamic_cast")
 
+/**
+ * OP_UINT_NOT — unsigned integer bitwise NOT
+ *
+ * FORMAT_RxRx:
+ *     | op:8 | rd:12 | rs:12 |
+ *
+ * Details:
+ *     Computes rd = ~rs. The result is a uint64.
+ *
+ *     Twin of OP_INT_NOT with a statically known result tag: '~' on a uint64
+ *     operand stays uint64 (number.kl '__bitnot__() uint64'). Splitting the tag
+ *     into the opcode keeps every opcode's result type fixed by its own kind
+ *     (DESIGN §5.3), like OP_INT_AND vs OP_UINT_AND.
+ *
+ *     Appended last so existing bytecode opcode numbers stay stable.
+ */
+X(OP_UINT_NOT, FORMAT_RxRx, "uint.not")
+
+/**
+ * OP_NUM_NEG — unary negation via the __neg__ protocol
+ *
+ * FORMAT_RxRx:
+ *     | op:8 | rd:12 | rs:12 |
+ *
+ * Semantics:
+ *     rd = -rs
+ *
+ * Description:
+ *     Negates rs by calling __neg__ on its runtime type (kl_call_neg). Used for
+ *     a user class operand and for an erased type parameter (e.g. `T:Arithmetic`
+ *     `-a`); a concrete int/float operand takes OP_INT_NEG / OP_FLOAT_NEG instead.
+ *     A trait value dispatches through its concrete type's slot.
+ *
+ *     Appended last so existing bytecode opcode numbers stay stable.
+ */
+X(OP_NUM_NEG, FORMAT_RxRx, "num.neg")
+
+/**
+ * OP_NUM_NOT — unary bitwise NOT via the __bitnot__ protocol
+ *
+ * FORMAT_RxRx:
+ *     | op:8 | rd:12 | rs:12 |
+ *
+ * Semantics:
+ *     rd = ~rs
+ *
+ * Description:
+ *     Bitwise-not of rs by calling __bitnot__ on its runtime type
+ *     (kl_call_bit_not). Used for a user class operand and for an erased type
+ *     parameter (e.g. `T:Bitwise` `~a`); a concrete int operand takes
+ *     OP_INT_NOT / OP_UINT_NOT instead.
+ *
+ *     Appended last so existing bytecode opcode numbers stay stable.
+ */
+X(OP_NUM_NOT, FORMAT_RxRx, "num.not")
+
+
 /*---------------------------------------------------------------+
  |  IR-Only Pseudo Instructions                                  |
  +---------------------------------------------------------------*/

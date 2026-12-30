@@ -96,8 +96,8 @@ Koala 有 `__shl__`，所以 `log << msg` 一样可能出现；在这种规则�
 <summary><b>🔗 关联</b></summary>
 
 - §47（`+` 在 `bytes` / `str` 上被当作可交换，已修）及其 47.2 白名单、47.3 选项 2。
-- 运算符在 trait 值上的情况：[#75](issue-75.md)（§63）。
-- unary 的上游根因：[#95](issue-95.md)（§94）与 §75。
+- 运算符在 trait 值上的情况：[#75](done/issue-75.md)（§63）。
+- unary 的上游根因：[#95](done/issue-95.md)（§94）与 §75。
 
 </details>
 </details>

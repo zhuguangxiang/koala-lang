@@ -1,0 +1,81 @@
+// RUN: koala %s | filecheck %s
+// RUN: env KOALA_JIT=1 koala %s | filecheck %s
+// RUN: env KOALA_JIT=0 koala %s ++ --no-inline | filecheck %s
+
+// Unary operator protocol: __neg__ / __bitnot__ on a user class (A1), an erased type parameter
+// bound (A2) and a trait value (A3). isel emits OP_NUM_NEG / OP_NUM_NOT, dispatched through
+// the operand's runtime type; the result type is the dunder's return type.
+
+class Vec {
+    var x int
+    var y int
+    func __init__(_x int, _y int) {
+        x = _x
+        y = _y
+    }
+    pub func __neg__() Vec { return Vec(-x, -y) }
+    pub func __bitnot__() Vec { return Vec(~x, ~y) }
+    pub func fmt(f Formatter) { f.write_fmt("Vec({}, {})", x, y) }
+}
+
+// the dunder's return type need not be the class itself
+class Counter {
+    var n int
+    func __init__() { n = 5 }
+    pub func __neg__() int { return -n }
+    pub func __bitnot__() int { return ~n }
+}
+
+// A2: a generic bound grants the unary dunder (issue-50: `T : Arithmetic` `-a`)
+func neg_arith[T:Arithmetic](a T) T = -a
+func bnot_bitwise[T:Bitwise](a T) T = ~a
+
+// A2 with a user class through a single-method generic trait
+trait Neg[T] { func __neg__() T }
+trait BNot[T] { func __bitnot__() T }
+class Wrapped : Neg[Wrapped] & BNot[Wrapped] {
+    var v int
+    func __init__(_v int) { v = _v }
+    pub func __neg__() Wrapped { return Wrapped(-v) }
+    pub func __bitnot__() Wrapped { return Wrapped(~v) }
+    pub func fmt(f Formatter) { f.write_fmt("Wrapped({})", v) }
+}
+func neg[T:Neg](a T) T = -a
+func bnot[T:BNot](a T) T = ~a
+
+func main() {
+    // A1: user class, result is the dunder's return type
+    let v = Vec(1, 2)
+    print(-v)
+    print(~v)
+    let c = Counter()
+    print(-c)
+    print(~c)
+
+    // A2: erased generic bound, concrete int
+    print(neg_arith(7))
+    print(bnot_bitwise(7))
+
+    // A2: generic bound with a user class
+    let w = Wrapped(3)
+    print(neg(w))
+    print(bnot(w))
+
+    // A3: trait value dispatches through the concrete type's slot
+    let a Arithmetic[int] = 9
+    print(-a)
+    let b Bitwise[int] = 9
+    print(~b)
+}
+
+// CHECK: Vec(-1, -2)
+// CHECK: Vec(-2, -3)
+// CHECK: -5
+// CHECK: -6
+// CHECK: -7
+// CHECK: -8
+// CHECK: Wrapped(-3)
+// CHECK: Wrapped(-4)
+// CHECK: -9
+// CHECK: -10
+// CHECK-NOT: {{.}}

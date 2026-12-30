@@ -2837,11 +2837,34 @@ TARGET(OP_INT_NOT) {
     CHECK_REG_ID(rd);
     CHECK_REG_ID(rs);
 
+    /*
+     * a widened narrow operand keeps its own tag (a uint8 cast to int64 still
+     * carries a uint tag), so check the shape, not the signedness
+     */
     ASSERT(is_int_uint(regs + rs));
 
-    /* a widened narrow operand keeps its own tag; '~' on it is int64 (number.kl) */
+    /*
+     * '~' on a signed operand is int64 (number.kl); a uint64 operand takes
+     * OP_UINT_NOT, so the result tag is fixed by the opcode (DESIGN §5.3)
+     */
     regs[rd].ival = ~regs[rs].ival;
-    regs[rd].tag = is_uint64(regs + rs) ? TAG_UINT64 : TAG_INT64;
+    regs[rd].tag = TAG_INT64;
+
+    DISPATCH();
+}
+
+TARGET(OP_UINT_NOT) {
+    rd = I_VAL(inst, 12, 12);
+    rs = I_VAL(inst, 0, 12);
+
+    CHECK_REG_ID(rd);
+    CHECK_REG_ID(rs);
+
+    ASSERT(is_int_uint(regs + rs));
+
+    /* '~' on a uint64 operand stays uint64 (number.kl '__bitnot__() uint64') */
+    regs[rd].ival = ~regs[rs].ival;
+    regs[rd].tag = TAG_UINT64;
 
     DISPATCH();
 }
@@ -2857,6 +2880,36 @@ TARGET(OP_INT_NEG) {
     regs[rd].ival = -regs[rs].ival;
     regs[rd].tag = TAG_INT64;
 
+    DISPATCH();
+}
+
+TARGET(OP_NUM_NEG) {
+    rd = I_VAL(inst, 12, 12);
+    rs = I_VAL(inst, 0, 12);
+
+    CHECK_REG_ID(rd);
+    CHECK_REG_ID(rs);
+
+    SAVE_PC();
+    TValue ret = kl_call_neg(regs + rs);
+    if (is_error(&ret)) goto error;
+
+    regs[rd] = ret;
+    DISPATCH();
+}
+
+TARGET(OP_NUM_NOT) {
+    rd = I_VAL(inst, 12, 12);
+    rs = I_VAL(inst, 0, 12);
+
+    CHECK_REG_ID(rd);
+    CHECK_REG_ID(rs);
+
+    SAVE_PC();
+    TValue ret = kl_call_bit_not(regs + rs);
+    if (is_error(&ret)) goto error;
+
+    regs[rd] = ret;
     DISPATCH();
 }
 

@@ -1,12 +1,12 @@
 # unary 语义未整改：uint64 `~x` 得 int64、NEG/NOT tag 不一致、JIT 镜像分歧
 
-← 返回 [问题列表](issues.summary.md)
+← 返回 [问题列表](../issues.summary.md)
 
-- [ ] 部分完成 —— 语言侧已修（2026-11-14）；**JIT 侧镜像未做**
+- [x] 已完成（2026-12-30）—— `~` 按符号拆为 `OP_INT_NOT` / `OP_UINT_NOT`，结果 tag 由 opcode 静态决定；VM 与 JIT 一致
 
 > 来源：`docs/Koala_TODO.md` §94（2026-11-13，语言侧已修 2026-11-14）
 >
-> JIT int 类型覆盖设计时排查 unary，确认 §75（unary 仍自动提升）至今未整改，并顺带核出若干精确机制问题。本条汇总存档；**JIT 暂不扩展 unary 覆盖**，待语言侧整改后再镜像。
+> JIT int 类型覆盖设计时排查 unary，确认 §75（unary 仍自动提升）至今未整改，并顺带核出若干精确机制问题。本条汇总存档；语言侧与 JIT 镜像均已于 2026-12-30 整改完成（C1/C2，见下「✅ JIT 镜像已完成」）。
 
 ---
 
@@ -79,9 +79,12 @@ func g(a uint8) { print(~a, typeof(~a)) }   // 解释器：18446744073709551610 
 </details>
 
 <details>
-<summary><b>🛠 未做</b></summary>
+<summary><b>✅ JIT 镜像已完成（2026-12-30，C1/C2）</b></summary>
 
-- [ ] JIT 侧按第 3 条镜像 NOT 的 tag 行为，再纳入 unary 覆盖。
+- [x] 不再「保留源 tag」：新增 `OP_UINT_NOT`（`FORMAT_RxRx`，`uint.not`），isel 按 `type_is_uint` 分流——signed → `OP_INT_NOT`（静态 `TAG_INT64`），uint64 → `OP_UINT_NOT`（静态 `TAG_UINT64`）。结果 tag 由 opcode 固定，符合 DESIGN §5.3，例外段已删除。
+- [x] VM：两个 TARGET 均写静态 tag；断言用 `is_int_uint`（形状检查）——加宽的窄操作数运行期仍带自身 tag（uint8→int64 仍带 uint tag），不能断言 `is_int`。
+- [x] JIT：`OP_INT_NOT` / `OP_UINT_NOT` 用 `rc_dst` + `emit_not_reg` + `emit_store_reg_tagged` 写静态 tag，删除旧的读 `[rs.tag]` 分支；`OP_UINT_NOT` 纳入 `rc_aware`。
+- [x] `lower_operands.c` / `printer.c` 同步新码。回归 `test_unary.kl`（含 `KOALA_JIT=0/1 ++ --no-inline`）全绿。
 
 </details>
 

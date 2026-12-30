@@ -1,12 +1,17 @@
 // RUN: koala %s | filecheck %s
+// RUN: env KOALA_JIT=1 koala %s | filecheck %s
 // `dce` keeps an operator on a user class even when its result is unused: it calls
-// `__add__`, which may have side effects.
+// `__add__` / `__neg__`, which may have side effects.
 
 class Counter {
     var n int
     func __init__() { n = 0 }
     pub func __add__(rhs Counter) int {
         n = n + 1
+        return n
+    }
+    pub func __neg__() int {
+        n = n + 10
         return n
     }
 }
@@ -16,7 +21,14 @@ func main() {
     let d = Counter()
     c + d
     print(c + d)
+
+    // unary '-' on a user class: the unused '-e' must survive dce (it bumps n by 10),
+    // so the following print(-e) sees n = 20, not 10
+    let e = Counter()
+    -e
+    print(-e)
 }
 
 // CHECK: 2
+// CHECK: 20
 // CHECK-NOT: {{.}}

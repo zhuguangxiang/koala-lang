@@ -1,8 +1,8 @@
-# `+` on `bytes` / `str` treated as commutative：静默错值（已修；47.3 待议、47.5 待实现）
+# `+` on `bytes` / `str` treated as commutative：静默错值（已修；47.3 待议、47.5 已实现）
 
 ← 返回 [问题列表](issues.summary.md)
 
-- [ ] 部分完成 —— 主体 bug 已于 2026-11-02 修复（47.2）；**47.3 的 `lsra` 兜底方案待议**，**47.5 用户类上的 unary 运算符待实现**
+- [ ] 部分完成 —— 主体 bug 已于 2026-11-02 修复（47.2）；47.5 用户类 unary（`-`/`~`）已于 2026-12-30 实现；**47.3 的 `lsra` 兜底方案仍待议**
 
 > 来源：`docs/Koala_TODO.md` §47（2026-11-02，fixed；47.3 to discuss, 47.5 to implement）
 >
@@ -105,7 +105,7 @@ func main() {
 </details>
 
 <details>
-<summary><b>⬜ 47.5 用户类上的 unary 运算符（待实现）</b></summary>
+<summary><b>✅ 47.5 用户类上的 unary 运算符（`-`/`~` 已实现 2026-12-30；`!` 按设计不可重载）</b></summary>
 
 `__neg__` / `__bitnot__` / `__not__` 都在 `parser_expr.c` 的 dunder 表里（`-c`、`~c`、`!c`），但检查器在用户类上拒绝它们：
 
@@ -133,6 +133,10 @@ func main() {
 - `lvn` / `dce`：`OP_UNARY_NEG` / `OP_UNARY_NOT` 已经走 `lvn_is_value_insn()` / `is_value_insn()`，所以用户类操作数既不被编号也不被删除。**`OP_LNOT` 没有**：`dce` 的 `has_side_effect()` 对它有返回 0，于是用户类上未使用的 `!c` 会被删掉 —— 需要同样的白名单分支。
 - `liveness.c` 的 `unused_needs_reg()`：加上对象 unary 的 code，否则被保留未使用的 `-c` 会写 `r255`。
 - 测试：上面的例子放进 `test_dce_klass_op.kl`（未使用的 `-c`，然后 `print(-c)` 打印 `20`）。
+
+**已实现（2026-12-30，见 [#50](done/issue-50.md)）**：`-` / `~` 端到端落地——`parse_unary` 协议路径、`OP_NUM_NEG` / `OP_NUM_NOT`、isel 对象回退、VM `kl_call_neg` / `kl_call_bit_not`、JIT `emit_slot3`、`liveness.c` `unused_needs_reg()` 加两个协议码。上面的 Counter 例子已放进 `test_dce_klass_op.kl`（unused `-e` → `print(-e)` 得 20，解释器 + JIT 全绿）。lvn / sccp / dce 已按操作数类型排除用户类一元，无需额外白名单。
+
+**`!` 不在范围**：`!` / `&&` / `||` 按设计**不可重载**（`check_logical_op_method`，bool-only），故 `OP_LNOT` 的操作数永远是 bool，`dce` 视其无副作用是正确的，上面关于 `OP_LNOT` 的担忧不成立。`+` 仍是 no-op（无 `__pos__`，D2 未授权）。
 
 </details>
 

@@ -70,7 +70,7 @@ v1 继续在 TValue 模型内做类型覆盖：int64 / uint64 / 窄整型 / floa
 <summary><b>已锁定决策</b></summary>
 
 - 哨兵 CallFrame：v1 不加（当前无活路径缺口；OSR / 直调时重议）。
-- unary：暂不扩展（见 [#95](issue-95.md)），待语言侧整改后再镜像。
+- unary：暂不扩展（见 [#95](done/issue-95.md)），待语言侧整改后再镜像。
 - 输入层 / 后端：字节码 / 手写 x86-64（不变）。
 - **v1 不拆箱 / 不物化**（本条核心决定）。
 
@@ -79,7 +79,7 @@ v1 继续在 TValue 模型内做类型覆盖：int64 / uint64 / 窄整型 / floa
 <details>
 <summary><b>关联</b></summary>
 
-- [#95](issue-95.md)（§94 unary 语义未整改）；`src/jit/DESIGN.md`（v1 设计，§5.4 int 类型规则）。
+- [#95](done/issue-95.md)（§94 unary 语义未整改）；`src/jit/DESIGN.md`（v1 设计，§5.4 int 类型规则）。
 - 阶段 3 的部分内容已提前在 v1 落地，见 [#93](issue-93.md)（§111 JIT 代码质量）。
 
 </details>

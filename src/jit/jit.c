@@ -2249,28 +2249,35 @@ static int translate_insn(JitCtx *j, uint32_t insn, int pc, ModuleObject *m, Cod
             break;
 
         case OP_INT_NOT: {
-            /* '~' keeps uint64 and gives int64 otherwise (a widened narrow int) */
+            /* '~' on a signed operand is int64; uint64 takes OP_UINT_NOT (DESIGN §5.3) */
             rd = I_VAL(insn, 12, 12);
             rs = I_VAL(insn, 0, 12);
-            {
-                int32_t tag = rc_dirty_tag(j, rs);
-                if (tag >= 0) { /* rs dirty: its tag is known here */
-                    rc_load_gpr(j, RAX, rs, 0);
-                    emit_not_reg(b, RAX);
-                    rc_store(j, rd, RAX, 0, 0, tag == TAG_UINT64 ? TAG_UINT64 : TAG_INT64);
-                    break;
-                }
-            }
-            emit_mov_reg_mem(b, RCX, RBX, TAG_DISP(rs));
-            rc_load_gpr(j, RAX, rs, 0);
-            emit_not_reg(b, RAX);
-            emit_store_int64(j, rd);
-            rc_def(j, rd, RAX, 0, 0);
-            emit_alu_reg_imm32(b, ALU_CMP, RCX, TAG_UINT64);
-            size_t jne = emit_pos(b);
-            emit_jcc_rel32(b, CC_NE, 0);
-            emit_store_tag(j, rd, TAG_UINT64);
-            emit_patch_i32(b, jne + 2, (int32_t)(emit_pos(b) - (jne + 6)));
+            int d = rc_dst(j, rd, -1, 0);
+            rc_load_gpr(j, d, rs, 0);
+            emit_not_reg(b, d);
+            emit_store_reg_tagged(j, rd, d, TAG_INT64);
+            break;
+        }
+
+        case OP_UINT_NOT: {
+            /* '~' on a uint64 operand stays uint64 (number.kl '__bitnot__() uint64') */
+            rd = I_VAL(insn, 12, 12);
+            rs = I_VAL(insn, 0, 12);
+            int d = rc_dst(j, rd, -1, 0);
+            rc_load_gpr(j, d, rs, 0);
+            emit_not_reg(b, d);
+            emit_store_reg_tagged(j, rd, d, TAG_UINT64);
+            break;
+        }
+
+        case OP_NUM_NEG:
+        case OP_NUM_NOT: {
+            /* unary __neg__ / __bitnot__ protocol: FORMAT_RxRx (rd@12, rs@0) */
+            rd = I_VAL(insn, 12, 12);
+            rs = I_VAL(insn, 0, 12);
+            int slot = SLOT_NEG;
+            if (op == OP_NUM_NOT) slot = SLOT_BIT_NOT;
+            emit_slot3(j, rd, rs, -1, -1, 1, slot, code->start_pc + pc, 1);
             break;
         }
 
@@ -2969,6 +2976,7 @@ static int rc_aware(OpCode op, uint32_t insn)
         case OP_LOAD_TAG:
         case OP_INT_NEG:
         case OP_INT_NOT:
+        case OP_UINT_NOT:
         case OP_INT_SHL_IMM:
         case OP_INT_SHR_IMM:
         case OP_UINT_SHL_IMM:

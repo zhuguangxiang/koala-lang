@@ -1384,6 +1384,9 @@ void klr_print_insn(KlrInsn *insn, FILE *fp)
         case OP_INT_NEG:
         case OP_FLOAT_NEG:
         case OP_INT_NOT:
+        case OP_UINT_NOT:
+        case OP_NUM_NEG:
+        case OP_NUM_NOT:
             print_unary(insn, name, fp);
             break;
 

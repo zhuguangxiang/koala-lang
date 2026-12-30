@@ -1700,7 +1700,8 @@ static void isel_lower_unary_neg(KlrInsn *insn)
     } else if (ty->kind == TYPE_FLOAT) {
         insn->code = OP_FLOAT_NEG;
     } else {
-        UNREACHABLE();
+        /* a user class or an erased type parameter: dispatch through __neg__ */
+        insn->code = OP_NUM_NEG;
     }
 }
 
@@ -1709,8 +1710,14 @@ static void isel_lower_unary_bit_not(KlrInsn *insn)
     KlrValue *obj = insn_oper_value(insn, 0);
     ASSERT(!klr_is_const(obj));
     TypeSpec *ty = insn_oper_ts(insn, 0);
-    ASSERT(ty->kind == TYPE_INT);
-    insn->code = OP_INT_NOT;
+    if (type_is_uint(ty)) {
+        insn->code = OP_UINT_NOT;
+    } else if (ty->kind == TYPE_INT) {
+        insn->code = OP_INT_NOT;
+    } else {
+        /* a user class or an erased type parameter: dispatch through __bitnot__ */
+        insn->code = OP_NUM_NOT;
+    }
 }
 
 static void do_isel(KlrFunc *fn)

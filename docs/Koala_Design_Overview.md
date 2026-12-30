@@ -467,8 +467,11 @@ it.
   when the type differs.
 
 **Instruction selection and VM:** the result tag comes from the opcode, never from an operand:
-`OP_INT_*` produces `TAG_INT64` and `OP_UINT_*` produces `TAG_UINT64`. `OP_INT_NOT` gives `TAG_UINT64` on a `uint64` operand and
-`TAG_INT64` otherwise, because a widened narrow operand still carries its own tag (`Koala_TODO.md` §94.5).
+`OP_INT_*` produces `TAG_INT64` and `OP_UINT_*` produces `TAG_UINT64`. `~` is split the same way:
+`OP_INT_NOT` (a signed operand, `TAG_INT64`) and `OP_UINT_NOT` (a `uint64` operand, `TAG_UINT64`),
+so no opcode's result tag depends on its operand (issue-95). A widened narrow operand is cast to
+the dunder's return type first (`int8.__bitnot__() int64`, `uint8.__bitnot__() uint64`), so the
+operand tag already matches the opcode.
 
 **Expected type of the right operand** (start of `parse_binary`), which has two channels:
 

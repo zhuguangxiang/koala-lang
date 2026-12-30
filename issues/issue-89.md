@@ -46,6 +46,6 @@
 <details>
 <summary><b>🔗 关联</b></summary>
 
-除法在 trait 值上的对齐见 [#75](issue-75.md)（§63 第 3 项）。
+除法在 trait 值上的对齐见 [#75](done/issue-75.md)（§63 第 3 项）。
 
 </details>

@@ -66,6 +66,11 @@
 
 - [x] 已修复：enum 自动实现 `Printable`/`Hashable`/`Equatable[E]`（无 `Comparable`），泛型约束、trait 变量、`hash()`/`fmt()`、跨包全部通过；顺带去掉 class 手写这两个 trait 的重复追加 → [详情](done/issue-28.md)
 
+## 50. 泛型一元运算符协议分发（`__neg__` / `__bitnot__`）
+
+- [x] 已修复（2026-12-30）：一元协议指令 `OP_NUM_NEG` / `OP_NUM_NOT` 端到端落地（parse_unary 协议路径 + isel 对象回退 + VM slot 分发 + JIT），泛型 / 用户类 / trait 值一元均可用 → [详情](done/issue-50.md)
+
+
 ## 62. `build_intern` 操作数个数溢出 `nargs:8` 上限
 
 - [x] 已关闭（2026-12-28）：`build_intern` 已移除，构造改为 `new`+`__init__` / 逐对 `seq.set` / `build_tuple`（nargs 12 位 + 显式上限兜底）；溢出统一被 `nlocals + max_call_args > 256` 编译期检查先行拦截，254/255/300/5000 元素边界实测通过，截断 nargs 不再静默进字节码 → [详情](done/issue-62.md)
@@ -77,6 +82,11 @@
 ## 68. `BufReader.read_line` 保留 CRLF 中的 `\r`
 
 - [x] 已修复归档（2026-12-29，commit `3ac4c639`）：`read_line` 剥 `\n` 结尾行的 CRLF `\r`（EOF 截尾行保留、孤立 `\r` 不算行尾，均已拍板），与 `Lines` 行为一致，redis 绕过已删；回归 `test_read_line_byte.kl` 11/11；`std_io_api.md` 条目不一致裁定不处理 → [详情](done/issue-68.md)
+
+## 75. trait 值上的运算符：一元运算符与边角情况
+
+- [x] 已完成（2026-12-30）：除法已对齐；一元随 #50 落地、`uint64` 无 `__neg__`（具体值 `-x` 编译报错；按 not_impl 设计保留其 `Arithmetic` 声明未改）、trait 值算术/比较/位运算回归齐备（`test_num_ops.kl` / `test_unary_protocol.kl`） → [详情](done/issue-75.md)
+
 
 ## 78. 窄浮点类型的常量比较在后端失败
 
@@ -93,6 +103,11 @@
 ## 94. phi coalescing 把常量当空区间，导致两个循环的累加器被合并到同一个 local
 
 - [x] 已修复并验证（2026-12-26）：常量按 phi copy 落点计算真实区间 `[min-1, max)`（`_const_interval()`），共享常量不再错误桥接活跃范围交错的两个 phi，同时保留 `swap` 类合法桥接合并；新增 `test_phi_const_coalesce.kl` 6 场景双 RUN，`test_ssa_parallel_copy.kl` 原样通过，debug/asan 全量回归双绿（lit 752/1/0，C 18/18·17/17） → [详情](done/issue-94.md)
+
+## 95. unary 语义未整改：uint64 `~x` 得 int64、NEG/NOT tag 不一致、JIT 镜像分歧
+
+- [x] 已完成（2026-12-30）：`~` 按符号拆为 `OP_INT_NOT` / `OP_UINT_NOT`，结果 tag 由 opcode 静态决定（DESIGN §5.3 例外段已删）；VM 与 JIT 一致，`test_unary.kl` 含 JIT 开/关全绿 → [详情](done/issue-95.md)
+
 
 ## 101. 数值类型字符串解析 API（from_str 家族）
 

@@ -4211,6 +4211,57 @@ Expr *expr_from_signed_unary(ParserState *ps, UnOpKind op, Loc op_loc, Expr *e)
     return e;
 }
 
+/*
+ * Look up a unary operator dunder ('__neg__' / '__bitnot__') on an operand type without reporting
+ * an error: a user class, a trait value, or a type parameter bound. Mirrors parse_binary's
+ * operator resolution. Returns the method symbol, or NULL when the type does not define it.
+ */
+static Symbol *find_unary_method(ParserState *ps, TypeSpec *ts, char *op_name)
+{
+    Symbol *sym = get_symbol_by_id(ts->sym_id);
+    if (!sym) return NULL;
+
+    if (sym->kind == SYM_TYPE_PARAM) {
+        return get_func_from_tp(ps, (TypeParamSymbol *)sym, op_name);
+    }
+    if (sym->kind == SYM_INSTANCE) {
+        return get_instance_method((InstanceSymbol *)sym, op_name, ps);
+    }
+    if (sym->kind == SYM_CLASS) {
+        Symbol *fn = stbl_get(((KlassSymbol *)sym)->stbl, op_name);
+        if (fn && fn->kind == SYM_FUNC) return fn;
+    }
+    return NULL;
+}
+
+/*
+ * Resolve a unary operator dunder on a non-numeric operand that defines it. A unary dunder takes
+ * no argument, so there is no right-hand side to check. Returns the method's return type (Self
+ * substituted for a trait instance), or NULL when the method is malformed.
+ */
+static TypeSpec *unary_protocol_ret(ParserState *ps, UnaryExpr *unary, TypeSpec *ts, char *op_name,
+                                    char *op_str)
+{
+    Symbol *sym = get_symbol_by_id(ts->sym_id);
+    Symbol *fn = find_unary_method(ps, ts, op_name);
+    if (!fn || fn->kind != SYM_FUNC) {
+        kl_error(unary->op_loc, "operator '%s' is not defined in type '%s'.", op_str,
+                 type_spec_friendly_name(sym ? sym->name : "?"));
+        return NULL;
+    }
+
+    FuncSymbol *fn_sym = (FuncSymbol *)fn;
+    if (vector_size(fn_sym->params) != 0 || !fn_sym->ret) {
+        kl_error(unary->op_loc, "operator '%s' of type '%s' must take no argument.", op_str,
+                 type_spec_friendly_name(sym->name));
+        return NULL;
+    }
+
+    log_info("unary operator '%s' for type '%s' resolved.", op_str, sym->name);
+    log_type_spec(fn_sym->ret);
+    return fn_sym->ret;
+}
+
 static void parse_unary(ParserState *ps, Expr *exp)
 {
     UnaryExpr *unary = (UnaryExpr *)exp;
@@ -4239,19 +4290,25 @@ static void parse_unary(ParserState *ps, Expr *exp)
         }
         exp->ts = e->ts;
     } else if (op == UNARY_NEG) {
-        if (e->ts->kind != TYPE_INT && e->ts->kind != TYPE_FLOAT && e->ts->kind != TYPE_BFLOAT16) {
+        if (e->ts->kind == TYPE_INT || e->ts->kind == TYPE_FLOAT || e->ts->kind == TYPE_BFLOAT16) {
+            exp->ts = number_unary_ret(ps, unary, e->ts, "__neg__", "-");
+        } else if (find_unary_method(ps, e->ts, "__neg__")) {
+            /* a user class, trait value or type parameter bound that defines __neg__ */
+            exp->ts = unary_protocol_ret(ps, unary, e->ts, "__neg__", "-");
+        } else {
             kl_error(unary->op_loc, "unary '-' operator requires int or float type.");
             return;
         }
-
-        exp->ts = number_unary_ret(ps, unary, e->ts, "__neg__", "-");
     } else if (op == UNARY_BIT_NOT) {
-        if (e->ts->kind != TYPE_INT) {
+        if (e->ts->kind == TYPE_INT) {
+            exp->ts = number_unary_ret(ps, unary, e->ts, "__bitnot__", "~");
+        } else if (find_unary_method(ps, e->ts, "__bitnot__")) {
+            /* a user class, trait value or type parameter bound that defines __bitnot__ */
+            exp->ts = unary_protocol_ret(ps, unary, e->ts, "__bitnot__", "~");
+        } else {
             kl_error(unary->op_loc, "unary '~' operator requires int type.");
             return;
         }
-
-        exp->ts = number_unary_ret(ps, unary, e->ts, "__bitnot__", "~");
     } else if (op == UNARY_NOT) {
         if (e->ts->kind != TYPE_BOOL) {
             kl_error(unary->op_loc, "unary '!' operator requires bool type.");

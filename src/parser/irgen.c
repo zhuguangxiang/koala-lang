@@ -2315,6 +2315,10 @@ static void emit_ir_unary(ParserState *ps, Expr *exp)
         }
     }
 
+    /* a user class / trait / type parameter operand keeps its own type, but the result is the
+     * return type of __neg__ / __bitnot__ (e.g. Point.__neg__() Point, Counter.__neg__() int) */
+    if (exp->ts) res->ts = exp->ts;
+
     exp->ir_val = res;
     SET_IR_LOC(res, exp);
 }

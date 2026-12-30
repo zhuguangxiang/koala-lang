@@ -58,6 +58,8 @@ static int unused_needs_reg(KlrInsn *insn)
         case OP_NUM_LE:
         case OP_NUM_GT:
         case OP_NUM_GE:
+        case OP_NUM_NEG:
+        case OP_NUM_NOT:
             return 1;
         default:
             return 0;
