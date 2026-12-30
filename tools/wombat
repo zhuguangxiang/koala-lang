@@ -47,6 +47,8 @@ class Commands {
                            help="Rebuild every artifact, even an up-to-date one")
         build.add_argument("-O", action="store_true",
                            help="Compile with SSA optimizations (passes -O to koala)")
+        build.add_argument("-g", action="store_true",
+                           help="Build the debug profile (passes --debug to koala, -g to koalac)")
 
         let install = sub.add_parser("install", help="Install built artifacts into the toolchain",
                                      epilog="Copies the built dist/ tree into <prefix>/lib/. " +
@@ -147,7 +149,8 @@ func dispatch(argv list[str]) int {
     if cmd == "new" { return wb.new_auto(_value(args, "name")) }
     if cmd == "build" {
         let force = (args.get("force")! as bool)!
-        return wb.build_all(_value(args, "dir"), _value(args, "output"), force, _flag(args, "O"))
+        return wb.build_all(_value(args, "dir"), _value(args, "output"), force,
+                            _flag(args, "O"), _flag(args, "g"))
     }
     if cmd == "install" {
         return wb.install_all(_value(args, "dir"), _value(args, "output"), _value(args, "prefix"))

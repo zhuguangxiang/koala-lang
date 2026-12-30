@@ -213,7 +213,7 @@ print("hello world")
 
 `wombat new` does not create a `test/` directory. Add one when tests are needed.
 
-### 4.2 wombat build [dir] [-o|--output \<dir\>] [--force] [-O]
+### 4.2 wombat build [dir] [-o|--output \<dir\>] [--force] [-O] [-g]
 
 Builds a workspace or a single package.
 
@@ -226,6 +226,8 @@ Builds a workspace or a single package.
 `dir` defaults to `.`. `-o` / `--output` defaults to `./dist`. A relative output directory is resolved against the workspace root.
 
 `-O` compiles with SSA optimizations (passes `-O` to koala, after the manifest `options`). It only affects artifacts that are actually rebuilt; combine with `--force` to rebuild up-to-date artifacts with SSA.
+
+`-g` builds the debug profile: it passes `--debug` to koala, or `-g` to the package's own `compiler` (e.g. koalac). The compilers validate the combination with other flags: koala ignores `-O` with a warning under `--debug`, and koalac rejects `--ssa` together with `-g`. Like `-O`, it only affects artifacts that are actually rebuilt; combine with `--force` to rebuild up-to-date artifacts.
 
 Examples:
 
