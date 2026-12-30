@@ -75,6 +75,10 @@
 - [x] 已修复（2026-12-30）：一元协议指令 `OP_NUM_NEG` / `OP_NUM_NOT` 端到端落地（parse_unary 协议路径 + isel 对象回退 + VM slot 分发 + JIT），泛型 / 用户类 / trait 值一元均可用 → [详情](done/issue-50.md)
 
 
+## 59. 运算符按操作数类型重载（`-` 同类相减）—— 编译器级，待讨论
+
+- [x] 已决策不放开（2026-12-30，by design）：静态单签名语义，`diff()` 为正式求差 API 而非妥协，编译器与库均不改 → [详情](done/issue-59.md)
+
 ## 62. `build_intern` 操作数个数溢出 `nargs:8` 上限
 
 - [x] 已关闭（2026-12-28）：`build_intern` 已移除，构造改为 `new`+`__init__` / 逐对 `seq.set` / `build_tuple`（nargs 12 位 + 显式上限兜底）；溢出统一被 `nlocals + max_call_args > 256` 编译期检查先行拦截，254/255/300/5000 元素边界实测通过，截断 nargs 不再静默进字节码 → [详情](done/issue-62.md)
