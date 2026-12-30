@@ -1,5 +1,3 @@
-// RUN: koala --test %s
-
 // Unit tests for the extended math functions (gcd/lcm/factorial/comb/perm,
 // angle conversion, and floating-point helpers).
 

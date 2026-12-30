@@ -1,5 +1,3 @@
-// RUN: koala --test %s
-
 import "std/ut"
 from "koala/itertools" import skip, Skip, take
 

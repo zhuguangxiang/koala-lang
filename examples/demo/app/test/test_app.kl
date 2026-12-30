@@ -1,5 +1,3 @@
-// RUN: koala %s --test
-
 import "std/ut"
 import "demo/app"
 

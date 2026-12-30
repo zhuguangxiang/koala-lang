@@ -1,5 +1,3 @@
-// RUN: koala %s --test
-
 // The safe entry points: `try_parse_str` and `try_parse_file` report a
 // syntax error as `nil` instead of panicking. `parse_str` and
 // `parse_file` keep panicking, with the same messages as before.

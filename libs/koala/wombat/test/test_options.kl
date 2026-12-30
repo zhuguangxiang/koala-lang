@@ -3,8 +3,6 @@
  * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
  */
 
-// RUN: koala %s --test
-
 // `options` in the manifests:
 //
 // - workspace `options` reach the compiler; a non-empty package list

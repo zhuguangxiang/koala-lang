@@ -3,8 +3,6 @@
  * Copyright (c) zhuguangxiang <zhuguangxiang@gmail.com>.
  */
 
-// RUN: koala %s --test
-
 // --no-jit: the flag must reach the child process as KOALA_JIT=0, and
 // must leave KOALA_JIT alone when it is not given.
 //

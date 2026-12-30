@@ -1,5 +1,3 @@
-// RUN: koala --test %s
-
 import "std/ut"
 import "koala/collections" as co
 

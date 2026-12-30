@@ -1,5 +1,3 @@
-// RUN: koala --test %s
-
 // Unit tests for fixed-offset timezone support (TimeZone + offset-aware DateTime).
 
 import "koala/datetime"

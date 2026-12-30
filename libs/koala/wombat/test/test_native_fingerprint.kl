@@ -1,5 +1,3 @@
-// RUN: koala %s --test
-
 // gh-136: the runtime ABI signal of a native library is the SHA-256 of
 // libkoala.so's content, not its mtime. One record per dist, named after
 // the library it fingerprints: dist/.wombat/libkoala.so.sha256. A fake

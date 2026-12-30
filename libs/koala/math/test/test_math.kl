@@ -1,5 +1,3 @@
-// RUN: koala --test %s
-
 // Unit tests for the math package (libs/koala/math).
 
 import "std/ut"

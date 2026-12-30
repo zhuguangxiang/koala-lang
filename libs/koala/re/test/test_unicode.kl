@@ -1,4 +1,3 @@
-// RUN: koala %s --test
 // Offsets are character indexes into the str, as str's own s[i] and slices, and as Python.
 
 import "koala/re"

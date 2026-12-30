@@ -1,5 +1,3 @@
-// RUN: koala --test %s
-
 // Unit tests for named IANA timezones (ZoneInfo). These read the operating
 // system's zoneinfo database (/usr/share/zoneinfo), present on Linux/macOS.
 
