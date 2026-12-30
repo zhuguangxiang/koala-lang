@@ -1148,6 +1148,13 @@ static void check_valist_arg(ParserState *ps, TypeSpec *expected, Vector *exprs,
         resolve_as_expected(ps, e, expected);
         if (!e->ts) return;
 
+        /*
+         * A scalar or nested literal narrows to the variadic element type, as for a
+         * fixed parameter (check_arg_type) and a keyword argument (check_kw_arg).
+         */
+        parse_literal_as_expected(ps, e, expected);
+        if (!e->ts) return;
+
         arg_ts = e->ts;
 
         if ((e->kind == EXPR_BANG_KIND) && (match_sequence(e->ts, NULL, &arg_ts))) {

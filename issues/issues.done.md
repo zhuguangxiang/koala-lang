@@ -50,6 +50,10 @@
 
 - [x] 已修复：bool/int 键相等性补操作数类型守卫，双向不再崩溃（runtime 既有缺陷，与 lowering 无关）；三构建回归 lit 724/724 → [详情](done/issue-18.md)
 
+## 20. `list[uint8]` 的整数字面量收窄规则前后不一致
+
+- [x] 已修复（2026-12-30）：`check_valist_arg()` 补调 `parse_literal_as_expected()`（无需泛型守卫，与另三个调用点一致），构造器 / 字面量 / `append` 三路径统一按期望类型收窄、越界报 `overflows`；新增 2 个回归用例（test_valist_literal_narrow / test_valist_literal_overflow），lit 752 项（748 过 / 4 不支持 / 0 失败）+ C 18/18 + 全库测试 0 失败 → [详情](done/issue-20.md)
+
 ## 23. 全局可选变量判空收窄后使用，ir_cast panic（既有缺陷）
 
 - [x] 已修复归档（2026-11-22，commit `44b1c754`）：shadow LOAD 对 `VAR_SCOPE_GLOBAL` 先 `klr_build_get_global` 再按需 cast（顺带补齐字段 `klr_build_get_field` 路径），与 #25 同根因一次结掉；回归 `test_narrow_global.kl` 同提交落地；2026-12-28 复核原复现与整跑在 koala / koala -O / --no-jit 及 debug HEAD 均通过，收窄域内回写不崩 → [详情](done/issue-23.md)

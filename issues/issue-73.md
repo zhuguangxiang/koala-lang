@@ -2,7 +2,7 @@
 
 ← 返回 [问题列表](issues.summary.md)
 
-- [ ] 部分完成 —— 字面量已不共享；Open 4 项中 2 已结（bytes 已修、折叠抉择已失效），余 2 项 + 1 个根因待决
+- [ ] 部分完成 —— 字面量已不共享；Open 4 项中 3 已结（bytes 已修、折叠抉择已失效、空 list 类型已修），余 1 项（loader 分支盘点）+ 1 个根因待决
 
 > 来源：`docs/Koala_TODO.md` §37（2026-11-01）
 
@@ -70,9 +70,14 @@ call 直接 return 0），`klr_const_tuple` 仅用于 irgen 的常量 tuple 字�
 </details>
 
 <details>
-<summary><b>4️⃣ 空 list 字面量与声明类型</b></summary>
+<summary><b>4️⃣ ✅ 空 list 字面量与声明类型 —— 已修（2026-12-30 复测）</b></summary>
 
-`let l list[int] = []` 失败（`Types of two sides are not matched. lhs: list<j> =/= rhs: list<o>`）：`[]` 没有从声明取元素类型。`list[int]()` 可以。**早于本次改动就存在**（与 [#66](done/issue-66.md) 的同族问题相关）。
+原记录：`let l list[int] = []` 失败（`Types of two sides are not matched. lhs: list<j> =/= rhs: list<o>`）：`[]` 没有从声明取元素类型。`list[int]()` 可以。**早于本次改动就存在**（与 [#66](done/issue-66.md) 的同族问题相关）。
+
+**2026-12-30 复测：✅ 已修复**。`parse_list()` 现经 `empty_literal_elem_type()` 从期望类型
+（list / Iterable / Sequence 实例）取元素类型：`let l list[int] = []`、`return []`、
+`return ([], 1)` 对 `(list[int], int)`、调用实参 `take([])`、嵌套 `[[1,2],[]]` 均通过。
+同族 [#119](issue-119.md) 第 7 项同日关闭。
 
 </details>
 

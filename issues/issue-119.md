@@ -2,7 +2,7 @@
 
 ← 返回 [问题列表](issues.summary.md)
 
-- [ ] 待讨论 —— 第 1 项已解决；第 2–11 项仍未解（2026-10-28 复核）
+- [ ] 待讨论 —— 第 1/4/7/10/11 项已解决（2026-12-30 复测）；余第 2/3/5/8/9 项，3 个待拍板问题
 
 > 来源：`docs/Koala_TODO.md` §32（2026-10-28，to discuss）
 
@@ -20,6 +20,9 @@
 **Decided (2026-10-28)**：保持 `parse_tuple()` 当前行为；类型无法解析的元素仍然报自己的错，**永远不会退回到左侧类型**。
 
 下面的用例仍然失败，第 1 项除外（已解决）。记录下来待以后讨论；其余尚未定案。2026-10-28 在第 1 项修完后复核：第 2–7 项仍以所示的错误失败。
+
+**2026-12-30 复测**：第 4/7 项（list 期望类型）与第 10/11 项（VM/isel 崩溃）已被此前的实现修好，
+各项下附复测结论；仍开放的为第 2/3/5/8/9 项。
 
 </details>
 
@@ -58,6 +61,11 @@
    ```
    原因：泛型不变；且 list 字面量不把期望元素类型传给元素，于是两个 tuple 是 `tuple<_?j>` 与 `tuple<jj>`，它们的 LUB 变成 `list<any>`。**需要 `parse_list()` 传递 `expected`。**
 
+   **Resolved（2026-12-30 复测）**：`parse_list()` 现把期望元素类型传给嵌套字面量元素
+   （`list_elem_as_expected()` / `parse_literal_as_expected()`，`parser_expr.c`），
+   `let l list[(int?, int)] = [(nil, 1), (2, 3)]` 编译运行正常；嵌套 `list[list[int]] = [[1,2],[]]`
+   也通过。回归见 `test/test-run/test_list_literal_expected_type.kl`、`test_list_expected.kl`。
+
 </details>
 
 <details>
@@ -82,6 +90,10 @@
    }
    ```
    原因：`[]` 是 `list<any>`（`list[o]`），泛型不变，不匹配 `list[int]`。**可能的改进**：空 `[]` 从 `expected` 取元素类型。
+
+   **Resolved（2026-12-30 复测）**：`parse_list()` 经 `empty_literal_elem_type()` 从期望类型取
+   元素类型：`return ([], 1)` 对 `(list[int], int)`、`return []` 对 `list[int]`、声明
+   `let l list[int] = []`、调用实参 `take([])` 均通过。同族 [#73](issue-73.md) 第 4 项同日关闭。
 
 </details>
 
@@ -119,6 +131,9 @@
    ```
    与 optional 元素无关：普通 `(int, int)` 一样失败。
 
+   **2026-12-30 复测：❌ 仍复现**，报错文案已变为
+   `argument type mismatch for operator '==' of type 'tuple[int64, int64]'. expected 'std/builtin.tuple[int64]', but got 'std/builtin.tuple[int64, int64]'`（JIT 与无 JIT 一致）。
+
 10. **`let` 局部持有的 `any` 值做运行期 `is` 会崩 VM。**
     ```koala
     let b any = 1
@@ -126,6 +141,9 @@
     // koala: include/runtime/vm_ops.h:2287: _eval_frame: Assertion `(rs) < max_regs' failed.
     ```
     顶层与函数内、`int` 或 tuple 值都一样。形参赋给 `any` 局部（`let a any = p`）是好的。
+
+    **Resolved（2026-12-30 复测）**：`let b any = 1; print(b is int)` 输出 `true`，
+    JIT 与 `KOALA_JIT=0` 一致，不再断言崩溃。
 
 11. **`if v != nil { ... }` 里的 `v = nil` 在 isel 失败。**
     ```koala
@@ -140,13 +158,16 @@
     ```
     二元运算的两个操作数都作为常量到达 `isel_lower_binary()`，而它的常量折叠分支只有 `UNREACHABLE()`（`src/parser/backend/isel.c:316`）。
 
+    **Resolved（2026-12-30 复测）**：用例编译运行正常，输出 `nil`，JIT 与 `KOALA_JIT=0` 一致。
+    与 [#78](done/issue-78.md) 2026-11-14 的 `lower_const` 物化修复相符（关联小节曾标待复核）。
+
 </details>
 
 <details>
 <summary><b>🔗 关联</b></summary>
 
 - [#120](issue-120.md)（§33）：同日发现的其他 bug，其中第 4 项（带泛型实参的 tuple 仍按不变比较）是本节第 2/3 项的延伸。
-- [#78](done/issue-78.md)：同一个 `isel_lower_binary()` 的 `c1 && c2`（两操作数都是常量）分支 `UNREACHABLE()` 路径（第 11 项）。注：该分支已于 2026-11-14 随 commit `6cdd2181` 修复（`lower_const` 物化后退回 reg 路径），本单第 11 项是否仍复现待复核。
+- [#78](done/issue-78.md)：同一个 `isel_lower_binary()` 的 `c1 && c2`（两操作数都是常量）分支 `UNREACHABLE()` 路径（第 11 项）。注：该分支已于 2026-11-14 随 commit `6cdd2181` 修复（`lower_const` 物化后退回 reg 路径），本单第 11 项已于 2026-12-30 复测确认不再复现。
 - [#106](issue-106.md)（§16）：`Heap[T : Comparable]` 一类泛型类 bound 崩溃，泛型不变性的邻近问题。
 
 ---
@@ -154,10 +175,13 @@
 ### 修复方案
 
 <details>
-<summary><b>❓ 待讨论方向：需要拍板的四个问题</b></summary>
+<summary><b>❓ 待讨论方向：需要拍板的三个问题（原问题 2 已落地）</b></summary>
 
 1. **`tuple` 是否作为泛型的特例，逐元素兼容？**（第 3 项）—— 若成立，第 1 / 3 / 4 项一并解决。
-2. **`parse_list()` 是否把 `expected` 传给元素？**（第 4 项）—— 空 `[]` 与 list 里的 tuple 都依赖它。
+   （2026-12-30 注：第 1 / 4 项已分别经 tuple 逐元素兼容与 `parse_list()` 传 expected 解决，
+   本问题现只关乎第 3 项的 `any` / trait 元素。）
+2. **✅ 已落地（2026-12-30 复测）：`parse_list()` 把 `expected` 传给元素**（第 4 项）——
+   空 `[]` 与 list 里的 tuple 均已工作，见第 4 / 7 项的 Resolved 注记。
 3. **二元表达式是否把 `expected` 传给字面量操作数？**（第 5 项）—— `var x int8 = 1 + 2` 与 tuple 里的 `1 + 2` 同源。
 4. **tuple 的运行期类型是否跟随声明类型？**（第 8 项）—— 需要先让第 9 项（tuple 的 `==`）可用，才能验证。
 

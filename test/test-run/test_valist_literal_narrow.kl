@@ -1,0 +1,44 @@
+// RUN: koala %s | filecheck %s
+// Issue #20: an integer literal in a variadic slot narrows to the element type, as
+// for a fixed parameter and a keyword argument. `list[uint8](65, 66)` used to fail
+// with "Incompatible type: expected 'uint8', but got 'int64'".
+
+func count8(xs ...uint8) int { return xs.len() }
+
+func count_i8(xs ...int8) int { return xs.len() }
+
+func main() {
+    var a = list[uint8](65, 66)
+    print(a.len(), a[0], a[1])
+
+    var b list[uint8] = [65, 66]
+    print(b.len(), b[0])
+
+    var c list[uint8] = []
+    c.append(65)
+    print(c.len(), c[0])
+
+    print(count8(65, 66, 67), count_i8(-1, 2))
+
+    var mixed = list[uint8](uint8(65), 66)
+    print(mixed.len(), mixed[1])
+
+    var nested = list[list[uint8]]([1, 2], [3])
+    print(nested.len(), nested[0][1])
+
+    // no expected element type: T is still inferred from the arguments
+    var inferred = list(65, 66)
+    print(inferred.len(), inferred[0])
+
+    var hexed = list[uint8](0xFF)
+    print(hexed[0])
+}
+
+// CHECK: 2 65 66
+// CHECK-NEXT: 2 65
+// CHECK-NEXT: 1 65
+// CHECK-NEXT: 3 2
+// CHECK-NEXT: 2 66
+// CHECK-NEXT: 2 2
+// CHECK-NEXT: 2 65
+// CHECK-NEXT: 255

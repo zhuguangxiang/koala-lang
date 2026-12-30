@@ -1,0 +1,23 @@
+// RUN: ! koalac %s 2>&1 | filecheck %s
+// Issue #20: an out-of-range integer literal in a variadic slot reports the overflow
+// at the literal, the same diagnostic as `append` and a fixed parameter.
+
+func take8(xs ...uint8) {}
+
+func main() {
+    var a = list[uint8](256)
+    // CHECK: test_valist_literal_overflow.kl:8:{{.*}} Value 256 overflows 'uint8' range
+
+    var b = list[uint8](-1)
+    // CHECK: test_valist_literal_overflow.kl:11:{{.*}} Value -1 overflows 'uint8' range
+
+    take8(65, 300)
+    // CHECK: test_valist_literal_overflow.kl:14:{{.*}} Value 300 overflows 'uint8' range
+
+    var c list[uint8] = []
+    c.append(256)
+    // CHECK: test_valist_literal_overflow.kl:18:{{.*}} Value 256 overflows 'uint8' range
+
+    c.append(-1)
+    // CHECK: test_valist_literal_overflow.kl:21:{{.*}} Value -1 overflows 'uint8' range
+}
