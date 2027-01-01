@@ -32,3 +32,22 @@ func test_run_stream_stress() {
         ut.assert_eq(out.len(), 5)
     }
 }
+
+@test
+func test_run_spawn_fail_gc_stress() {
+    // A failed spawn takes os_run's `goto error` path. Before the fix the GC
+    // protect frame was declared after that goto, so the scope-exit cleanup
+    // popped a frame that was never pushed: an assertion in debug, and a
+    // corrupted ks->shadow root chain in release (ASSERT is a no-op there).
+    // Churn the heap right after each failure so a GC root scan walks the
+    // shadow stack and exposes the corruption in both build modes.
+    for i in range(2000) {
+        let p = os.run("true", nil, "/no_such_dir_koala_gc_stress")
+        ut.assert(p == nil)
+        let keep = []
+        for j in range(40) {
+            keep.append("root-" + str(j))
+        }
+        ut.assert_eq(keep.len(), 40)
+    }
+}

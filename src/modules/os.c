@@ -17,6 +17,7 @@
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "abstract.h"
 #include "atom.h"
 #include "bytesobj.h"
 #include "dictobj.h"
@@ -25,7 +26,6 @@
 #include "modobj.h"
 #include "safepoint.h"
 #include "shadowstack.h"
-#include "abstract.h"
 #include "tupleobj.h"
 
 #ifdef __cplusplus
@@ -373,12 +373,9 @@ static TValue raw_reader_fmt(TValue *self, TValue *args, int nargs)
 }
 
 static MethodDef raw_reader_methods[] = {
-    { "__init__", raw_reader_init },
-    { "read", raw_reader_read },
-    { "read_all", raw_reader_read_all },
-    { "close", raw_reader_close },
-    { "fmt", raw_reader_fmt },
-    { NULL, NULL },
+    { "__init__", raw_reader_init },     { "read", raw_reader_read },
+    { "read_all", raw_reader_read_all }, { "close", raw_reader_close },
+    { "fmt", raw_reader_fmt },           { NULL, NULL },
 };
 
 static TypeObject raw_reader_type = {
@@ -526,9 +523,12 @@ static TValue raw_writer_fmt(TValue *self, TValue *args, int nargs)
 }
 
 static MethodDef raw_writer_methods[] = {
-    { "__init__", raw_writer_init },       { "write", raw_writer_write },
-    { "write_str", raw_writer_write_str }, { "flush", raw_writer_flush },
-    { "close", raw_writer_close },         { "fmt", raw_writer_fmt },
+    { "__init__", raw_writer_init },
+    { "write", raw_writer_write },
+    { "write_str", raw_writer_write_str },
+    { "flush", raw_writer_flush },
+    { "close", raw_writer_close },
+    { "fmt", raw_writer_fmt },
     { NULL, NULL },
 };
 
@@ -1127,6 +1127,43 @@ static Object *kl_new_closed_raw(TypeObject *tp)
 }
 
 /*
+ * Wrap the parent-side pipe ends and build the Process; a non-PIPE stream
+ * gets a closed end, so using it panics. The three raw objects live only in
+ * C locals until kl_new_process stores them, and each allocation may trigger
+ * a GC, so protect them as shadow-stack roots.
+ *
+ * This lives in its own function so the protect frame balances on every
+ * path: a goto must never jump over a kl_gc_protect declaration, because
+ * the cleanup attribute still pops the frame at scope exit even when the
+ * goto skipped the push.
+ */
+static Object *new_process_with_streams(pid_t pid, int fds[3][2], int modes[3])
+{
+    Object *_stdin = NULL, *_stdout = NULL, *_stderr = NULL;
+    kl_gc_protect(&_stdin, &_stdout, &_stderr);
+
+    if (modes[0] == STDIO_PIPE) {
+        _stdin = kl_new_raw_object(&raw_writer_type, fds[0][1]);
+    } else {
+        _stdin = kl_new_closed_raw(&raw_writer_type);
+    }
+
+    if (modes[1] == STDIO_PIPE) {
+        _stdout = kl_new_raw_object(&raw_reader_type, fds[1][0]);
+    } else {
+        _stdout = kl_new_closed_raw(&raw_reader_type);
+    }
+
+    if (modes[2] == STDIO_PIPE) {
+        _stderr = kl_new_raw_object(&raw_reader_type, fds[2][0]);
+    } else {
+        _stderr = kl_new_closed_raw(&raw_reader_type);
+    }
+
+    return kl_new_process(pid, _stdin, _stdout, _stderr);
+}
+
+/*
  * pub func run(executable str, args list[str]? = nil, cwd str? = nil,
  *              env dict[str, str]? = nil, stdin = PIPE, stdout = PIPE,
  *              stderr = PIPE) Process?
@@ -1251,34 +1288,14 @@ static TValue os_run(TValue *self, TValue *args, int nargs)
         goto error;
     }
 
-    // 6. Parent: close the child's pipe ends, wrap the parent's ones; a
-    //    stream that is not a pipe gets a closed end, so using it panics
+    // 6. Parent: close the child's pipe ends; the parent's ones are wrapped
+    //    by new_process_with_streams below
     for (int i = 0; i < 3; i++) {
         if (modes[i] == STDIO_PIPE) close(fds[i][i == 0 ? 0 : 1]);
     }
 
-    Object *_stdin = NULL, *_stdout = NULL, *_stderr = NULL;
-    kl_gc_protect(&_stdin, &_stdout, &_stderr);
-    if (modes[0] == STDIO_PIPE) {
-        _stdin = kl_new_raw_object(&raw_writer_type, fds[0][1]);
-    } else {
-        _stdin = kl_new_closed_raw(&raw_writer_type);
-    }
-
-    if (modes[1] == STDIO_PIPE) {
-        _stdout = kl_new_raw_object(&raw_reader_type, fds[1][0]);
-    } else {
-        _stdout = kl_new_closed_raw(&raw_reader_type);
-    }
-
-    if (modes[2] == STDIO_PIPE) {
-        _stderr = kl_new_raw_object(&raw_reader_type, fds[2][0]);
-    } else {
-        _stderr = kl_new_closed_raw(&raw_reader_type);
-    }
-
-    // 11. Construct and return the Process object
-    Object *proc = kl_new_process(pid, _stdin, _stdout, _stderr);
+    // 7. Wrap the parent's pipe ends and construct the Process object
+    Object *proc = new_process_with_streams(pid, fds, modes);
 
     vector_fini(&vec);
     free_env_entries(&envs);
