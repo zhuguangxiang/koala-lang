@@ -189,9 +189,7 @@ pub class Connection {
     // reuse, unless the cache is off or already has one for `sql`. The
     // least recently used statement goes when the cache is full.
     func _give_back_statement(sql str, st int) {
-        // `in` cannot be used inside a `||` chain: bind it first.
-        let cached = sql in _cache
-        if _cache_size <= 0 || stmt_has_tail(st) || cached {
+        if _cache_size <= 0 || stmt_has_tail(st) || sql in _cache {
             stmt_finalize(st)
             return
         }

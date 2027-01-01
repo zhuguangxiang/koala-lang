@@ -75,6 +75,10 @@
 - [x] 已修复（2026-12-30）：一元协议指令 `OP_NUM_NEG` / `OP_NUM_NOT` 端到端落地（parse_unary 协议路径 + isel 对象回退 + VM slot 分发 + JIT），泛型 / 用户类 / trait 值一元均可用 → [详情](done/issue-50.md)
 
 
+## 51. 泛型复合赋值（`+=` / `-=` / `*=` / `/=` / `%=` 及位运算）
+
+- [x] 已修复（2026-12-31）：类型参数经 `get_func_from_tp` 解析 trait 约束上的运算符，降级为二元协议运算 + 赋值；回归 `test_compound_assign_generic.kl` → [详情](done/issue-51.md)
+
 ## 59. 运算符按操作数类型重载（`-` 同类相减）—— 编译器级，待讨论
 
 - [x] 已决策不放开（2026-12-30，by design）：静态单签名语义，`diff()` 为正式求差 API 而非妥协，编译器与库均不改 → [详情](done/issue-59.md)
@@ -120,6 +124,10 @@
 ## 101. 数值类型字符串解析 API（from_str 家族）
 
 - [x] 已完成（2026-12-27）：以 str 实例方法落地——`to_int`/`to_int_or` 加 `base`（2–36，非法 base panic），新增 `try_to_int(base) int?`/`try_to_float() float64?`；`intobj.c` 死代码已删，from_str 静态家族被取代；新增 test_str_to_int_base(_panic).kl，全量回归绿 → [详情](done/issue-101.md)
+
+## 110. 用户类实例的索引会让编译器 abort
+
+- [x] 已修复（2026-12-31）：主体（`x[i]` / `x[i] = v`）与索引复合赋值 `x[i] += v` 均已修；list/dict/用户类（`__getitem__`/`__setitem__`）通过，对象与下标只求值一次；回归 `test_compound_assign_index.kl` → [详情](done/issue-110.md)
 
 ## 125. `let-else` 与 `panic()` 作终结语句：遗留项（已结案）
 

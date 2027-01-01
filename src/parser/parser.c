@@ -4330,6 +4330,9 @@ static Symbol *get_operator_method(ParserState *ps, Symbol *kls_sym, char *name)
     if (kls_sym->kind == SYM_INSTANCE) {
         return get_instance_method((InstanceSymbol *)kls_sym, name, ps);
     }
+    if (kls_sym->kind == SYM_TYPE_PARAM) {
+        return get_func_from_tp(ps, (TypeParamSymbol *)kls_sym, name);
+    }
     return stbl_get(kls_sym->stbl, name);
 }
 
@@ -4347,7 +4350,8 @@ static int parse_inplace_assign(ParserState *ps, AssignStmt *assign)
     Symbol *kls_sym = get_symbol_by_id(lhs->ts->sym_id);
     ASSERT(kls_sym);
 
-    if (kls_sym->kind != SYM_CLASS && kls_sym->kind != SYM_INSTANCE) {
+    if (kls_sym->kind != SYM_CLASS && kls_sym->kind != SYM_INSTANCE &&
+        kls_sym->kind != SYM_TYPE_PARAM) {
         kl_error(assign->loc, "inplace assignment is not supported for '%s' type.", kls_sym->name);
         return -1;
     }
@@ -4473,10 +4477,27 @@ static void parse_assign(ParserState *ps, Stmt *stmt)
         lhs->arg = rhs;
         parser_visit_expr(ps, lhs);
         if (!lhs->ts || !rhs->ts) return;
-        Symbol *lhs_sym = lhs->sym;
-        if (!(lhs_sym->flags & SYM_FLAGS_MUTABLE)) {
-            kl_error(assign->loc, "cannot assign to immutable variable '%s'", lhs_sym->name);
-            return;
+        // an index target mutates the container, it does not rebind the variable,
+        // so the binding's mutability is irrelevant (as for a simple index store)
+        if (lhs->kind != EXPR_INDEX_KIND) {
+            Symbol *lhs_sym = lhs->sym;
+            // a narrowed variable has no flags, they are on its origin
+            if (lhs_sym->kind == SYM_SHADOW_VAR) lhs_sym = ((ShadowVarSymbol *)lhs_sym)->origin;
+            if (!(lhs_sym->flags & SYM_FLAGS_MUTABLE)) {
+                // __init__ may set the immutable fields of the object it builds, just
+                // as a simple assignment does (own field only, never another object's)
+                FuncSymbol *fn_sym = get_current_function(ps);
+                int own_field =
+                    lhs_sym->kind == SYM_VAR &&
+                    ((VarSymbol *)lhs_sym)->scope == VAR_SCOPE_FIELD &&
+                    (lhs->kind == EXPR_ID_KIND ||
+                     (lhs->kind == EXPR_DOT_KIND && ((DotExpr *)lhs)->lhs->kind == EXPR_SELF_KIND));
+                if (!own_field || !fn_sym || strcmp(fn_sym->name, "__init__")) {
+                    kl_error(assign->loc, "cannot assign to immutable variable '%s'",
+                             lhs_sym->name);
+                    return;
+                }
+            }
         }
         parse_inplace_assign(ps, assign);
     }

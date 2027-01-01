@@ -1,0 +1,43 @@
+// RUN: koala --test %s
+// RUN: koala --no-jit --test %s
+
+// issue-64 item 1: `in` joins the comparison levels, so it binds tighter
+// than && / || / ?? and left-associates with == like the other comparisons.
+
+import "std/ut"
+
+@test
+func test_in_tighter_than_or() {
+    let s = "a/b"
+    ut.assert(false || "/" in s)
+    ut.assert(true || "/" in s)
+    ut.assert_eq(false || "x" in s, false)
+}
+
+@test
+func test_in_tighter_than_and() {
+    let s = "a/b"
+    ut.assert(true && "/" in s)
+    ut.assert_eq(false && "/" in s, false)
+}
+
+@test
+func test_in_left_assoc_with_eq() {
+    let s = "a/b"
+    ut.assert_eq("/" in s == true, true)
+    ut.assert_eq("x" in s == false, true)
+}
+
+@test
+func test_in_tighter_than_coalesce() {
+    let s = "a/b"
+    let x bool? = nil
+    ut.assert_eq(x ?? "/" in s, true)
+}
+
+@test
+func test_in_with_list() {
+    let xs = [1, 2, 3]
+    ut.assert(2 in xs || 9 in xs)
+    ut.assert_eq(9 in xs && 2 in xs, false)
+}

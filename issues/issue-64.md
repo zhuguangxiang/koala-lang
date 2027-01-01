@@ -2,7 +2,7 @@
 
 ← 返回 [问题列表](issues.summary.md)
 
-- [ ] 部分修复（1/7）：`list.sort()` 已实现；余 6 项未处理
+- [ ] 部分修复（3/7）：`list.sort()`、`in` 优先级（2026-12-31）、关键字误用诊断（2026-12-31）已修；余 4 项暂不处理（2026-12-31 决定，第 6 项已随文档迁移作废）
 
 > 来源：`docs/Koala_TODO.md` §38（2026-11-01，to discuss）
 
@@ -11,11 +11,11 @@
 ### 详细描述
 
 <details>
-<summary><b>1️⃣ `in` 的优先级低于 `||` / `&&`</b></summary>
+<summary><b>1️⃣ ✅ `in` 的优先级低于 `||` / `&&`（已修，2026-12-31）</b></summary>
 
-`koala.y` 中 `in_expr` 是 `expr` 顶层的 `or_expr IN or_expr`，所以 `a || "/" in s` 解析成 `(a || "/") in s` 并类型检查失败。
+`koala.y` 中 `in_expr` 原是 `expr` 顶层的 `or_expr IN or_expr`，所以 `a || "/" in s` 解析成 `(a || "/") in s` 并类型检查失败。
 
-Python 把 `in` 放在比较层，高于 `and` / `or`。`std/fs/path.kl`（`Path.with_name`）目前用括号绕过。
+**修法**：`in_expr` 挪到比较层（`relation_expr` 与 `shift_expr` 之间，操作数 `shift_expr`），即紧于 `==` / `&` / `|` / `&&` / `||` / `??`。`a || "/" in s` 现为 `a || ("/" in s)`，`x in s == true` 为 `(x in s) == true`（左结合，与其它比较一致）。已去掉 `std/fs/path.kl` 与 `koala/sqlite3/connection.kl` 两处绕过。注意与 Python 不同：Python 中 `in` 与 `<` 同级，这里 `in` 比 `<` / `>` 更紧，`a < b in c` 解析为 `a < (b in c)`（2027-01-01 复核确认，文法注释已写明）。回归：`test/test-ut/test_in_precedence.kl`（JIT / 解释器双 RUN）、`test/test-kl/test_in_rel_precedence.kl`（锁定 `in` 紧于 `<`）；全量 lit（2027-01-01 复核）762 项：759 通过、3 不支持、0 失败（`test_class_index.kl` 随 #110 修复重新启用），此前失败的 `test_ssa_optional_coalesce.kl`（gh-163）本次亦通过。
 
 </details>
 
@@ -29,9 +29,11 @@ Python 把 `in` 放在比较层，高于 `and` / `or`。`std/fs/path.kl`（`Path
 </details>
 
 <details>
-<summary><b>3️⃣ 关键字被用作名字</b></summary>
+<summary><b>3️⃣ ✅ 关键字被用作名字（已修，2026-12-31）</b></summary>
 
-`let link = "..."` 只报 "expected an identifier."（外加级联错误）；应当说明 `link` 是关键字。
+`let link = "..."` 曾只报 "expected an identifier."（外加级联错误）。
+
+**修法**：`koala.y` 新增 `keyword_text()`（保留字 token → 源码拼写），`LET error` / `VAR error` 产生式查 `ps->err_token`（yyerror 记录的出错 lookahead），命中关键字时报 `'link' is a keyword and cannot be used as an identifier.`，否则保留原消息。2027-01-01 补齐类型关键字（int / str / list / dict / bool / range 等）；别名（int/int64、uint/uint64、float/float64）通过词法 `tok_text` + yyerror 快照 `err_text` 报**实际源码拼写**（`keyword_name()`）。回归：`test/test-kl/test_keyword_as_name.kl`（含 `let int` / `var str` / `let int64`）。
 
 </details>
 
@@ -72,14 +74,14 @@ Python 把 `in` 放在比较层，高于 `and` / `or`。`std/fs/path.kl`（`Path
 ### 修复方案
 
 <details>
-<summary><b>🛠 待处理</b></summary>
+<summary><b>🛠 处理记录（2026-12-31：只做第 1、3 项，其余暂不处理）</b></summary>
 
-- 第 1 项：把 `in` 提到比较层（`koala.y` 文法调整），并去掉 `std/fs/path.kl` 的括号绕过。
-- 第 2 项：找出未调用 `kl_error` 的错误路径并补齐诊断。
-- 第 3 项：标识符解析失败时，若名字命中关键字表，给出「`X` 是关键字」。
-- 第 4 项：`tools/kl-doc.py` 锚点去重（类 / 函数加前缀或后缀）。
-- 第 5 项：合并为运行期启动时一次 `signal(SIGPIPE, SIG_IGN)`。
-- 第 6 项：更新 §25.4 的网络领域描述。
+- ✅ 第 1 项：`in` 已提到比较层（见上），两处绕过已去除。
+- ⏸ 第 2 项：驱动层兜底已删（commit `f4264323`）、信号死亡已有诊断；根因需先复现，且与 issue-129 / 96 / 106 症状重叠，并入跟踪。
+- ✅ 第 3 项：关键字误用诊断已落地（见上）。
+- ⏸ 第 4 项：锚点冲突仍在（`tools/kl-doc.py` 纯小写化名字），暂不处理。
+- ⏸ 第 5 项：`signal(SIGPIPE, SIG_IGN)` 幂等、两处调用无害；"加载模块时才忽略"比"启动时无条件忽略"对嵌入宿主更保守，倾向维持现状。
+- ❌ 第 6 项：作废——`docs/Koala_TODO.md` 已整体删除（commit `f0de2092`），且删除前 §25.4 已更新。
 
 </details>
 

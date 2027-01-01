@@ -1,0 +1,38 @@
+// RUN: koala %s | filecheck %s
+// RUN: koala %s ++ --no-jit | filecheck %s
+
+// issue-110: compound assignment evaluates the target first (object, index and
+// the old value), then the RHS — Python/Go left-to-right order.
+
+var order = list[str]()
+
+func idx() int {
+    order.append("idx")
+    return 0
+}
+
+func rhs() int {
+    order.append("rhs")
+    return 5
+}
+
+var m = [0]
+
+func bump() int {
+    m[0] = 100
+    return 1
+}
+
+m[idx()] += rhs()
+print(order)
+print(m[0])
+
+// the old value is read before the RHS runs: bump() overwrites m[0] with 100,
+// but the addition still uses the pre-RHS value 10, so the result is 11
+m[0] = 10
+m[0] += bump()
+print(m[0])
+
+// CHECK: [idx, rhs]
+// CHECK-NEXT: 5
+// CHECK-NEXT: 11

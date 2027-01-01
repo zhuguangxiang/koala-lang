@@ -1,0 +1,50 @@
+// RUN: koala %s ++ --dump=no-opt-ir | filecheck %s
+// The left side of a compound assignment is evaluated once, even when the object
+// or the index has side effects (the binary fallback shares the lhs node).
+
+class Box {
+    var n int
+    func __init__() { n = 0 }
+}
+
+var obj_calls = 0
+var idx_calls = 0
+
+func make() Box {
+    obj_calls += 1
+    return Box()
+}
+
+func idx() int {
+    idx_calls += 1
+    return 1
+}
+
+func main() {
+    make().n += 5
+    print(obj_calls)      // 1
+
+    var m = [0, 0, 0]
+    m[idx()] += 4
+    print(m[1])           // 4
+    print(idx_calls)      // 1
+}
+
+// make() is called once; its result %0 feeds get_field / add / set_field.
+// CHECK-LABEL: func @main()
+// CHECK: %0 = call @make
+// CHECK-NEXT: %1 = get_field %0 test_compound_assign_eval_once.Box, n(index=0)
+// CHECK-NEXT: %2 = add %1 int64, 5 int64
+// CHECK-NEXT: set_field %0 test_compound_assign_eval_once.Box, n(index=0), %2 int64
+// idx() is called once; its result %7 is reused by both seq.get and seq.set.
+// CHECK: %7 = call @idx
+// CHECK-NEXT: %8 = seq.get %m std/builtin.list[int64], %7 int64
+// CHECK-NEXT: %9 = add %8 int64, 4 int64
+// CHECK-NEXT: seq.set %m std/builtin.list[int64], %7 int64, %9 int64
+
+// The module initializer is the last IR block; program output follows it.
+// CHECK-LABEL: func @__init__()
+// CHECK: {{^1$}}
+// CHECK-NEXT: 4
+// CHECK-NEXT: 1
+// CHECK-NOT: {{.}}

@@ -27,6 +27,7 @@
             (ps)->err_loc.last_line = (loc)->last_line; \
             (ps)->err_loc.last_col = (loc)->last_column; \
             (ps)->err_token = (ps)->token; \
+            memcpy((ps)->err_text, (ps)->tok_text, sizeof((ps)->err_text)); \
         } \
     } while (0)
 
@@ -80,6 +81,47 @@ static int need_clear(int token)
         if (tokens[i] == token) return 0;
     }
     return 1;
+}
+
+/*
+ * Source spelling of a reserved word token, NULL for anything else; lets an
+ * identifier-position error name the keyword instead of a generic message.
+ */
+static const char *keyword_text(int token)
+{
+    static const struct { int token; const char *text; } kws[] = {
+        {FROM, "from"}, {IMPORT, "import"}, {LINK, "link"}, {CONST, "const"},
+        {LET, "let"}, {VAR, "var"}, {FUNC, "func"}, {CLASS, "class"},
+        {TRAIT, "trait"}, {ENUM, "enum"}, {IF, "if"}, {ELSE, "else"},
+        {WHILE, "while"}, {LOOP, "loop"}, {FOR, "for"}, {WITH, "with"},
+        {SWITCH, "switch"}, {CASE, "case"}, {BREAK, "break"},
+        {CONTINUE, "continue"}, {RETURN, "return"}, {IN, "in"}, {AS, "as"},
+        {IS, "is"}, {PUBLIC, "pub"}, {INFER, "infer"}, {STATIC, "static"},
+        {SELF, "self"}, {TRUE, "true"}, {FALSE, "false"}, {NONE, "nil"},
+        {UINT8, "uint8"}, {UINT16, "uint16"}, {UINT32, "uint32"}, {UINT64, "uint64"},
+        {INT8, "int8"}, {INT16, "int16"}, {INT32, "int32"}, {INT64, "int64"},
+        {FLOAT16, "float16"}, {FLOAT32, "float32"}, {FLOAT64, "float64"},
+        {BFLOAT16, "bfloat16"}, {BOOL, "bool"}, {STRING, "str"}, {BYTES, "bytes"},
+        {ANY, "any"}, {LIST, "list"}, {MAP, "dict"}, {SET, "hashset"},
+        {TUPLE, "tuple"}, {TYPE, "type"}, {RANGE, "range"},
+    };
+
+    for (int i = 0; i < COUNT_OF(kws); i++) {
+        if (kws[i].token == token) return kws[i].text;
+    }
+    return NULL;
+}
+
+/*
+ * The keyword's source spelling for the offending token: prefer the exact text
+ * snapshotted at the error (handles aliases like int/int64), else the canonical
+ * table spelling; NULL when the offending token is not a keyword.
+ */
+static const char *keyword_name(ParserState *ps)
+{
+    const char *kw = keyword_text(ps->err_token);
+    if (kw && ps->err_text[0]) return ps->err_text;
+    return kw;
 }
 
 #define yy_clear_ok if (need_clear(ps->token)) yyclearin; yyerrok
@@ -1542,7 +1584,12 @@ let_decl
     }
     | LET error
     {
-        kl_error(loc(@2), "expected an identifier.");
+        const char *kw = keyword_name(ps);
+        if (kw) {
+            kl_error(loc(@2), "'%s' is a keyword and cannot be used as an identifier.", kw);
+        } else {
+            kl_error(loc(@2), "expected an identifier.");
+        }
         yy_clear_ok;
         $$ = NULL;
     }
@@ -1653,7 +1700,12 @@ var_decl
     }
     | VAR error
     {
-        kl_error(loc(@2), "expected an identifier.");
+        const char *kw = keyword_name(ps);
+        if (kw) {
+            kl_error(loc(@2), "'%s' is a keyword and cannot be used as an identifier.", kw);
+        } else {
+            kl_error(loc(@2), "expected an identifier.");
+        }
         yy_clear_ok;
         $$ = NULL;
     }
@@ -3314,10 +3366,6 @@ expr
     {
         $$ = $1;
     }
-    | in_expr
-    {
-        $$ = $1;
-    }
     | coalesce_expr IS base_type
     {
         $$ = expr_from_is_expr($1, loc(@2), $3);
@@ -3344,21 +3392,6 @@ coalesce_expr
     {
         expr_free($1);
         kl_error(loc(@3), "expected an expr.");
-        yy_clear_ok;
-        $$ = NULL;
-    }
-    ;
-
-in_expr
-    : or_expr IN or_expr
-    {
-        $$ = expr_from_in_expr($1, loc(@2), $3);
-        expr_set_loc($$, lloc(@1, @3));
-    }
-    | or_expr IN error
-    {
-        expr_free($1);
-        kl_error(loc(@3), "expected a type.");
         yy_clear_ok;
         $$ = NULL;
     }
@@ -3491,26 +3524,26 @@ equality_expr
     ;
 
 relation_expr
-    : shift_expr
+    : in_expr
     {
         $$ = $1;
     }
-    | relation_expr '<' shift_expr
+    | relation_expr '<' in_expr
     {
         $$ = expr_from_binary(BINARY_LT, loc(@2), $1, $3);
         expr_set_loc($$, lloc(@1, @3));
     }
-    | relation_expr '>' shift_expr
+    | relation_expr '>' in_expr
     {
         $$ = expr_from_binary(BINARY_GT, loc(@2), $1, $3);
         expr_set_loc($$, lloc(@1, @3));
     }
-    | relation_expr LE shift_expr
+    | relation_expr LE in_expr
     {
         $$ = expr_from_binary(BINARY_LE, loc(@2), $1, $3);
         expr_set_loc($$, lloc(@1, @3));
     }
-    | relation_expr GE shift_expr
+    | relation_expr GE in_expr
     {
         $$ = expr_from_binary(BINARY_GE, loc(@2), $1, $3);
         expr_set_loc($$, lloc(@1, @3));
@@ -3540,6 +3573,32 @@ relation_expr
     {
         expr_free($1);
         kl_error(loc(@3), "expected an expression.");
+        yy_clear_ok;
+        $$ = NULL;
+    }
+    ;
+
+/*
+ * `in` sits one level below the relational operators (issue-64): tighter than
+ * < / > / <= / >= / == / & / | / && / || / ??, so `a || "/" in s` parses as
+ * `a || ("/" in s)` and `x in s == true` as `(x in s) == true`. Note this
+ * differs from Python, where `in` and `<` share one level: `a < b in c` here
+ * is `a < (b in c)`.
+ */
+in_expr
+    : shift_expr
+    {
+        $$ = $1;
+    }
+    | in_expr IN shift_expr
+    {
+        $$ = expr_from_in_expr($1, loc(@2), $3);
+        expr_set_loc($$, lloc(@1, @3));
+    }
+    | in_expr IN error
+    {
+        expr_free($1);
+        kl_error(loc(@3), "expected a type.");
         yy_clear_ok;
         $$ = NULL;
     }

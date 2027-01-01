@@ -7,7 +7,6 @@
 #define _KOALA_PARSER_H_
 
 #include "ast.h"
-#include "common.h"
 #include "ir.h"
 #include "vector.h"
 
@@ -135,6 +134,11 @@ typedef struct _ParserState {
 
     /* token */
     int token;
+    /*
+     * Source spelling of the last non-char token, written by the lexer so a
+     * syntax error can name the exact keyword (aliases like int/int64).
+     */
+    char tok_text[16];
     /* location of the lookahead when the last syntax error was detected;
        recorded by yyerror so error recovery and the abort fallback can point
        at the offending token instead of the skipped token range */
@@ -142,6 +146,11 @@ typedef struct _ParserState {
     /* the offending lookahead token itself (0 = EOF), recorded alongside
        err_loc so the abort fallback can word the message correctly */
     int err_token;
+    /*
+     * Spelling of the offending token, snapshotted by yyerror with err_token
+     * so error recovery cannot overwrite it.
+     */
+    char err_text[16];
     /* multi-lines */
     int multi;
     /* errors */
@@ -305,6 +314,7 @@ void update_specialized_func(FuncSymbol *origin, Vector *tp_args_list, ParserSta
 Symbol *find_ext_symbol(ParserState *ps, char *path, char *name);
 Symbol *get_type_symbol(TypeSpec *ts, ParserState *ps);
 Symbol *get_instance_method(InstanceSymbol *inst_sym, char *name, ParserState *ps);
+Symbol *get_func_from_tp(ParserState *ps, TypeParamSymbol *tp_sym, char *name);
 
 #ifdef __cplusplus
 }

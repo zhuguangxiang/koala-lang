@@ -1,0 +1,51 @@
+// RUN: koala %s ++ --dump=no-opt-ir | filecheck %s
+// Compound assignment on a type parameter resolves the operator through its trait
+// bound and lowers to the binary protocol op plus a store (issue-51).
+
+func add_to[T : Arithmetic](a T, b T) T {
+    var s = a
+    s += b
+    return s
+}
+
+func mul_to[T : Arithmetic](a T, b T) T {
+    var s = a
+    s *= b
+    return s
+}
+
+func bits[T : Bitwise](a T, b T) T {
+    var s = a
+    s |= b
+    s &= b
+    return s
+}
+
+func main() {
+    print(add_to(1, 2))       // 3
+    print(add_to(1.5, 2.5))   // 4
+    print(mul_to(3, 4))       // 12
+    print(bits(12, 10))       // 10
+}
+
+// On a type parameter the compound lowers to the binary protocol op on the
+// trait-bound type T plus a move back into the local (runtime itable dispatch).
+// CHECK-LABEL: func @add_to(%a add_to:T, %b add_to:T) add_to:T
+// CHECK: %0 = add %s add_to:T, %b add_to:T
+// CHECK-NEXT: move %s add_to:T, %0 add_to:T
+// CHECK-LABEL: func @mul_to(%a mul_to:T, %b mul_to:T) mul_to:T
+// CHECK: %0 = mul %s mul_to:T, %b mul_to:T
+// CHECK-NEXT: move %s mul_to:T, %0 mul_to:T
+// CHECK-LABEL: func @bits(%a bits:T, %b bits:T) bits:T
+// CHECK: %0 = or %s bits:T, %b bits:T
+// CHECK-NEXT: move %s bits:T, %0 bits:T
+// CHECK: %1 = and %s bits:T, %b bits:T
+// CHECK-NEXT: move %s bits:T, %1 bits:T
+
+// The module initializer is the last IR block; program output follows it.
+// CHECK-LABEL: func @__init__()
+// CHECK: {{^3$}}
+// CHECK-NEXT: 4
+// CHECK-NEXT: 12
+// CHECK-NEXT: 10
+// CHECK-NOT: {{.}}

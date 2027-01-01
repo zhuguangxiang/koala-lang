@@ -1,0 +1,27 @@
+// RUN: ! koalac %s | filecheck %s
+
+// issue-64 item 3: a keyword in an identifier position is named in the
+// diagnostic instead of the generic "expected an identifier."
+
+let link = "x"
+// CHECK: 'link' is a keyword and cannot be used as an identifier.
+
+var in = 1
+// CHECK: 'in' is a keyword and cannot be used as an identifier.
+
+let self = 2
+// CHECK: 'self' is a keyword and cannot be used as an identifier.
+
+// type keywords are named too, with the exact source spelling (int vs int64)
+let int = 1
+// CHECK: 'int' is a keyword and cannot be used as an identifier.
+
+var str = "x"
+// CHECK: 'str' is a keyword and cannot be used as an identifier.
+
+let int64 = 2
+// CHECK: 'int64' is a keyword and cannot be used as an identifier.
+
+// a non-keyword offender keeps the generic message
+let = 5
+// CHECK: expected an identifier.

@@ -1,0 +1,55 @@
+// RUN: koala %s ++ --dump=no-opt-ir | filecheck %s
+// A narrowed mutable variable is a valid compound-assignment target: the shadow
+// symbol carries no flags, the mutability is read from its origin.
+
+var go int? = 5
+
+func main() {
+    var o int? = 5
+    if o != nil {
+        o += 1
+        print(o)
+    }
+
+    var s str? = "ab"
+    if s != nil {
+        s += "cd"
+        print(s)
+    }
+
+    if go != nil {
+        go += 10
+        print(go)
+    }
+
+    // an immutable optional is still rejected even when narrowed
+    let k int? = 1
+    if k != nil {
+        print(k + 1)
+    }
+}
+
+// The narrowed shadow is unboxed (cast), the op applied, and the result stored
+// back into the origin storage: a local/field uses move, a global uses global_set.
+// CHECK-LABEL: func @main()
+// CHECK: %1 = cast %o int64? to int64
+// CHECK-NEXT: %2 = add %1 int64, 1 int64
+// CHECK-NEXT: move %o int64?, %2 int64
+// CHECK: %6 = cast %s str? to str
+// CHECK-NEXT: %7 = add %6 str, 'cd' str
+// CHECK-NEXT: move %s str?, %7 str
+// CHECK: %13 = cast %12 int64? to int64
+// CHECK-NEXT: %14 = add %13 int64, 10 int64
+// CHECK-NEXT: global_set @go int64?, %14 int64
+// immutable k stays read-only: the add feeds the tuple directly, no store back.
+// CHECK: %19 = cast %k int64? to int64
+// CHECK-NEXT: %20 = add %19 int64, 1 int64
+// CHECK-NEXT: %21 = build_tuple, %20 int64
+
+// The module initializer is the last IR block; program output follows it.
+// CHECK-LABEL: func @__init__()
+// CHECK: {{^6$}}
+// CHECK-NEXT: abcd
+// CHECK-NEXT: 15
+// CHECK-NEXT: 2
+// CHECK-NOT: {{.}}

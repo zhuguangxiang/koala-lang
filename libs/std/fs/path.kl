@@ -185,8 +185,7 @@ pub class Path : ToString {
     pub func with_name(new_name str) Path {
         let n = name()
         if n.empty() || n == "." || n == ".." { panic("Path.with_name: '" + path + "' has no name") }
-        // `in` binds looser than `||` in Koala, hence the parentheses
-        if new_name.empty() || ("/" in new_name) || ("\\" in new_name) {
+        if new_name.empty() || "/" in new_name || "\\" in new_name {
             panic("Path.with_name: invalid name '" + new_name + "'")
         }
         let p = parent()

@@ -11,6 +11,7 @@
 #include "koala_yacc.h"
 #include "atom.h"
 #include "buffer.h"
+#include <string.h>
 
 #define YY_EXTRA_TYPE ParserState *
 
@@ -164,7 +165,17 @@ static char hex2byte(const char *s)
     } \
 }
 
-#define YY_RETURN(x) yyps->token = x; return x
+#define YY_RETURN(x) \
+    do { \
+        yyps->token = x; \
+        /* clear the stale spelling so err_text can never name a past token */ \
+        yyps->tok_text[0] = '\0'; \
+        if (x > 255 && yyleng < (int)sizeof(yyps->tok_text)) { \
+            memcpy(yyps->tok_text, yytext, yyleng); \
+            yyps->tok_text[yyleng] = '\0'; \
+        } \
+        return x; \
+    } while (0)
 
 /* a newline after '}' followed by 'else' inserts no ';' */
 #define YY_NEWLINE_ELSE do {                  \

@@ -558,11 +558,9 @@ static void emit_ir_ident(ParserState *ps, Expr *exp)
             } else if (exp->ctx == EXPR_CTX_LOAD || exp->ctx == EXPR_CTX_LOAD_STORE) {
                 if (var_sym->scope == VAR_SCOPE_GLOBAL) {
                     exp->ir_val = klr_build_get_global(&bldr, sym->ir_val);
-                    if (exp->ctx == EXPR_CTX_LOAD_STORE) exp->arg = sym->ir_val;
                 } else if (var_sym->scope == VAR_SCOPE_FIELD) {
                     KlrValue *self = METHOD_SELF;
                     exp->ir_val = klr_build_get_field(&bldr, self, sym->ir_val, exp->ts, "");
-                    if (exp->ctx == EXPR_CTX_LOAD_STORE) exp->arg = self;
                 } else {
                     exp->ir_val = sym->ir_val;
                 }
@@ -586,7 +584,7 @@ static void emit_ir_ident(ParserState *ps, Expr *exp)
             int readonly = origin->flags & SYM_FLAGS_MUTABLE ? 0 : 1;
             TypeSpec *ts = sym->ts;
 
-            if (exp->ctx == EXPR_CTX_LOAD) {
+            if (exp->ctx == EXPR_CTX_LOAD || exp->ctx == EXPR_CTX_LOAD_STORE) {
                 if (!type_is_optional(ts)) {
                     // non-optional shadow var → unbox
 
@@ -621,7 +619,7 @@ static void emit_ir_ident(ParserState *ps, Expr *exp)
                     }
                 }
             } else {
-                ASSERT(exp->ctx == EXPR_CTX_STORE || exp->ctx == EXPR_CTX_LOAD_STORE);
+                ASSERT(exp->ctx == EXPR_CTX_STORE);
                 exp->ir_val = sym->ir_val;
             }
 
@@ -1887,7 +1885,22 @@ static void emit_ir_index(ParserState *ps, Expr *exp)
     }
 
     if (exp->ctx == EXPR_CTX_LOAD_STORE) {
-        NYI();
+        // compound assignment target: load the element once for the operation and
+        // keep a store handle (obj + index) so the result is written back without
+        // re-evaluating the object or the index
+        /* parse_index rejects multi-index and slice targets before this point */
+        ASSERT(vector_size(vec) == 1);
+        Expr *e = vector_at(vec, 0);
+        e->ctx = EXPR_CTX_LOAD;
+        emit_ir_visit_expr(ps, e);
+        if (!e->ir_val) return;
+
+        KlrBuilder bldr;
+        klr_builder_end(&bldr, ps->scope->bb);
+        KlrValue *item = klr_build_seq_get(&bldr, lhs->ir_val, e->ir_val, exp->ts, "");
+        SET_IR_LOC(item, exp);
+        exp->ir_val = item;
+        exp->arg = klr_new_index(&bldr, lhs->ir_val, e->ir_val, KLR_SEQ_SET);
         return;
     }
 
@@ -2214,6 +2227,33 @@ static KlrValue *cast_number_operand(KlrBuilder *bldr, KlrValue *val, TypeSpec *
     return klr_build_cast(bldr, val, operand_ts, "");
 }
 
+static KlrValue *emit_ir_binary_values(ParserState *ps, Expr *exp, KlrValue *lhs_val,
+                                       KlrValue *rhs_val)
+{
+    BinaryExpr *bin = (BinaryExpr *)exp;
+    BiOpKind op = bin->op;
+
+    KlrBuilder bldr;
+    klr_builder_end(&bldr, ps->scope->bb);
+
+    TypeSpec *operand_ts = number_operand_type(exp, bin->lhs, op);
+    KlrValue *cast_lhs = cast_number_operand(&bldr, lhs_val, operand_ts);
+    KlrValue *cast_rhs = cast_number_operand(&bldr, rhs_val, operand_ts);
+
+    KlrValue *res;
+    if (op >= BINARY_GT && op <= BINARY_NEQ) {
+        res = klr_build_cmp(&bldr, cast_lhs, cast_rhs, get_binary_op_code(op), "");
+    } else {
+        res = klr_build_binary(&bldr, cast_lhs, cast_rhs, get_binary_op_code(op), "",
+                               get_binary_op_name(op));
+    }
+
+    if (exp->ts) res->ts = exp->ts;
+    ASSERT(res->ts);
+    SET_IR_LOC(res, exp);
+    return res;
+}
+
 static void emit_ir_binary(ParserState *ps, Expr *exp)
 {
     BinaryExpr *bin = (BinaryExpr *)exp;
@@ -2235,39 +2275,7 @@ static void emit_ir_binary(ParserState *ps, Expr *exp)
     emit_ir_visit_expr(ps, rhs);
     if (!rhs->ir_val) return;
 
-    KlrBuilder bldr;
-    klr_builder_end(&bldr, ps->scope->bb);
-
-    /*
-    if (type_is_str(lhs->ts)) {
-        ASSERT(op == BINARY_ADD);
-        KlrValue *fn = klr_add_ext_func(MOD, lhs->ts, "std/builtin", "str_add");
-        KlrValue *args[] = { lhs->ir_val, rhs->ir_val };
-        KlrValue *res = klr_build_call(&bldr, fn, args, 2, "");
-        exp->ir_val = res;
-        res->ast.filename = ps->filename;
-        res->ast.loc = exp->loc;
-        return;
-    }
-    */
-
-    KlrValue *res;
-
-    TypeSpec *operand_ts = number_operand_type(exp, lhs, op);
-    KlrValue *cast_lhs = cast_number_operand(&bldr, lhs->ir_val, operand_ts);
-    KlrValue *cast_rhs = cast_number_operand(&bldr, rhs->ir_val, operand_ts);
-
-    if (op >= BINARY_GT && op <= BINARY_NEQ) {
-        res = klr_build_cmp(&bldr, cast_lhs, cast_rhs, get_binary_op_code(op), "");
-    } else {
-        res = klr_build_binary(&bldr, cast_lhs, cast_rhs, get_binary_op_code(op), "",
-                               get_binary_op_name(op));
-    }
-
-    if (exp->ts) res->ts = exp->ts;
-    ASSERT(res->ts);
-    exp->ir_val = res;
-    SET_IR_LOC(res, exp);
+    exp->ir_val = emit_ir_binary_values(ps, exp, lhs->ir_val, rhs->ir_val);
 }
 
 static void emit_ir_unary(ParserState *ps, Expr *exp)
@@ -4503,14 +4511,17 @@ static void emit_ir_inplace_assignment(ParserState *ps, AssignStmt *s)
 {
     Expr *lhs = s->lhs;
     Expr *rhs = s->rhs;
-    AssignOpKind op = s->op;
 
     KlrValue *val = NULL;
 
     if (s->bin_exp) {
-        emit_ir_binary(ps, s->bin_exp);
-        if (!s->bin_exp->ir_val) return;
-        val = s->bin_exp->ir_val;
+        /*
+         * lhs and rhs were already emitted by emit_ir_assignment; the lhs node
+         * is shared with bin_exp, so build the binary from their values instead
+         * of re-visiting it, which would evaluate a side-effecting lhs twice.
+         */
+        val = emit_ir_binary_values(ps, s->bin_exp, lhs->ir_val, rhs->ir_val);
+        if (!val) return;
     } else {
         KlrBuilder bldr;
         klr_builder_end(&bldr, ps->scope->bb);
@@ -4523,26 +4534,35 @@ static void emit_ir_inplace_assignment(ParserState *ps, AssignStmt *s)
     KlrBuilder bldr;
     klr_builder_end(&bldr, ps->scope->bb);
     KlrValue *store = NULL;
-    KlrValue *var = lhs->ir_val;
     if (lhs->kind == EXPR_DOT_KIND) {
         DotExpr *dot = (DotExpr *)lhs;
         KlrValue *obj = lhs->arg;
         KlrValue *field = get_field_ir_value(dot->lhs->ts, dot->id.name);
         store = klr_build_set_field(&bldr, obj, field, val);
-    } else if (lhs->sym && lhs->sym->kind == SYM_VAR) {
-        VarSymbol *var_sym = (VarSymbol *)lhs->sym;
-        if (var_sym->scope == VAR_SCOPE_FIELD) {
-            KlrValue *obj = lhs->arg;
-            store = klr_build_set_field(&bldr, obj, var_sym->ir_val, val);
-        } else if (var_sym->scope == VAR_SCOPE_GLOBAL) {
-            store = klr_build_set_global(&bldr, lhs->arg, val);
-        } else {
-            store = klr_build_move(&bldr, var, val);
-        }
-    } else if (var->kind == KLR_VALUE_GLOBAL || var->kind == KLR_VALUE_EXT_GLOBAL) {
-        store = klr_build_set_global(&bldr, var, val);
+    } else if (lhs->kind == EXPR_INDEX_KIND) {
+        KlrIndexInfo *info = (KlrIndexInfo *)lhs->arg;
+        /* the parser rejects slice targets, so only seq_set is reachable */
+        ASSERT(info->which == KLR_SEQ_SET);
+        store = klr_build_seq_set(&bldr, info->obj, info->index, val);
     } else {
-        store = klr_build_move(&bldr, var, val);
+        /* a variable target, possibly narrowed: the storage is the origin's */
+        Symbol *sym = lhs->sym;
+        if (sym && sym->kind == SYM_SHADOW_VAR) sym = ((ShadowVarSymbol *)sym)->origin;
+        if (sym && sym->kind == SYM_VAR) {
+            VarSymbol *var_sym = (VarSymbol *)sym;
+            if (var_sym->scope == VAR_SCOPE_FIELD) {
+                store = klr_build_set_field(&bldr, METHOD_SELF, var_sym->ir_val, val);
+            } else if (var_sym->scope == VAR_SCOPE_GLOBAL) {
+                store = klr_build_set_global(&bldr, var_sym->ir_val, val);
+            } else {
+                store = klr_build_move(&bldr, var_sym->ir_val, val);
+            }
+        } else if (lhs->ir_val->kind == KLR_VALUE_GLOBAL ||
+                   lhs->ir_val->kind == KLR_VALUE_EXT_GLOBAL) {
+            store = klr_build_set_global(&bldr, lhs->ir_val, val);
+        } else {
+            store = klr_build_move(&bldr, lhs->ir_val, val);
+        }
     }
 
     // the inplace-assignment line is a debugger stop point (-g only, issue-174)
@@ -4566,13 +4586,16 @@ static void emit_ir_assignment(ParserState *ps, Stmt *stmt)
         if (!lhs->ir_val || !rhs->ir_val) return;
         emit_ir_simple_assignment(ps, lhs, rhs, stmt->loc);
     } else {
-        if (!s->bin_exp) {
-            rhs->ctx = EXPR_CTX_LOAD;
-            emit_ir_visit_expr(ps, rhs);
-        }
+        /*
+         * Compound assignment evaluates the target first (object, index and
+         * the old value), then the RHS, matching Python/Go left-to-right
+         * order; the store reuses both already-evaluated values (issue-110).
+         */
         lhs->ctx = EXPR_CTX_LOAD_STORE;
         emit_ir_visit_expr(ps, lhs);
-        if (!lhs->ir_val || (!s->bin_exp && !rhs->ir_val)) return;
+        rhs->ctx = EXPR_CTX_LOAD;
+        emit_ir_visit_expr(ps, rhs);
+        if (!lhs->ir_val || !rhs->ir_val) return;
         emit_ir_inplace_assignment(ps, s);
     }
 }

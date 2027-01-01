@@ -1,0 +1,25 @@
+// RUN: ! koalac %s 2>&1 | filecheck %s
+// Compound assignment rejects immutable bindings, unbounded type parameters and
+// slice targets.
+
+func unbounded[T](a T, b T) T {
+    var s = a
+    s += b
+    // CHECK: neither '__iadd__' nor '__add__' is defined for class 'T'
+    return s
+}
+
+func main() {
+    let x = 1
+    x += 1
+    // CHECK: cannot assign to immutable variable 'x'
+
+    var l = [1, 2]
+    l[0:1] += [3]
+    // CHECK: compound assignment on a slice is not supported
+
+    l[0, 1] += 1
+    // CHECK: only single index is supported
+}
+
+// CHECK-NOT: error:

@@ -1826,7 +1826,7 @@ static int is_auto_trait_func(ParserState *ps, Symbol *fn)
     return fn && get_auto_trait_func(ps, fn->name) == fn;
 }
 
-static Symbol *get_func_from_tp(ParserState *ps, TypeParamSymbol *tp_sym, char *name)
+Symbol *get_func_from_tp(ParserState *ps, TypeParamSymbol *tp_sym, char *name)
 {
     Symbol *fn = NULL;
 
@@ -3961,6 +3961,13 @@ static void parse_index(ParserState *ps, Expr *exp)
         }
     } else {
         ASSERT(index->ctx == EXPR_CTX_LOAD_STORE);
+        // compound assignment target: resolve the element type as a load; the store
+        // side is lowered in irgen. A slice target has no element hook, reject it.
+        if (arg->kind == EXPR_SLICE_KIND) {
+            kl_error(index->loc, "compound assignment on a slice is not supported.");
+            return;
+        }
+        parse_index_load(ps, lhs_sym, index);
     }
 }
 
