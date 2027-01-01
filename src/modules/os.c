@@ -24,6 +24,7 @@
 #include "listobj.h"
 #include "modobj.h"
 #include "safepoint.h"
+#include "shadowstack.h"
 #include "abstract.h"
 #include "tupleobj.h"
 
@@ -581,11 +582,12 @@ static TValue os_pipe(TValue *self, TValue *args, int nargs)
         return nil_value;
     }
 
-    TValue items[2] = {
-        obj_value(kl_new_raw_object(&raw_reader_type, fds[0])),
-        obj_value(kl_new_raw_object(&raw_writer_type, fds[1])),
-    };
+    Object *r = kl_new_raw_object(&raw_reader_type, fds[0]);
+    Object *w = NULL;
+    kl_gc_protect(&r, &w);
+    w = kl_new_raw_object(&raw_writer_type, fds[1]);
 
+    TValue items[2] = { obj_value(r), obj_value(w) };
     return obj_value(kl_new_tuple(items, 2));
 }
 
@@ -1255,12 +1257,25 @@ static TValue os_run(TValue *self, TValue *args, int nargs)
         if (modes[i] == STDIO_PIPE) close(fds[i][i == 0 ? 0 : 1]);
     }
 
-    Object *_stdin = modes[0] == STDIO_PIPE ? kl_new_raw_object(&raw_writer_type, fds[0][1])
-                                            : kl_new_closed_raw(&raw_writer_type);
-    Object *_stdout = modes[1] == STDIO_PIPE ? kl_new_raw_object(&raw_reader_type, fds[1][0])
-                                             : kl_new_closed_raw(&raw_reader_type);
-    Object *_stderr = modes[2] == STDIO_PIPE ? kl_new_raw_object(&raw_reader_type, fds[2][0])
-                                             : kl_new_closed_raw(&raw_reader_type);
+    Object *_stdin = NULL, *_stdout = NULL, *_stderr = NULL;
+    kl_gc_protect(&_stdin, &_stdout, &_stderr);
+    if (modes[0] == STDIO_PIPE) {
+        _stdin = kl_new_raw_object(&raw_writer_type, fds[0][1]);
+    } else {
+        _stdin = kl_new_closed_raw(&raw_writer_type);
+    }
+
+    if (modes[1] == STDIO_PIPE) {
+        _stdout = kl_new_raw_object(&raw_reader_type, fds[1][0]);
+    } else {
+        _stdout = kl_new_closed_raw(&raw_reader_type);
+    }
+
+    if (modes[2] == STDIO_PIPE) {
+        _stderr = kl_new_raw_object(&raw_reader_type, fds[2][0]);
+    } else {
+        _stderr = kl_new_closed_raw(&raw_reader_type);
+    }
 
     // 11. Construct and return the Process object
     Object *proc = kl_new_process(pid, _stdin, _stdout, _stderr);

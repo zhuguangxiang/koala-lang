@@ -1,0 +1,34 @@
+// RUN: env KOALA_GC_PERCENT=0 KOALA_GC_MAX=1M koala --no-jit --test %s
+// RUN: env KOALA_GC_MODE=cms KOALA_GC_PERCENT=0 KOALA_GC_MAX=1M koala --no-jit --test %s
+//
+// issue-11: os.pipe / os.run build several Raw objects in C locals before
+// attaching them to the tuple / Process. With a tiny heap the collector fires
+// between those allocations; without kl_gc_protect the not-yet-attached ends
+// are swept and the round-trip below hits freed memory.
+
+import "std/os"
+import "std/ut"
+
+@test
+func test_pipe_roundtrip_stress() {
+    for i in range(30000) {
+        let ends = os.pipe()!
+        ends[1].write_str("x")
+        ends[1].close()
+        let data = ends[0].read_all()
+        ends[0].close()
+        ut.assert_eq(data.len(), 1)
+    }
+}
+
+@test
+func test_run_stream_stress() {
+    for i in range(3000) {
+        let p = os.run("cat")!
+        p.stdin().write_str("hello")
+        p.stdin().close()
+        let out = p.stdout().read_all()
+        ut.assert_eq(p.wait()!, 0)
+        ut.assert_eq(out.len(), 5)
+    }
+}
