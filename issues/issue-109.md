@@ -28,7 +28,7 @@
 
 1. ~~`subn`~~：2026-11-01 已完成。
 2. `sub` 的 `repl` 用函数：Koala 还没有函数类型形参（见 [#103](issue-103.md) 第 5 项）。
-3. `m[g]`（`__getitem__`）：被 [#110](issue-110.md) 挡住（用户类索引让 irgen abort）。
+3. `m[g]`（`__getitem__`）：被 [#110](done/issue-110.md) 挡住（用户类索引让 irgen abort）。
 4. `group(1, 2)` 返回多个分组：需要变长参数与元组返回。
 5. `Match.lastindex` / `lastgroup`：引擎得记录分组闭合的顺序；仅凭偏移无法区分 `((a))` 与 `(a)(b?)`。
 6. `error` / `PatternError`（带 `msg`、`pattern`、`pos`、`lineno`、`colno`）、`RegexFlag`、`Scanner` 与 `Pattern.scanner`：错误现在是 panic，flag 是 int。
@@ -61,7 +61,7 @@
 <summary><b>🐞 顺带遇到的编译器问题（`41.3`）</b></summary>
 
 - `int | str` 持有 int 时 `x as str` 得到 nil，而静态类型是 `str`（编译器还警告其上的 `!` 是多余的）；`koala/re` 只用 `is` 窄化。与 [#102](issue-102.md)（§29）相关。
-- 用户类索引：[#110](issue-110.md)（§42）。`<<=` / `>>=`：§43（已修）。空的元组列表：[#66](issue-66.md)（§44）。
+- 用户类索引：[#110](done/issue-110.md)（§42）。`<<=` / `>>=`：§43（已修）。空的元组列表：[#66](done/issue-66.md)（§44）。
 
 </details>
 

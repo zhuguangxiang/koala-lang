@@ -15,7 +15,7 @@
 
 `encode("PING", [])`，形参为 `args list[str]`，报 `expected 'std/builtin.list<u>', but got 'std/builtin.list<o>'`。
 
-（与 [#66](issue-66.md)、[#73](issue-73.md) 第 4 项同族。）
+（与 [#66](done/issue-66.md)、[#73](issue-73.md) 第 4 项同族。）
 
 </details>
 
