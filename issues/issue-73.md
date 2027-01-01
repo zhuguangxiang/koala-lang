@@ -1,8 +1,11 @@
-# 可变字面量与 const pool：遗留项
+# 73. 可变字面量与 const pool：遗留项
 
 ← 返回 [问题列表](issues.summary.md)
 
-- [ ] 部分完成 —— 字面量已不共享；Open 4 项中 3 已结（bytes 已修、折叠抉择已失效、空 list 类型已修），余 1 项（loader 分支盘点）+ 1 个根因待决
+- [x] 字面量已不共享；原 Open 4 项中 3 已结（bytes 已修、折叠抉择已失效、空 list 类型已修）
+- [x] `stbl_get(inst->stbl, ...)` 调用点审计已结（现存 raw 站点均安全，见 🔗 块）
+- [ ] loader / writer const list / dict 死分支：盘点已记录（§3），删除决策与执行待定
+- [ ] 根因修法：一个 interned type spec 配多个实例符号，待决定
 
 > 来源：`docs/Koala_TODO.md` §37（2026-11-01）
 
@@ -17,13 +20,13 @@ list 与 map 字面量不再经 const pool 共享。此前全常量的 `[1, 2, 3
 
 - `emit_ir_list`、`emit_ir_map` 与 `emit_list_call` 的常量分支（`irgen.c`）一律发射 `build_intern @list` / `@map`；
 - `isel_lower_build_intern`（`isel.c`）不再把全常量 `build_intern` 折叠成常量；
-- `emit_ir_tuple` 只在每一项都是不可变常量时才做常量元组（`is_immutable_const`：none、int、uint、float、bool、str，或由它们递归构成的 tuple / range / slice）；否则发射 `build_intern @tuple`。
+- `emit_ir_tuple` 只在每一项都是不可变常量时才做常量元组（`is_immutable_const`：none、int、uint、float、bfloat16、bool、str，或由它们递归构成的 tuple / range / slice）；否则发射 `build_intern @tuple`。
 
 测试：`test/test-run/test_const_mutable_fresh.kl`（运行期，在旧编译器上失败）与 `test/test-ir/test_const_mutable_ir.kl`（no-opt IR、优化 IR、LIR）。
 
 **2026-12-28 更新**：以上为当时实现；`build_intern` 随后已整体移除，构造路径演化为
 list → `new` + `call @list:__init__`（实参展平）、map → `new` + `call @dict:__init__` +
-逐对 `seq.set`、tuple → 常量池 / `build_tuple`。「可变字面量不共享」语义保持不变，测试仍有效。
+逐键 `seq.set`（重复常量键编译期合并，见 [#19](done/issue-19.md)）、tuple → 常量池 / `build_tuple`。「可变字面量不共享」语义保持不变，测试仍有效。
 
 </details>
 
@@ -61,11 +64,20 @@ call 直接 return 0），`klr_const_tuple` 仅用于 irgen 的常量 tuple 字�
 
 **2026-12-28 更新**：
 
-- `klr_const_list` / `klr_const_map` / `is_mergeable_key()` 已从仓库删除（随 `build_intern`
-  移除；dict 常量键编译期合并见 [#19](issue-19.md)，需重写）。
-- `klr_const_tuple` **仍在使用**：`emit_ir_tuple` 的全常量 tuple 进常量池。
-- loader / writer 的 `KLC_CONST_LIST` 分支（`klc.c`、`modobj.c`、`load_module.c`）仍在；
-  字面量已不再产生 const list / dict，这些分支的可达性需重新盘点后再决定删除。
+- `klr_const_list` / `klr_const_map` 已删除（随 `build_intern` 移除）；dict 常量键编译期合并
+  已在 [#19](done/issue-19.md) 重写于 `emit_ir_map`（`is_mergeable_key` / `mergeable_key_equal`
+  现位于 `src/parser/irgen.c`）。
+- `klr_const_tuple` **仍在使用**：`emit_ir_tuple` 的全常量 tuple 进常量池（构造器仅 irgen 调用）。
+  消费方已扩展：`const_copy_prop.c` 传播 deeply-immutable 聚合（tuple / range）、
+  `sccp_fold.c:548` 折叠常量 tuple 的 `seq.get`。
+- loader / writer 的 const list / dict 分支盘点（2027-01-01）：
+  - writer 侧 `klc_add_rt_list` / `klc_add_rt_dict`（`klc.c`）**已无调用方**（死函数；仅
+    `klc_add_rt_tuple` 被 `write_klc.c:417` 调用）；`klc_add_rt_dict` 内「loadk 模板」注释已过时。
+  - `load_module.c:214–227` 的 `KLC_CONST_SHORT_LIST` / `LIST` / `DICT` 分支**已加 `UNREACHABLE()` 护栏**。
+  - `modobj.c:325 / 498 / 595` 三处 LIST 分支仍 `__new_const_list`，但**无 DICT 分支**（落 NYI），处理不对称。
+  - `klc.c:832 / 1363 / 1950` 三处 LIST / DICT case 仍在。
+  - `KLC_CONST_SET` 宏（`klc.h`）全仓库零使用（死宏）。
+  字面量已不再产生 const list / dict；上述死分支 / 死函数的删除决策与执行待定。
 
 </details>
 
@@ -88,7 +100,9 @@ call 直接 return 0），`klr_const_tuple` 仅用于 irgen 的常量 tuple 字�
 
 `get_iter_func()`（`irgen.c`）现在通过 `get_instance_method()` 取方法，按需实例化；回归测试 `test/test-run/test_ext_instance_shared.kl`（配 `test/test_pkg/pkg4`）。
 
-**仍开放**：其它用 `stbl_get(inst->stbl, ...)` 在实例上查方法的地方会遇到同样的不匹配，需审计（如 `irgen.c` 里 `stbl_get(inst_sym->stbl, fn->name)` 附近）。
+**调用点审计已结（2027-01-01）**：现存 `stbl_get(inst->stbl, ...)` raw 站点均安全 ——
+`irgen.c:155`（已加「只填未填槽位」守卫）、`parser_expr.c:1749 / 1772`（`get_instance_method`
+按需实例化访问器自身）、`parser_expr.c:1856`（`get___init___instance`，同样按需实例化）。
 
 同日第二例：`std/os` / `std/fs` 有了 `(int, int)?` 返回后，它们的 klc 加载也创建了 `Sequence[int]` 实例，`_add_instance_used_intf_to_trait()` 在模块自己的 `Sequence[int]` 上断言（`test-run/test_intf_ext_generic_inherit.kl`）：`KlrExtTrait` 是按名字找到的，所以两个实例共用它。现在只在 trait 尚未填的槽位上填（`klr_set_ext_intf()`）。
 

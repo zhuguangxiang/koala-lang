@@ -1,8 +1,8 @@
-# 19. dict 常量键应在编译期合并（原合并算法已删除，需重写）
+# 19. dict 常量键应在编译期合并
 
-← 返回 [问题列表](issues.summary.md)
+← 返回 [问题列表](../issues.summary.md)
 
-- [ ] 未修复 —— 原合并算法已随 `build_intern` 移除而删除，需在 `emit_ir_map` 去重或重写；依赖的 [#18](done/issue-18.md) 已结案
+- [x] 已修复（2027-01-01）—— 在 `emit_ir_map` 收集完键值后、发 `seq.set` 前按原算法规格重写编译期去重：仅合并常量键，首次出现占位、末值生效；dict 仍 `new` + `__init__` 运行期新建（绝不进常量池）。三套回归 debug/release/asan lit 760 过 / 3 unsupported / 0 失败，ctest 18/18/17
 
 ---
 
@@ -60,17 +60,30 @@ dict 字面量中重复的**常量**键应在编译期就合并掉，少发 `seq
 ### 修复方案
 
 <details>
-<summary><b>🛠 待办与约束</b></summary>
+<summary><b>✅ 已实现（2027-01-01）</b></summary>
 
-决定接入点 —— 在 `emit_ir_map` 里对常量键先去重再发 `seq.set`，或按上方原算法规格**重写**
-合并逻辑（原实现已删除，无法复用）。
+接入点取 `emit_ir_map`（`src/parser/irgen.c`）：在第一个循环按源码顺序求值完所有键值之后、发射 `seq.set` 之前，加一趟**原地压缩去重**，再按压缩后的条目数发 `seq.set`。dict 依旧 `new @dict` + `call @dict:__init__`，绝不进常量池。
 
-约束：
+按原算法规格重写两个 static 辅助函数（置于 `emit_ir_map` 前）：
 
-1. **只能合并常量键**；对象键（自定义 `__hash__`/`__eq__`）必须保留逐条 `seq.set`。
-2. 合并**不得吞掉用户 `hash()` 抛出的异常**，也不得改变条目求值顺序带来的副作用。
-3. [#18](done/issue-18.md) 已结案（2026-12-20）：bool/int 异类型键判不等、各自保留，
-   编译期合并规则与之对齐即可（`which` 相同才合并）。
+- `is_mergeable_key`：白名单 `which ∈ {INT, UINT, FLT, BFLT16, BOOL, STR, TUPLE, RANGE}`（新增 BFLT16，与运行期 `is_float` 对齐）；排除 list/map/对象键。
+- `mergeable_key_equal`：浮点（FLT/BFLT16）用 `==` 且忽略位宽（`0.0 == -0.0` 合并、`NaN` 永不合并）；其余要求 `which` 相同，INT/UINT 比 `len`+`ival`，STR 先比 intern 指针再回退 `memcmp`，TUPLE/RANGE 递归逐元素、任一元素不可比则整体判不等。保守——判不等只少合并、不误合并。
+
+约束全部满足：
+
+1. **只合并常量键**；对象键（自定义 `__hash__`/`__eq__`）保留逐条 `seq.set`，运行期仍按用户判等决定条目。
+2. 键值已在去重前按源码顺序求值，去掉重复 `seq.set` **不丢任何副作用**；用户 `hash()` 异常照常逐条传播（`test_dict_hash_error.kl` 不受影响）。
+3. 与 [#18](issue-18.md) 对齐：bool/int 异类型键判不等、各自保留（`which` 相同才合并）。
+
+</details>
+
+<details>
+<summary><b>🧪 回归与测试</b></summary>
+
+- 新增 `test/test-run/test_dict_const_key_merge.kl`：NaN 不合并、int/float 与 bool/int 跨类型不合并、对象键编译期不合并（运行期 `__eq__` 仍归并）、重复键的值副作用按源码顺序全部求值。
+- 更新 `test/test-run/test_dict_dup_key.kl`：21 条 `seq.set` → 14 条（编译期合并），运行期输出不变。
+- 更新 `test/test-run/test_intern_const_fold.kl`：`{1: x, 3: 4, 1: 5}` 合并为 `{1: 5, 3: 4}`，仍不进常量池。
+- 三套回归 debug/release/asan：lit 760 过 / 3 unsupported / 0 失败；ctest 18/18/17。
 
 </details>
 
@@ -87,6 +100,6 @@ dict 字面量中重复的**常量**键应在编译期就合并掉，少发 `seq
 <details>
 <summary><b>🕐 记录状态</b></summary>
 
-2026-11-21 记录，用户要求后续解决；2026-12-28 更新：原合并算法已删除，方案改为重写；依赖 #18 已结案。
+2026-11-21 记录，用户要求后续解决；2026-12-28 更新：原合并算法已删除，方案改为重写；依赖 #18 已结案。2027-01-01 修复：在 `emit_ir_map` 按原算法规格重写编译期去重并归档。
 
 </details>

@@ -2436,10 +2436,89 @@ static void emit_ir_tuple(ParserState *ps, Expr *exp)
     }
 }
 
+/*
+ * A map key takes part in compile-time duplicate-key merging only when it is a
+ * basic-type constant (int/uint/float/bf16/bool/str) or a read-only compound of
+ * them (tuple/range). Lists and maps are excluded because they are mutable:
+ * the runtime may compare them by identity, not by content. Object keys are
+ * excluded as well: their hash()/__eq__ are user code and must run per entry.
+ */
+static int is_mergeable_key(KlrValue *key)
+{
+    if (!klr_is_const(key)) return 0;
+
+    switch (((KlrConst *)key)->which) {
+        case CONST_INT:
+        case CONST_UINT:
+        case CONST_FLT:
+        case CONST_BFLT16:
+        case CONST_BOOL:
+        case CONST_STR:
+        case CONST_TUPLE:
+        case CONST_RANGE:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+/*
+ * Deep equality for mergeable map keys, mirroring the runtime _dict_key_eq_():
+ * only same-category keys compare equal (bool/int never merge, issue-18);
+ * floats compare with `==`, so 0.0 and -0.0 are one key while NaN never equals
+ * itself and two NaN keys stay separate. Tuples and ranges are read-only, so
+ * comparing their items is enough; an incomparable item makes the whole key
+ * unequal, which only disables a merge - it can never merge two keys the
+ * runtime considers distinct.
+ */
+static int mergeable_key_equal(KlrValue *k1, KlrValue *k2)
+{
+    if (!klr_is_const(k1) || !klr_is_const(k2)) return 0;
+
+    KlrConst *c1 = (KlrConst *)k1;
+    KlrConst *c2 = (KlrConst *)k2;
+
+    /* float and bf16 share the runtime is_float() fast path, width ignored */
+    if (klr_const_is_float(c1->which) && klr_const_is_float(c2->which)) {
+        return c1->fval == c2->fval;
+    }
+
+    if (c1->which != c2->which) return 0;
+
+    switch (c1->which) {
+        case CONST_INT:
+        case CONST_UINT:
+            return c1->len == c2->len && c1->ival == c2->ival;
+        case CONST_BOOL:
+            return c1->bval == c2->bval;
+        case CONST_STR:
+            /*
+             * string constants are interned per module, so the pointer check
+             * usually hits and the content compare is only a fallback
+             */
+            if (c1->sval == c2->sval) return 1;
+            return c1->len == c2->len && !memcmp(c1->sval, c2->sval, c1->len);
+        case CONST_TUPLE:
+        case CONST_RANGE: {
+            int len = vector_size(c1->list);
+            if (len != vector_size(c2->list)) return 0;
+            for (int i = 0; i < len; i++) {
+                KlrValue *e1 = vector_get(c1->list, i);
+                KlrValue *e2 = vector_get(c2->list, i);
+                if (!mergeable_key_equal(e1, e2)) return 0;
+            }
+            return 1;
+        }
+        default:
+            return 0;
+    }
+}
+
 /* map literal: {k0: v0, k1: v1, ...} lowers to `new @dict` + `call
  * @dict:__init__` + one `seq.set` per pair, exactly like `dict[K, V]()`
  * followed by N assignments. Keys and values are still evaluated first, in
- * source order, so side effects keep their original order.
+ * source order, so side effects keep their original order. Duplicate
+ * mergeable constant keys are merged before the sets are emitted (issue-19).
  * A map is always built afresh, even when every key and value is a constant:
  * a dict is mutable, so sharing one instance through the const pool would leak
  * mutations between evaluations (and the machine-level constant loader has no
@@ -2476,6 +2555,37 @@ static void emit_ir_map(ParserState *ps, Expr *exp)
         vals[i__] = literal_item(ps, val->ir_val, val_ts);
     }
 
+    /*
+     * Merge duplicate constant keys at compile time (issue-19): the first
+     * occurrence keeps its position and the last value wins, the same way the
+     * runtime dict overwrites an entry. All keys and values were already
+     * evaluated above in source order, so dropping a duplicated seq.set never
+     * drops a side effect; non-constant keys keep one seq.set each, so a user
+     * hash() still runs (and may raise) per entry.
+     */
+    int out = 0;
+    for (int i = 0; i < size; i++) {
+        int dup = -1;
+        if (is_mergeable_key(keys[i])) {
+            for (int j = 0; j < out; j++) {
+                if (is_mergeable_key(keys[j]) && mergeable_key_equal(keys[j], keys[i])) {
+                    dup = j;
+                    break;
+                }
+            }
+        }
+
+        if (dup >= 0) {
+            vals[dup] = vals[i];
+            continue;
+        }
+
+        /* `out` never runs ahead of `i`, so compacting in place is safe */
+        keys[out] = keys[i];
+        vals[out] = vals[i];
+        out++;
+    }
+
     emit_ir_type(ps, exp);
     KlrValue *callee = exp->ir_val;
     ASSERT(callee);
@@ -2500,7 +2610,7 @@ static void emit_ir_map(ParserState *ps, Expr *exp)
     klr_builder_end(&bldr, ps->scope->bb);
     klr_build_call(&bldr, init_fn, no_type_spec(), all, 1, "");
 
-    for (int i = 0; i < size; i++) {
+    for (int i = 0; i < out; i++) {
         klr_builder_end(&bldr, ps->scope->bb);
         klr_build_seq_set(&bldr, ret, keys[i], vals[i]);
     }

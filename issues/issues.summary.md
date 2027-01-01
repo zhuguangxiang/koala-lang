@@ -69,10 +69,6 @@
 
 - [ ] 未修复：已用重新构建绕过，ABI 指纹/连带重建未实施 → [详情](issue-17.md)
 
-## 19. dict 常量键应在编译期合并（原合并算法已删除，需重写）
-
-- [ ] 未修复：合并算法已随 build_intern 移除而删除，需在 emit_ir_map 去重或重写；依赖 #18 已结案 → [详情](issue-19.md)
-
 ## 21. koala 驱动器经 PATH 找 koalac，旧安装版会静默遮蔽新构建
 
 - [ ] 未修复：已用 install-debug.sh 绕过，驱动器解析逻辑未改 → [详情](issue-21.md)
@@ -147,7 +143,7 @@
 
 ## 73. 可变字面量与 const pool：遗留项
 
-- [ ] 部分完成：字面量已不共享；空 list 类型已修（2026-12-30 复测）；余 1 项（loader 分支盘点）+ 1 个根因待决 → [详情](issue-73.md)
+- [ ] 部分完成：字面量已不共享；bytes / 折叠抉择 / 空 list 类型 / stbl_get 审计已结；余 loader 死分支删除决策 + 根因修法两项 → [详情](issue-73.md)
 
 ## 74. 字符串字面量无 `\u` / `\U` 转义，未知转义静默保留
 
@@ -486,4 +482,9 @@
 ## gh-185. Buffer 层尺寸全 int：>2 GiB 增长溢出/buf_reserve 截断可致堆溢出
 
 - [ ] 待修（2026-12-29 立项，gh-183 调用方评估发现；曾随 gh-183/184 批次修复，后随 gh-186 范围回退撤销，重新开放，GH 已 reopen）：Buffer 增长运算全 int，~1.43 GiB 以上 1.5x/2x 溢出（UB）、`buf_reserve` 强转 `(int)size` 致 >2 GiB 请求假装预留成功 → 堆溢出（`fmt.__int__` 可达）；建议 reserve 内部 size_t 化 + INT32_MAX 显式 panic，grow_size/expand 提升 int64，`buf_write_nstr`/`escape_nstr` 去窄化 → [详情](issue-gh-185.md)
+
+## gh-188. wombat: 外部依赖按内容 SHA-256 触发重建（含单包构建）
+
+- [ ] 待修（2027-01-01 曾实施并关 GH，后随 gh-189 P1-a 暂停整体回退，代码回到 HEAD，GH 已 reopen）：外部依赖 .klc 按内容 SHA-256 触发重建，记录按导入包作用域、单包也走 SHA 跳过；旁路记录方案拟由 gh-189 内建指纹取代 → [详情](issue-gh-188.md)
+
 

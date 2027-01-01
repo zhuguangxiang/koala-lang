@@ -1,0 +1,97 @@
+// RUN: koala %s ++ --dump=no-opt-ir | filecheck %s
+//
+// issue-19: duplicate *constant* keys of a map literal are merged at compile
+// time (first occurrence keeps its position, last value wins), so fewer
+// seq.set are emitted. The merge must stay conservative:
+//   * NaN never equals itself: two NaN keys are never merged;
+//   * cross-category keys (int/float, bool/int) are never merged (issue-18);
+//   * object keys are never merged: their hash()/__eq__ are user code and the
+//     runtime still decides equality per entry;
+//   * every key/value expression is still evaluated in source order, even
+//     when its seq.set is dropped by the merge.
+
+class EqKey {
+    func hash() int = 7
+    func __eq__(other EqKey) bool = true
+}
+
+func side(v int) int {
+    print(v)
+    return v
+}
+
+func nan_keys() {
+    let d = {float64("nan"): 1, float64("nan"): 2}
+    print(d.len())
+}
+
+func mixed_int_float() {
+    let d = {1: "a", 1.0: "b"}
+    print(d)
+}
+
+func bool_int() {
+    let d = {true: 1, 1: 2}
+    print(d)
+}
+
+func object_keys() {
+    let d = {EqKey(): 1, EqKey(): 2}
+    print(d.len())
+}
+
+func side_effect_order() {
+    let d = {1: side(1), 2: side(2), 1: side(3)}
+    print(d)
+}
+
+func main() {
+    nan_keys()
+    mixed_int_float()
+    bool_int()
+    object_keys()
+    side_effect_order()
+}
+
+// NaN != NaN: both entries keep their own seq.set, the runtime holds 2 entries.
+// CHECK-LABEL: func @nan_keys()
+// CHECK: seq.set %0 std/builtin.dict[float64, int64], nan float64, 1 int64
+// CHECK: seq.set %0 std/builtin.dict[float64, int64], nan float64, 2 int64
+
+// int and float are different categories even when numerically equal (1 vs 1.0).
+// CHECK-LABEL: func @mixed_int_float()
+// CHECK: seq.set %0 std/builtin.dict[any, str], 1 int64, 'a' str
+// CHECK: seq.set %0 std/builtin.dict[any, str], 1.000000 float64, 'b' str
+
+// bool and int never merge (issue-18).
+// CHECK-LABEL: func @bool_int()
+// CHECK: seq.set %0 std/builtin.dict[any, int64], true bool, 1 int64
+// CHECK: seq.set %0 std/builtin.dict[any, int64], 1 int64, 2 int64
+
+// Object keys are never merged at compile time: both seq.set stay, and the
+// runtime __eq__ (always true) collapses them to one entry instead.
+// CHECK-LABEL: func @object_keys()
+// CHECK: seq.set %2 std/builtin.dict[test_dict_const_key_merge.EqKey, int64], %0 test_dict_const_key_merge.EqKey, 1 int64
+// CHECK: seq.set %2 std/builtin.dict[test_dict_const_key_merge.EqKey, int64], %1 test_dict_const_key_merge.EqKey, 2 int64
+
+// All three value calls run in source order before any set; the duplicate key 1
+// keeps its first position and takes the last value (%2 = side(3)).
+// CHECK-LABEL: func @side_effect_order()
+// CHECK: %0 = call @side [const], 1 int64
+// CHECK: %1 = call @side [const], 2 int64
+// CHECK: %2 = call @side [const], 3 int64
+// CHECK: seq.set %3 std/builtin.dict[int64, int64], 1 int64, %2 int64
+// CHECK: seq.set %3 std/builtin.dict[int64, int64], 2 int64, %1 int64
+// CHECK-NOT: seq.set
+
+// program output
+// CHECK-LABEL: func @main()
+// CHECK: ret void
+// CHECK:2
+// CHECK:{1: a, 1: b}
+// CHECK:{true: 1, 1: 2}
+// CHECK:1
+// CHECK:1
+// CHECK:2
+// CHECK:3
+// CHECK:{1: 3, 2: 2}

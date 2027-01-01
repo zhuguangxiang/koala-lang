@@ -91,7 +91,7 @@
 <details>
 <summary><b>🔗 48.5 交叉引用</b></summary>
 
-- 可变 `bytes` 字面量共享 const pool：[#73](issue-73.md)（§37 Open 第 1 项，`docs/Koala_TODO.md:2072`）—— 仍开着，本次重构未改变它。
+- 可变 `bytes` 字面量共享 const pool：[#73](issue-73.md)（§37 Open 第 1 项）—— **已修**（现 `bytes.from_bytes(lit)` 拷贝，见 #73 §1）；本次重构未改变它。
 - `+` 在 `bytes` / `str` 上被当作可交换：[#117](issue-117.md)（§47）—— 2026-11-02 已修（47.2）；`lsra` 兜底（47.3）仍待议。
 - 单类型参数泛型**类**的 bound 会崩编译器：[#106](issue-106.md)（§16.1b，`Heap[T : Comparable]`、`SortedSet[T : Comparable]` …）。**自由泛型函数不受影响**（`maxi[T : Comparable]` 可用），所以不阻碍 48.1 第 6 项；但它阻碍 `sortedset` / `heapq` 家族使用 `Comparable` 的 `bytes`。
 - `is` / `as` 遗留：[#102](issue-102.md)（§29）—— 48.2 第 2 项的 `i as uint8` 失败见那里。

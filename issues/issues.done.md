@@ -54,6 +54,10 @@
 
 - [x] 已修复：bool/int 键相等性补操作数类型守卫，双向不再崩溃（runtime 既有缺陷，与 lowering 无关）；三构建回归 lit 724/724 → [详情](done/issue-18.md)
 
+## 19. dict 常量键应在编译期合并
+
+- [x] 已修复（2027-01-01）：在 `emit_ir_map` 按原算法规格重写编译期去重（仅常量键、首位占位末值生效、保守判等），dict 仍 `new` + `__init__` 运行期新建、绝不进常量池；对象键/跨类型键不合并、副作用与 hash() 异常保持。新增 test_dict_const_key_merge、更新 test_dict_dup_key / test_intern_const_fold；三套回归 debug/release/asan lit 760 过 / 3 unsupported / 0 失败、ctest 18/18/17 → [详情](done/issue-19.md)
+
 ## 20. `list[uint8]` 的整数字面量收窄规则前后不一致
 
 - [x] 已修复（2026-12-30）：`check_valist_arg()` 补调 `parse_literal_as_expected()`（无需泛型守卫，与另三个调用点一致），构造器 / 字面量 / `append` 三路径统一按期望类型收窄、越界报 `overflows`；新增 2 个回归用例（test_valist_literal_narrow / test_valist_literal_overflow），lit 752 项（748 过 / 4 不支持 / 0 失败）+ C 18/18 + 全库测试 0 失败 → [详情](done/issue-20.md)
